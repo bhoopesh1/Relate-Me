@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "Relate-You"
+rootProject.name = "Relate-Me"
 
 include(":app")

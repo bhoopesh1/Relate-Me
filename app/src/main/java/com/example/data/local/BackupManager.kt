@@ -117,7 +117,7 @@ data class BackupMemoryDto(
 @JsonClass(generateAdapter = true)
 data class BackupDocumentDto(
     val schemaVersion: Int = 1,
-    val app: String = "Relate-You",
+    val app: String = "Relate-Me",
     val exportedAtMillis: Long = System.currentTimeMillis(),
     val trees: List<BackupTreeDto> = emptyList(),
     val persons: List<BackupPersonDto> = emptyList(),
@@ -171,7 +171,7 @@ object BackupManager {
     ): String {
         val doc = BackupDocumentDto(
             schemaVersion = CURRENT_SCHEMA,
-            app = "Relate-You",
+            app = "Relate-Me",
             exportedAtMillis = System.currentTimeMillis(),
             trees = trees.map {
                 BackupTreeDto(

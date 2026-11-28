@@ -480,7 +480,7 @@ fun ProfileAndSettingsScreen(
     if (!exportJsonOutput.isNullOrBlank()) {
         AlertDialog(
             onDismissRequest = onClearExportJson,
-            title = { Text("Relate-You Backup JSON") },
+            title = { Text("Relate-Me Backup JSON") },
             text = {
                 OutlinedTextField(
                     value = exportJsonOutput,
@@ -493,10 +493,10 @@ fun ProfileAndSettingsScreen(
                 Button(onClick = {
                     val shareIntent = Intent(Intent.ACTION_SEND).apply {
                         type = "application/json"
-                        putExtra(Intent.EXTRA_SUBJECT, "Relate-You Family Backup")
+                        putExtra(Intent.EXTRA_SUBJECT, "Relate-Me Family Backup")
                         putExtra(Intent.EXTRA_TEXT, exportJsonOutput)
                     }
-                    context.startActivity(Intent.createChooser(shareIntent, "Share Relate-You JSON Backup"))
+                    context.startActivity(Intent.createChooser(shareIntent, "Share Relate-Me JSON Backup"))
                 }) { Text("Share JSON") }
             },
             dismissButton = { TextButton(onClick = onClearExportJson) { Text("Close") } }
@@ -516,7 +516,7 @@ fun ProfileAndSettingsScreen(
                     OutlinedTextField(
                         value = rawJson,
                         onValueChange = { rawJson = it },
-                        label = { Text("Paste Relate-You Backup JSON") },
+                        label = { Text("Paste Relate-Me Backup JSON") },
                         modifier = Modifier.fillMaxWidth().height(180.dp)
                     )
                     if (importPreview != null) {

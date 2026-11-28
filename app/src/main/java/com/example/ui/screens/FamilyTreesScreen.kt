@@ -76,7 +76,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -86,6 +89,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.example.domain.engine.CoupleGroupingHelper
+import com.example.domain.engine.FamilyBlockKind
 import com.example.domain.engine.FamilyDisplayUnit
 import com.example.domain.model.BiologicalStatus
 import com.example.domain.model.EdgeColorToken
@@ -749,18 +753,224 @@ private fun InteractiveGraphCanvas(
                     }
                 }
         ) {
-            // Draw Edges
+            // Layer 1: Framed Family Enclosure Containers for any expanded (Split) FamilyBlocks
+            displayUnits.filterIsInstance<FamilyDisplayUnit.FamilyBlock>().forEach { unit ->
+                if (unit.unitId !in splitUnitIds) return@forEach
+                val rawPos = unitPositions[unit.unitId] ?: Offset.Zero
+                val sx = rawPos.x * zoom + panOffset.x
+                val sy = rawPos.y * zoom + panOffset.y
+                val splitLayout = splitLayoutsByUnitId[unit.unitId] ?: return@forEach
+                val accentColor = if (unit.isMarriedUnit) RoseCoral else HeritageNavy
+                val halfCardW = with(density) { 81.dp.toPx() }
+                val halfCardH = with(density) { 56.dp.toPx() }
+                val padX = with(density) { 18.dp.toPx() }
+                val headerPadTop = with(density) { 46.dp.toPx() }
+                val padBottom = with(density) { 18.dp.toPx() }
+
+                val minX = (splitLayout.memberOffsets.values.minOfOrNull { it.x } ?: 0f) - halfCardW - padX
+                val maxX = (splitLayout.memberOffsets.values.maxOfOrNull { it.x } ?: 0f) + halfCardW + padX
+                val minY = (splitLayout.memberOffsets.values.minOfOrNull { it.y } ?: 0f) - halfCardH - headerPadTop
+                val maxY = (splitLayout.memberOffsets.values.maxOfOrNull { it.y } ?: 0f) + halfCardH + padBottom
+
+                val boxW = with(density) { (maxX - minX).toDp() }
+                val boxH = with(density) { (maxY - minY).toDp() }
+                val boxTitle = when (unit.blockKind) {
+                    FamilyBlockKind.MARRIED_COUPLE -> "${unit.headPartnerA.fullName} & ${unit.headPartnerB?.fullName}"
+                    FamilyBlockKind.MARRIED_NUCLEAR_FAMILY -> "${unit.headPartnerA.fullName} & ${unit.headPartnerB?.fullName} • Children (${unit.unmarriedDependents.size})"
+                    FamilyBlockKind.SINGLE_PARENT_FAMILY -> "${unit.headPartnerA.fullName}'s Family • Children (${unit.unmarriedDependents.size})"
+                    FamilyBlockKind.SIBLING_HOUSEHOLD -> "Siblings (${unit.members.size})"
+                }
+
+                Surface(
+                    color = accentColor.copy(alpha = 0.06f),
+                    shape = RoundedCornerShape(24.dp),
+                    border = BorderStroke(1.5.dp, accentColor.copy(alpha = 0.35f)),
+                    modifier = Modifier
+                        .offset {
+                            IntOffset(
+                                (sx + minX).roundToInt(),
+                                (sy + minY).roundToInt()
+                            )
+                        }
+                        .width(boxW)
+                        .height(boxH)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = boxTitle,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = accentColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f).padding(end = 8.dp)
+                        )
+                        Surface(
+                            color = MaterialTheme.colorScheme.surface,
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, accentColor.copy(alpha = 0.65f)),
+                            shadowElevation = 2.dp,
+                            modifier = Modifier
+                                .testTag("graph_merge_family_${unit.unitId}")
+                                .clickable { splitUnitIds = splitUnitIds - unit.unitId }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.CallMerge,
+                                    contentDescription = "Merge family block",
+                                    tint = accentColor,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Text(
+                                    text = "Merge",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = accentColor,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Layer 2: Designer Genealogy Connectors (Split-Family Pedigree Rails + Smooth Cubic Bezier External Curves)
             Canvas(modifier = Modifier.fillMaxSize()) {
+                val railStroke = Stroke(
+                    width = 5f,
+                    cap = StrokeCap.Round,
+                    join = StrokeJoin.Round
+                )
+
+                // 2A. Draw clean internal pedigree T-connectors inside every expanded (Split) FamilyBlock
+                displayUnits.filterIsInstance<FamilyDisplayUnit.FamilyBlock>().forEach { block ->
+                    if (block.unitId !in splitUnitIds) return@forEach
+
+                    val posHeadA = screenPosForPerson(block.headPartnerA.id) ?: return@forEach
+                    val posHeadB = block.headPartnerB?.let { screenPosForPerson(it.id) }
+
+                    // Marriage bridge + central heart hub between spouses
+                    if (block.isMarriedUnit && posHeadB != null) {
+                        drawLine(
+                            color = RoseCoral.copy(alpha = 0.85f),
+                            start = posHeadA,
+                            end = posHeadB,
+                            strokeWidth = 6f,
+                            cap = StrokeCap.Round
+                        )
+                        val mid = Offset((posHeadA.x + posHeadB.x) / 2f, (posHeadA.y + posHeadB.y) / 2f)
+                        drawCircle(color = Color.White, radius = 12f, center = mid)
+                        drawCircle(color = RoseCoral, radius = 9f, center = mid)
+                        drawCircle(color = Color.White, radius = 3.5f, center = mid)
+                    }
+
+                    val deps = block.unmarriedDependents
+                    if (deps.isNotEmpty()) {
+                        val depPositions = deps.mapNotNull { dep -> screenPosForPerson(dep.id) }
+                        if (block.blockKind == FamilyBlockKind.SIBLING_HOUSEHOLD) {
+                            // Unmarried sibling household horizontal tie rail
+                            val allPos = listOf(posHeadA) + depPositions
+                            val minX = allPos.minOf { it.x }
+                            val maxX = allPos.maxOf { it.x }
+                            val railY = allPos.minOf { it.y } - 42f
+                            if (maxX > minX) {
+                                val sibPath = Path().apply {
+                                    allPos.forEach { pt ->
+                                        moveTo(pt.x, pt.y)
+                                        lineTo(pt.x, railY)
+                                    }
+                                    moveTo(minX, railY)
+                                    lineTo(maxX, railY)
+                                }
+                                drawPath(
+                                    path = sibPath,
+                                    color = WarmGold.copy(alpha = 0.85f),
+                                    style = railStroke
+                                )
+                                allPos.forEach { pt ->
+                                    drawCircle(color = WarmGold, radius = 5f, center = Offset(pt.x, railY))
+                                }
+                            }
+                        } else if (depPositions.isNotEmpty()) {
+                            // Crisp Pedigree T-Rail from parent stem (marriage midpoint or single parent) to children
+                            val stemX = if (posHeadB != null) (posHeadA.x + posHeadB.x) / 2f else posHeadA.x
+                            val stemY = if (posHeadB != null) (posHeadA.y + posHeadB.y) / 2f else posHeadA.y
+                            val firstChildRowY = depPositions.minOf { it.y }
+                            val railY = (stemY + firstChildRowY) / 2f
+
+                            val railMinX = minOf(stemX, depPositions.minOf { it.x })
+                            val railMaxX = maxOf(stemX, depPositions.maxOf { it.x })
+
+                            val treePath = Path().apply {
+                                // Stem down from parents
+                                moveTo(stemX, stemY)
+                                lineTo(stemX, railY)
+                                // Horizontal distribution rail
+                                moveTo(railMinX, railY)
+                                lineTo(railMaxX, railY)
+                                // Smooth vertical drop to each child (supports 1 or 2 child rows cleanly)
+                                depPositions.forEach { childPt ->
+                                    if (kotlin.math.abs(childPt.y - firstChildRowY) < 20f) {
+                                        moveTo(childPt.x, railY)
+                                        lineTo(childPt.x, childPt.y)
+                                    } else {
+                                        // 2nd row child: curved elbow around the first row gap
+                                        val midDropY = railY + (childPt.y - railY) * 0.55f
+                                        moveTo(childPt.x, railY)
+                                        cubicTo(
+                                            childPt.x, midDropY,
+                                            childPt.x, midDropY,
+                                            childPt.x, childPt.y
+                                        )
+                                    }
+                                }
+                            }
+                            drawPath(
+                                path = treePath,
+                                color = HeritageNavy.copy(alpha = 0.85f),
+                                style = railStroke
+                            )
+                            drawCircle(color = HeritageNavy, radius = 6f, center = Offset(stemX, railY))
+                            depPositions.forEach { childPt ->
+                                drawCircle(color = HeritageNavy, radius = 4.5f, center = Offset(childPt.x, railY))
+                            }
+                        }
+                    }
+                }
+
+                // 2B. Draw external / inter-block connections (deduplicated per visual endpoint pair so parents don't stack)
+                val drawnVisualPairs = mutableSetOf<String>()
                 relationships.forEach { rel ->
+                    val blockA = familyBlockByPersonId[rel.personAId]
+                    val blockB = familyBlockByPersonId[rel.personBId]
+                    // Internal edges of a FamilyBlock are either hidden (merged) or already drawn by the pedigree T-rail above
+                    if (blockA != null && blockA.unitId == blockB?.unitId) {
+                        if (rel.typeEnum != RelationshipType.CUSTOM) return@forEach
+                    }
+
                     val sA = screenPosForPerson(rel.personAId) ?: return@forEach
                     val sB = screenPosForPerson(rel.personBId) ?: return@forEach
                     if (sA == sB) return@forEach
 
-                    val blockA = familyBlockByPersonId[rel.personAId]
-                    val blockB = familyBlockByPersonId[rel.personBId]
-                    val isInternalSplitEdge = blockA != null && blockA.unitId == blockB?.unitId && blockA.unitId in splitUnitIds
-                    val isHighlighted = rel.id in highlightedEdgeIds || isInternalSplitEdge
+                    val unitKeyA = CoupleGroupingHelper.unitIdForPerson(rel.personAId, displayUnits, splitUnitIds)
+                    val unitKeyB = CoupleGroupingHelper.unitIdForPerson(rel.personBId, displayUnits, splitUnitIds)
+                    val pairKey = if (rel.typeEnum == RelationshipType.CUSTOM) {
+                        "custom_${rel.id}"
+                    } else {
+                        "${rel.typeEnum.name}_${minOf(unitKeyA, unitKeyB)}_${maxOf(unitKeyA, unitKeyB)}"
+                    }
+                    if (!drawnVisualPairs.add(pairKey)) return@forEach
 
+                    val isHighlighted = rel.id in highlightedEdgeIds
                     val baseColor = when (rel.typeEnum) {
                         RelationshipType.PARENT_CHILD -> HeritageNavy
                         RelationshipType.PARTNERSHIP -> RoseCoral
@@ -768,8 +978,8 @@ private fun InteractiveGraphCanvas(
                         RelationshipType.SIBLING_FALLBACK -> WarmGold
                         RelationshipType.CUSTOM -> Color(EdgeColorToken.safeValueOf(rel.customColorToken).hex)
                     }
-                    val strokeColor = if (isHighlighted) baseColor else baseColor.copy(alpha = 0.65f)
-                    val strokeWidth = if (isHighlighted) 7f else 4f
+                    val strokeColor = if (isHighlighted) baseColor else baseColor.copy(alpha = 0.68f)
+                    val strokeWidth = if (isHighlighted) 6.5f else 4.2f
                     val lineStyle = if (rel.typeEnum == RelationshipType.CUSTOM) {
                         EdgeLineStyle.safeValueOf(rel.customLineStyle)
                     } else if (rel.bioEnum != BiologicalStatus.BIOLOGICAL || rel.partnershipEnum == PartnershipStatus.DIVORCED) {
@@ -782,12 +992,29 @@ private fun InteractiveGraphCanvas(
                         EdgeLineStyle.DOTTED -> PathEffect.dashPathEffect(floatArrayOf(6f, 10f), 0f)
                         EdgeLineStyle.SOLID -> null
                     }
-                    drawLine(
+
+                    val curvePath = Path().apply {
+                        moveTo(sA.x, sA.y)
+                        if (visualMode == VisualMode.TRADITIONAL_TREE) {
+                            val midY = (sA.y + sB.y) / 2f
+                            cubicTo(sA.x, midY, sB.x, midY, sB.x, sB.y)
+                        } else {
+                            val midX = (sA.x + sB.x) / 2f
+                            val midY = (sA.y + sB.y) / 2f
+                            val dx = sB.x - sA.x
+                            val dy = sB.y - sA.y
+                            quadraticTo(midX - dy * 0.14f, midY + dx * 0.14f, sB.x, sB.y)
+                        }
+                    }
+                    drawPath(
+                        path = curvePath,
                         color = strokeColor,
-                        start = sA,
-                        end = sB,
-                        strokeWidth = strokeWidth,
-                        pathEffect = pathEffect
+                        style = Stroke(
+                            width = strokeWidth,
+                            cap = StrokeCap.Round,
+                            join = StrokeJoin.Round,
+                            pathEffect = pathEffect
+                        )
                     )
                 }
             }
@@ -998,13 +1225,11 @@ private fun InteractiveGraphCanvas(
                                 }
                             }
                         } else {
-                            // SPLIT VIEW: Expand ALL members of this FamilyBlock with individual details + Merge control
+                            // SPLIT VIEW: Expand ALL members of this FamilyBlock inside the Layer-1 enclosure
                             val splitLayout = splitLayoutsByUnitId[unitId]
                             val splitCardW = 162.dp
                             val splitHalfW = with(density) { (splitCardW / 2).toPx() }
                             val splitHalfH = with(density) { 56.dp.toPx() }
-                            val mergePillHalfW = with(density) { 46.dp.toPx() }
-                            val mergeYOffset = splitLayout?.mergePillOffsetY ?: with(density) { -82.dp.toPx() }
 
                             unit.members.forEach { member ->
                                 val relOffset = splitLayout?.memberOffsets?.get(member.id) ?: Offset.Zero
@@ -1031,44 +1256,6 @@ private fun InteractiveGraphCanvas(
                                         }
                                         .clickable { onNodeClick(member) }
                                 )
-                            }
-
-                            // Centered Merge Pill above the split family cards
-                            Surface(
-                                color = MaterialTheme.colorScheme.surface,
-                                shape = RoundedCornerShape(16.dp),
-                                border = BorderStroke(1.5.dp, accentColor),
-                                shadowElevation = 3.dp,
-                                modifier = Modifier
-                                    .offset {
-                                        IntOffset(
-                                            (sx - mergePillHalfW).roundToInt(),
-                                            (sy + mergeYOffset).roundToInt()
-                                        )
-                                    }
-                                    .testTag("graph_merge_family_$unitId")
-                                    .clickable {
-                                        splitUnitIds = splitUnitIds - unitId
-                                    }
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.CallMerge,
-                                        contentDescription = "Merge family block",
-                                        tint = accentColor,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                    Text(
-                                        text = "Merge",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = accentColor,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
                             }
                         }
                     }

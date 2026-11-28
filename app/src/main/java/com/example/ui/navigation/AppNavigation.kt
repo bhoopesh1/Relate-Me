@@ -111,7 +111,7 @@ fun RelateYouAppShell(
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     CircularProgressIndicator()
                     Spacer(Modifier.size(12.dp))
-                    Text("Loading Relate-You workspace...", style = MaterialTheme.typography.bodyMedium)
+                    Text("Loading Relate-Me workspace...", style = MaterialTheme.typography.bodyMedium)
                 }
             }
         }

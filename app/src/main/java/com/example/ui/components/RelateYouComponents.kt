@@ -49,7 +49,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -57,6 +60,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.example.domain.engine.FamilyBlockKind
 import com.example.domain.engine.FamilyDisplayUnit
 import com.example.domain.i18n.ResolvedCallingName
 import com.example.domain.model.Gender
@@ -429,8 +433,11 @@ fun FamilyBlockSummaryCard(
             block.marriageRelationship?.startDate?.takeIf { it.isNotBlank() }?.let {
                 append(" • Since $it")
             }
+        } else if (block.blockKind == FamilyBlockKind.SINGLE_PARENT_FAMILY) {
+            append("Children (${dependents.size}): ")
+            append(dependents.joinToString(", ") { it.fullName })
         } else {
-            append("${block.members.size} unmarried in family • ")
+            append("Siblings (${block.members.size}): ")
             append(dependents.joinToString(", ") { it.fullName })
         }
     }
@@ -636,30 +643,78 @@ fun FamilyBlockSummaryCard(
                     }
 
                     if (dependents.isNotEmpty()) {
+                        val sectionLabel = when (block.blockKind) {
+                            FamilyBlockKind.SIBLING_HOUSEHOLD -> "Unmarried Siblings (${dependents.size})"
+                            else -> "Children in This Family (${dependents.size})"
+                        }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             HorizontalDivider(modifier = Modifier.weight(1f), color = accentColor.copy(alpha = 0.3f))
-                            Text(
-                                text = "Unmarried in Family (${dependents.size})",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = accentColor,
-                                fontWeight = FontWeight.SemiBold
-                            )
+                            Surface(
+                                color = accentColor.copy(alpha = 0.1f),
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Text(
+                                    text = sectionLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = accentColor,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
                             HorizontalDivider(modifier = Modifier.weight(1f), color = accentColor.copy(alpha = 0.3f))
                         }
 
-                        dependents.forEach { member ->
-                            SplitPersonDetailBlock(
-                                person = member,
-                                isReference = member.id == referencePersonId,
-                                relations = relationsByPersonId[member.id].orEmpty(),
-                                callingPairs = callingNamesByPersonId[member.id].orEmpty(),
-                                branchNames = branchNamesForPerson(member.id),
-                                onClick = { onOpenPerson(member.id) }
-                            )
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            dependents.forEachIndexed { idx, member ->
+                                val isLast = idx == dependents.lastIndex
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .drawBehind {
+                                            val stemX = 10.dp.toPx()
+                                            val midY = size.height / 2f
+                                            val branchEnd = 22.dp.toPx()
+                                            val lineColor = accentColor.copy(alpha = 0.55f)
+                                            // Vertical trunk down to midY (and continuing if more children follow)
+                                            drawLine(
+                                                color = lineColor,
+                                                start = Offset(stemX, 0f),
+                                                end = Offset(stemX, if (isLast) midY else size.height + 10.dp.toPx()),
+                                                strokeWidth = 2.5.dp.toPx(),
+                                                cap = StrokeCap.Round
+                                            )
+                                            // Horizontal branch tick into child card
+                                            drawLine(
+                                                color = lineColor,
+                                                start = Offset(stemX, midY),
+                                                end = Offset(branchEnd, midY),
+                                                strokeWidth = 2.5.dp.toPx(),
+                                                cap = StrokeCap.Round
+                                            )
+                                            drawCircle(
+                                                color = accentColor,
+                                                radius = 3.5.dp.toPx(),
+                                                center = Offset(stemX, midY)
+                                            )
+                                        }
+                                        .padding(start = 24.dp)
+                                ) {
+                                    SplitPersonDetailBlock(
+                                        person = member,
+                                        isReference = member.id == referencePersonId,
+                                        relations = relationsByPersonId[member.id].orEmpty(),
+                                        callingPairs = callingNamesByPersonId[member.id].orEmpty(),
+                                        branchNames = branchNamesForPerson(member.id),
+                                        onClick = { onOpenPerson(member.id) }
+                                    )
+                                }
+                            }
                         }
                     }
                 }

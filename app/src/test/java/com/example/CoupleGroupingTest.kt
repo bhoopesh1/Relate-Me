@@ -1,6 +1,7 @@
 package com.example
 
 import com.example.domain.engine.CoupleGroupingHelper
+import com.example.domain.engine.FamilyBlockKind
 import com.example.domain.engine.FamilyDisplayUnit
 import com.example.domain.model.PartnershipStatus
 import com.example.domain.model.Person
@@ -189,5 +190,53 @@ class CoupleGroupingTest {
         assertEquals(a.id, CoupleGroupingHelper.unitIdForPerson(a.id, units, splitSet))
         assertEquals(b.id, CoupleGroupingHelper.unitIdForPerson(b.id, units, splitSet))
         assertEquals(c.id, CoupleGroupingHelper.unitIdForPerson(c.id, units, splitSet))
+    }
+
+    @Test
+    fun `father family block only lists direct unmarried children of that family`() {
+        val grandpa = Person(id = "p_gp", fullName = "Sundaram")
+        val father = Person(id = "p_father", fullName = "Karthik")
+        val mother = Person(id = "p_mother", fullName = "Kavitha")
+        val uncle = Person(id = "p_uncle", fullName = "Venkatesh")
+        val fatherChild = Person(id = "p_child", fullName = "Meera")
+        val otherMother = Person(id = "p_other_mom", fullName = "Nandini")
+        val halfChildFromOtherFamily = Person(id = "p_half_child", fullName = "Rohan")
+
+        val rels = listOf(
+            Relationship(id = "r1", personAId = grandpa.id, personBId = father.id, relationshipType = RelationshipType.PARENT_CHILD.name),
+            Relationship(id = "r2", personAId = grandpa.id, personBId = uncle.id, relationshipType = RelationshipType.PARENT_CHILD.name),
+            Relationship(id = "r3", personAId = father.id, personBId = uncle.id, relationshipType = RelationshipType.SIBLING_FALLBACK.name),
+            Relationship(
+                id = "r4",
+                personAId = father.id,
+                personBId = mother.id,
+                relationshipType = RelationshipType.PARTNERSHIP.name,
+                partnershipStatus = PartnershipStatus.MARRIED.name
+            ),
+            Relationship(id = "r5", personAId = father.id, personBId = fatherChild.id, relationshipType = RelationshipType.PARENT_CHILD.name),
+            Relationship(id = "r6", personAId = mother.id, personBId = fatherChild.id, relationshipType = RelationshipType.PARENT_CHILD.name),
+            // Half-sibling belongs to Father & otherMother -> must NOT appear inside Father & Mother's block
+            Relationship(id = "r7", personAId = father.id, personBId = halfChildFromOtherFamily.id, relationshipType = RelationshipType.PARENT_CHILD.name),
+            Relationship(id = "r8", personAId = otherMother.id, personBId = halfChildFromOtherFamily.id, relationshipType = RelationshipType.PARENT_CHILD.name),
+        )
+
+        val units = CoupleGroupingHelper.buildDisplayUnits(
+            persons = listOf(grandpa, father, mother, uncle, fatherChild, otherMother, halfChildFromOtherFamily),
+            relationships = rels,
+            referencePersonId = fatherChild.id
+        )
+
+        val fatherBlock = units.filterIsInstance<FamilyDisplayUnit.FamilyBlock>()
+            .first { it.contains(father.id) }
+        assertEquals(FamilyBlockKind.MARRIED_NUCLEAR_FAMILY, fatherBlock.blockKind)
+        assertEquals(listOf(fatherChild.id), fatherBlock.unmarriedDependents.map { it.id })
+        assertFalse(fatherBlock.contains(uncle.id))
+        assertFalse(fatherBlock.contains(grandpa.id))
+        assertFalse(fatherBlock.contains(halfChildFromOtherFamily.id))
+
+        val otherMotherBlock = units.filterIsInstance<FamilyDisplayUnit.FamilyBlock>()
+            .first { it.contains(otherMother.id) }
+        assertEquals(FamilyBlockKind.SINGLE_PARENT_FAMILY, otherMotherBlock.blockKind)
+        assertEquals(listOf(halfChildFromOtherFamily.id), otherMotherBlock.unmarriedDependents.map { it.id })
     }
 }

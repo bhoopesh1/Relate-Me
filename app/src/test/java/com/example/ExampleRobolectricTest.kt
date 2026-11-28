@@ -31,10 +31,10 @@ class ExampleRobolectricTest {
     val composeRule = createComposeRule()
 
     @Test
-    fun `app name matches Relate-You`() {
+    fun `app name matches Relate-Me`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val appName = context.getString(R.string.app_name)
-        assertEquals("Relate-You", appName)
+        assertEquals("Relate-Me", appName)
     }
 
     @Test

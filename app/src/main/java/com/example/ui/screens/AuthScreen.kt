@@ -75,7 +75,7 @@ fun AuthScreen(
             ) {
                 Image(
                     painter = painterResource(id = R.drawable.ic_launcher_foreground),
-                    contentDescription = "Relate-You Logo",
+                    contentDescription = "Relate-Me Logo",
                     modifier = Modifier.size(88.dp)
                 )
             }
@@ -85,7 +85,7 @@ fun AuthScreen(
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Text(
-                    text = "Relate-You",
+                    text = "Relate-Me",
                     style = MaterialTheme.typography.displaySmall,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.primary

@@ -6,6 +6,13 @@ import com.example.domain.model.Person
 import com.example.domain.model.Relationship
 import com.example.domain.model.RelationshipType
 
+enum class FamilyBlockKind {
+    MARRIED_COUPLE,
+    MARRIED_NUCLEAR_FAMILY,
+    SINGLE_PARENT_FAMILY,
+    SIBLING_HOUSEHOLD
+}
+
 sealed interface FamilyDisplayUnit {
     val unitId: String
     val members: List<Person>
@@ -17,10 +24,12 @@ sealed interface FamilyDisplayUnit {
 
     /**
      * A unified Family Block representing either:
-     * - A married couple + any of their unmarried dependents (children/household), OR
-     * - An unmarried family household (e.g., unmarried parent + unmarried children, or unmarried siblings).
+     * - A married couple (+ only their direct unmarried children belonging to that marriage), OR
+     * - An unmarried parent (+ only their direct unmarried children), OR
+     * - Unmarried childless siblings when parents are not in view.
      *
-     * Whenever an unmarried member marries, they move out into their own separate married FamilyBlock.
+     * Whenever any person marries, they separate into their own married FamilyBlock.
+     * Parents (such as Father) only list the unmarried children of that specific family.
      */
     data class FamilyBlock(
         override val unitId: String,
@@ -28,6 +37,13 @@ sealed interface FamilyDisplayUnit {
         val headPartnerA: Person,
         val headPartnerB: Person? = null,
         val unmarriedDependents: List<Person> = emptyList(),
+        val blockKind: FamilyBlockKind = when {
+            marriageRelationship != null && headPartnerB != null && unmarriedDependents.isEmpty() ->
+                FamilyBlockKind.MARRIED_COUPLE
+            marriageRelationship != null && headPartnerB != null ->
+                FamilyBlockKind.MARRIED_NUCLEAR_FAMILY
+            else -> FamilyBlockKind.SINGLE_PARENT_FAMILY
+        },
     ) : FamilyDisplayUnit {
         override val members: List<Person> = buildList {
             add(headPartnerA)
@@ -56,7 +72,8 @@ object CoupleGroupingHelper {
 
     private sealed interface FamilyOwner {
         data class Married(val unitId: String) : FamilyOwner
-        data class UnmarriedRoot(val rootPersonId: String) : FamilyOwner
+        data class SingleParent(val parentId: String) : FamilyOwner
+        data class SiblingGroup(val rootPersonId: String) : FamilyOwner
     }
 
     private data class MarriagePair(
@@ -122,67 +139,99 @@ object CoupleGroupingHelper {
             pairByPersonId[secondPartner.id] = pair
         }
 
-        // 2. Build parent lookup for unmarried persons (preferring non-STEP links, falling back to STEP if needed).
+        // 2. Build direct parent <-> child links (visible people only).
         val allParentLinks = relationships.filter { rel ->
             rel.typeEnum == RelationshipType.PARENT_CHILD &&
                 rel.personAId != rel.personBId &&
                 rel.personAId in personById &&
                 rel.personBId in personById
         }
-        val nonStepParentsByChild = allParentLinks
+        val visibleChildrenByParent = allParentLinks
+            .groupBy { it.personAId }
+            .mapValues { (_, rels) -> rels.map { it.personBId }.toSet() }
+
+        val nonStepParentLinksByChild = allParentLinks
             .filter { it.bioEnum != BiologicalStatus.STEP }
             .groupBy { it.personBId }
-            .mapValues { (_, rels) -> rels.mapNotNull { personById[it.personAId] }.distinctBy { it.id } }
-        val stepParentsByChild = allParentLinks
-            .groupBy { it.personBId }
-            .mapValues { (_, rels) -> rels.mapNotNull { personById[it.personAId] }.distinctBy { it.id } }
-
-        // Choose at most ONE primary parent per unmarried child so divorced/separated parents never merge.
-        val primaryParentOf = mutableMapOf<String, String>()
-        for (person in persons) {
-            if (person.id in pairedPersonIds) continue
-            val parents = nonStepParentsByChild[person.id]?.takeIf { it.isNotEmpty() }
-                ?: stepParentsByChild[person.id].orEmpty()
-            if (parents.isEmpty()) continue
-
-            val parentIds = parents.map { it.id }.toSet()
-            val marriedCoupleParent = parents.firstOrNull { parent ->
-                val pair = pairByPersonId[parent.id]
-                pair != null && pair.partnerA.id in parentIds && pair.partnerB.id in parentIds
-            }?.let { pairByPersonId[it.id]?.partnerA }
-
-            val chosenParent = marriedCoupleParent
-                ?: parents.firstOrNull { it.id in pairedPersonIds && it.id == referencePersonId }
-                ?: parents.firstOrNull { it.id in pairedPersonIds }
-                ?: parents.firstOrNull { it.id == referencePersonId }
-                ?: parents.minByOrNull { indexById[it.id] ?: Int.MAX_VALUE }
-
-            if (chosenParent != null) {
-                primaryParentOf[person.id] = chosenParent.id
-            }
-        }
-
-        // 3. Climb parent pointers to find the initial family owner for every person.
-        fun resolveBaseOwner(personId: String): FamilyOwner {
-            val visited = mutableSetOf<String>()
-            var curr = personId
-            while (true) {
-                val married = pairByPersonId[curr]
-                if (married != null) return FamilyOwner.Married(married.unitId)
-                val parentId = primaryParentOf[curr]
-                if (parentId == null || !visited.add(parentId)) {
-                    return FamilyOwner.UnmarriedRoot(curr)
-                }
-                curr = parentId
-            }
-        }
+        val allParentLinksByChild = allParentLinks.groupBy { it.personBId }
 
         val ownerByPersonId = mutableMapOf<String, FamilyOwner>()
+
+        // Married partners always own their Married block.
         for (person in persons) {
-            ownerByPersonId[person.id] = resolveBaseOwner(person.id)
+            val pair = pairByPersonId[person.id]
+            if (pair != null) {
+                ownerByPersonId[person.id] = FamilyOwner.Married(pair.unitId)
+            }
         }
 
-        // 4. Unify unmarried sibling components (SIBLING_FALLBACK without STEP) when they aren't separated by marriage.
+        // 3. Assign unmarried individuals (one generation depth: direct parent -> direct unmarried child only).
+        for (person in persons) {
+            if (person.id in pairedPersonIds) continue
+
+            val hasOwnVisibleChildren = visibleChildrenByParent[person.id]?.isNotEmpty() == true
+            if (hasOwnVisibleChildren) {
+                // Single/unmarried parent heads their OWN nuclear family with only their own children.
+                ownerByPersonId[person.id] = FamilyOwner.SingleParent(person.id)
+                continue
+            }
+
+            val childParentRels = nonStepParentLinksByChild[person.id]?.takeIf { it.isNotEmpty() }
+                ?: allParentLinksByChild[person.id].orEmpty()
+
+            if (childParentRels.isEmpty()) {
+                ownerByPersonId[person.id] = FamilyOwner.SiblingGroup(person.id)
+                continue
+            }
+
+            val parentIds = childParentRels.map { it.personAId }.distinct()
+
+            // Rule: A child belongs to a MarriedCouple ONLY if every recorded non-STEP parent of this child
+            // belongs to that couple (i.e., do NOT list children from a different known parent in this couple's family).
+            val nonStepParentIds = nonStepParentLinksByChild[person.id]
+                .orEmpty()
+                .map { it.personAId }
+                .distinct()
+
+            val matchingCouple = parentIds
+                .mapNotNull { pid -> pairByPersonId[pid] }
+                .distinctBy { it.unitId }
+                .firstOrNull { pair ->
+                    val coupleIds = setOf(pair.partnerA.id, pair.partnerB.id)
+                    if (nonStepParentIds.isEmpty()) {
+                        parentIds.all { it in coupleIds }
+                    } else {
+                        nonStepParentIds.any { it in coupleIds } &&
+                            nonStepParentIds.all { it in coupleIds }
+                    }
+                }
+
+            if (matchingCouple != null) {
+                ownerByPersonId[person.id] = FamilyOwner.Married(matchingCouple.unitId)
+            } else {
+                // Pick the single parent belonging to this child's specific family:
+                // prefer an unmarried parent (the specific other biological parent when remarried),
+                // else referencePerson, else earliest parent in persons.
+                val candidates = parentIds.mapNotNull { personById[it] }
+                val chosenParent = candidates.firstOrNull { it.id !in pairedPersonIds && it.id == referencePersonId }
+                    ?: candidates.firstOrNull { it.id !in pairedPersonIds }
+                    ?: candidates.firstOrNull { it.id == referencePersonId }
+                    ?: candidates.minByOrNull { indexById[it.id] ?: Int.MAX_VALUE }
+
+                if (chosenParent != null) {
+                    val chosenPair = pairByPersonId[chosenParent.id]
+                    ownerByPersonId[person.id] = if (chosenPair != null) {
+                        FamilyOwner.Married(chosenPair.unitId)
+                    } else {
+                        FamilyOwner.SingleParent(chosenParent.id)
+                    }
+                } else {
+                    ownerByPersonId[person.id] = FamilyOwner.SiblingGroup(person.id)
+                }
+            }
+        }
+
+        // 4. Unify childless unmarried siblings (SIBLING_FALLBACK, non-STEP) ONLY if neither heads their own parent family.
         val unmarriedSiblingEdges = relationships.filter { rel ->
             rel.typeEnum == RelationshipType.SIBLING_FALLBACK &&
                 rel.bioEnum != BiologicalStatus.STEP &&
@@ -190,7 +239,9 @@ object CoupleGroupingHelper {
                 rel.personAId in personById &&
                 rel.personBId in personById &&
                 rel.personAId !in pairedPersonIds &&
-                rel.personBId !in pairedPersonIds
+                rel.personBId !in pairedPersonIds &&
+                visibleChildrenByParent[rel.personAId].isNullOrEmpty() &&
+                visibleChildrenByParent[rel.personBId].isNullOrEmpty()
         }
 
         for (rel in unmarriedSiblingEdges) {
@@ -199,7 +250,7 @@ object CoupleGroupingHelper {
             if (ownerA == ownerB) continue
 
             when {
-                ownerA is FamilyOwner.UnmarriedRoot && ownerB is FamilyOwner.UnmarriedRoot -> {
+                ownerA is FamilyOwner.SiblingGroup && ownerB is FamilyOwner.SiblingGroup -> {
                     val preferredRoot = when {
                         ownerA.rootPersonId == referencePersonId -> ownerA.rootPersonId
                         ownerB.rootPersonId == referencePersonId -> ownerB.rootPersonId
@@ -209,17 +260,17 @@ object CoupleGroupingHelper {
                     }
                     val absorbedRoot = if (preferredRoot == ownerA.rootPersonId) ownerB.rootPersonId else ownerA.rootPersonId
                     ownerByPersonId.entries.forEach { entry ->
-                        if (entry.value == FamilyOwner.UnmarriedRoot(absorbedRoot)) {
-                            entry.setValue(FamilyOwner.UnmarriedRoot(preferredRoot))
+                        if (entry.value == FamilyOwner.SiblingGroup(absorbedRoot)) {
+                            entry.setValue(FamilyOwner.SiblingGroup(preferredRoot))
                         }
                     }
                 }
-                ownerA is FamilyOwner.Married && ownerB is FamilyOwner.UnmarriedRoot -> {
+                (ownerA is FamilyOwner.Married || ownerA is FamilyOwner.SingleParent) && ownerB is FamilyOwner.SiblingGroup -> {
                     ownerByPersonId.entries.forEach { entry ->
                         if (entry.value == ownerB) entry.setValue(ownerA)
                     }
                 }
-                ownerB is FamilyOwner.Married && ownerA is FamilyOwner.UnmarriedRoot -> {
+                (ownerB is FamilyOwner.Married || ownerB is FamilyOwner.SingleParent) && ownerA is FamilyOwner.SiblingGroup -> {
                     ownerByPersonId.entries.forEach { entry ->
                         if (entry.value == ownerA) entry.setValue(ownerB)
                     }
@@ -228,60 +279,73 @@ object CoupleGroupingHelper {
         }
 
         // 5. Assemble display units preserving deterministic member order.
-        val marriedDependentsByUnitId = mutableMapOf<String, MutableList<Person>>()
-        val unmarriedGroupsByRootId = linkedMapOf<String, MutableList<Person>>()
-
+        val dependentsByOwner = mutableMapOf<FamilyOwner, MutableList<Person>>()
         for (person in persons) {
-            when (val owner = ownerByPersonId[person.id]) {
-                is FamilyOwner.Married -> {
-                    val pair = pairByUnitId[owner.unitId]
-                    if (pair != null && person.id != pair.partnerA.id && person.id != pair.partnerB.id) {
-                        marriedDependentsByUnitId.getOrPut(owner.unitId) { mutableListOf() }.add(person)
-                    }
-                }
-                is FamilyOwner.UnmarriedRoot -> {
-                    unmarriedGroupsByRootId.getOrPut(owner.rootPersonId) { mutableListOf() }.add(person)
-                }
-                null -> Unit
-            }
+            val owner = ownerByPersonId[person.id] ?: continue
+            dependentsByOwner.getOrPut(owner) { mutableListOf() }.add(person)
         }
 
-        val emittedOwnerKeys = mutableSetOf<FamilyOwner>()
+        val emittedOwners = mutableSetOf<FamilyOwner>()
         val units = mutableListOf<FamilyDisplayUnit>()
 
         for (person in persons) {
             val owner = ownerByPersonId[person.id] ?: continue
-            if (!emittedOwnerKeys.add(owner)) continue
+            if (!emittedOwners.add(owner)) continue
 
             when (owner) {
                 is FamilyOwner.Married -> {
                     val pair = pairByUnitId[owner.unitId] ?: continue
-                    val deps = marriedDependentsByUnitId[owner.unitId].orEmpty()
+                    val deps = dependentsByOwner[owner].orEmpty().filter {
+                        it.id != pair.partnerA.id && it.id != pair.partnerB.id
+                    }
                     units.add(
                         FamilyDisplayUnit.FamilyBlock(
                             unitId = pair.unitId,
                             marriageRelationship = pair.relationship,
                             headPartnerA = pair.partnerA,
                             headPartnerB = pair.partnerB,
-                            unmarriedDependents = deps
+                            unmarriedDependents = deps,
+                            blockKind = if (deps.isEmpty()) {
+                                FamilyBlockKind.MARRIED_COUPLE
+                            } else {
+                                FamilyBlockKind.MARRIED_NUCLEAR_FAMILY
+                            }
                         )
                     )
                 }
-                is FamilyOwner.UnmarriedRoot -> {
-                    val members = unmarriedGroupsByRootId[owner.rootPersonId].orEmpty()
+                is FamilyOwner.SingleParent -> {
+                    val parent = personById[owner.parentId] ?: person
+                    val children = dependentsByOwner[owner].orEmpty().filter { it.id != parent.id }
+                    if (children.isEmpty()) {
+                        units.add(FamilyDisplayUnit.Single(parent))
+                    } else {
+                        units.add(
+                            FamilyDisplayUnit.FamilyBlock(
+                                unitId = "family_${parent.id}",
+                                marriageRelationship = null,
+                                headPartnerA = parent,
+                                headPartnerB = null,
+                                unmarriedDependents = children,
+                                blockKind = FamilyBlockKind.SINGLE_PARENT_FAMILY
+                            )
+                        )
+                    }
+                }
+                is FamilyOwner.SiblingGroup -> {
+                    val members = dependentsByOwner[owner].orEmpty()
                     if (members.size <= 1) {
-                        val solo = members.firstOrNull() ?: person
-                        units.add(FamilyDisplayUnit.Single(solo))
+                        units.add(FamilyDisplayUnit.Single(members.firstOrNull() ?: person))
                     } else {
                         val head = personById[owner.rootPersonId] ?: members.first()
-                        val dependents = members.filter { it.id != head.id }
+                        val siblings = members.filter { it.id != head.id }
                         units.add(
                             FamilyDisplayUnit.FamilyBlock(
                                 unitId = "family_${head.id}",
                                 marriageRelationship = null,
                                 headPartnerA = head,
                                 headPartnerB = null,
-                                unmarriedDependents = dependents
+                                unmarriedDependents = siblings,
+                                blockKind = FamilyBlockKind.SIBLING_HOUSEHOLD
                             )
                         )
                     }

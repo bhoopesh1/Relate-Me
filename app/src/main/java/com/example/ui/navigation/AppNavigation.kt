@@ -1,0 +1,392 @@
+package com.example.ui.navigation
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountTree
+import androidx.compose.material.icons.filled.Cake
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.core.UiState
+import com.example.domain.model.BiologicalStatus
+import com.example.domain.model.PartnershipStatus
+import com.example.domain.model.Person
+import com.example.domain.model.RelationshipType
+import com.example.ui.screens.AddOrEditPersonDialog
+import com.example.ui.screens.CreateFamilyTreeDialog
+import com.example.ui.screens.CustomRelationBuilderDialog
+import com.example.ui.screens.DescribeRelativeDialog
+import com.example.ui.screens.DiscoverScreen
+import com.example.ui.screens.EventsAndMemoriesScreen
+import com.example.ui.screens.FamilyTreesScreen
+import com.example.ui.screens.HomeDashboardScreen
+import com.example.ui.screens.PersonProfileScreen
+import com.example.ui.screens.ProfileAndSettingsScreen
+import com.example.ui.viewmodel.RelateYouViewModel
+import com.example.ui.viewmodel.WorkspaceData
+
+enum class MainTab(val route: String, val label: String, val icon: ImageVector) {
+    HOME("home", "Home", Icons.Filled.Home),
+    TREES("trees", "Trees", Icons.Filled.AccountTree),
+    DISCOVER("discover", "Discover", Icons.Filled.Search),
+    EVENTS("events", "Events", Icons.Filled.Cake),
+    PROFILE("profile", "Settings", Icons.Filled.Person)
+}
+
+@Composable
+fun RelateYouAppShell(
+    viewModel: RelateYouViewModel,
+    onSignOut: () -> Unit,
+    onSignInToSync: () -> Unit = {},
+    onRetryBootstrap: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val state by viewModel.workspaceState.collectAsStateWithLifecycle()
+    val prefs by viewModel.localPrefs.collectAsStateWithLifecycle()
+    val treeViewMode by viewModel.treeViewMode.collectAsStateWithLifecycle()
+    val visualMode by viewModel.visualMode.collectAsStateWithLifecycle()
+    val selectedPersonId by viewModel.selectedPersonId.collectAsStateWithLifecycle()
+    val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
+    val nlLoading by viewModel.nlParsingLoading.collectAsStateWithLifecycle()
+    val proposedChanges by viewModel.proposedChanges.collectAsStateWithLifecycle()
+    val statusBanner by viewModel.statusBanner.collectAsStateWithLifecycle()
+    val exportJsonOutput by viewModel.exportJsonOutput.collectAsStateWithLifecycle()
+    val importPreview by viewModel.importPreview.collectAsStateWithLifecycle()
+    val lastInviteSecret by viewModel.lastInviteSecret.collectAsStateWithLifecycle()
+
+    var currentTab by rememberSaveable { mutableStateOf(MainTab.HOME) }
+    var showCreateTree by remember { mutableStateOf(false) }
+    var showAddEditPerson by remember { mutableStateOf(false) }
+    var editingPerson by remember { mutableStateOf<Person?>(null) }
+    var showDescribeRelative by remember { mutableStateOf(false) }
+    var showCustomRelation by remember { mutableStateOf(false) }
+    var customRelationInitialPair by remember { mutableStateOf<Pair<String?, String?>>(null to null) }
+
+    val snackbarHostState = remember { SnackbarHostState() }
+    LaunchedEffect(statusBanner) {
+        val msg = statusBanner
+        if (!msg.isNullOrBlank()) {
+            snackbarHostState.showSnackbar(msg)
+            viewModel.clearStatusBanner()
+        }
+    }
+
+    when (val current = state) {
+        UiState.Loading -> {
+            Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    CircularProgressIndicator()
+                    Spacer(Modifier.size(12.dp))
+                    Text("Loading Relate-You workspace...", style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+        }
+
+        is UiState.Error -> {
+            Box(modifier = modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        text = current.message,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                    Spacer(Modifier.size(16.dp))
+                    Button(onClick = onRetryBootstrap) { Text("Retry") }
+                }
+            }
+        }
+
+        is UiState.Success -> {
+            val data: WorkspaceData = current.data
+            val selectedPerson = selectedPersonId?.let { id -> data.persons.firstOrNull { it.id == id } }
+
+            if (selectedPerson != null) {
+                PersonProfileScreen(
+                    person = selectedPerson,
+                    data = data,
+                    onBack = { viewModel.selectPerson(null) },
+                    onEditPerson = { p ->
+                        editingPerson = p
+                        showAddEditPerson = true
+                    },
+                    onSetAsReference = { pid -> viewModel.switchReferencePerson(pid) },
+                    onAddAnotherRelation = { targetId ->
+                        customRelationInitialPair = data.referencePerson?.id to targetId
+                        showCustomRelation = true
+                    },
+                    onDeleteRelationship = { relId -> viewModel.deleteRelationship(relId) },
+                    onLinkToTree = { tree, pid -> viewModel.addExistingPersonToTree(tree, pid) },
+                    onPreviewDeletion = { pid -> viewModel.previewDeletion(pid) },
+                    onConfirmDeletePerson = { pid -> viewModel.deletePersonSafely(pid) }
+                )
+            } else {
+                BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+                    val useNavRail = maxWidth >= 600.dp
+
+                    Scaffold(
+                        contentWindowInsets = WindowInsets.safeDrawing,
+                        snackbarHost = { SnackbarHost(snackbarHostState) },
+                        bottomBar = {
+                            if (!useNavRail) {
+                                NavigationBar {
+                                    MainTab.entries.forEach { tab ->
+                                        NavigationBarItem(
+                                            selected = currentTab == tab,
+                                            onClick = { currentTab = tab },
+                                            icon = { Icon(tab.icon, contentDescription = tab.label) },
+                                            label = { Text(tab.label, maxLines = 1) },
+                                            modifier = Modifier.testTag("nav_tab_${tab.route}")
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    ) { innerPadding ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(innerPadding)
+                        ) {
+                            if (useNavRail) {
+                                NavigationRail {
+                                    MainTab.entries.forEach { tab ->
+                                        NavigationRailItem(
+                                            selected = currentTab == tab,
+                                            onClick = { currentTab = tab },
+                                            icon = { Icon(tab.icon, contentDescription = tab.label) },
+                                            label = { Text(tab.label) },
+                                            modifier = Modifier.testTag("rail_tab_${tab.route}")
+                                        )
+                                    }
+                                }
+                            }
+
+                            Box(modifier = Modifier.weight(1f).fillMaxSize()) {
+                                when (currentTab) {
+                                    MainTab.HOME -> HomeDashboardScreen(
+                                        data = data,
+                                        primaryLang = prefs.primaryLanguage,
+                                        secondaryLang = prefs.secondaryLanguage,
+                                        includeHiddenForSelf = prefs.includeHiddenForSelf,
+                                        onSwitchTree = viewModel::switchActiveTree,
+                                        onCreateTreeClick = { showCreateTree = true },
+                                        onSwitchReferencePerson = viewModel::switchReferencePerson,
+                                        onToggleGuestPrivacy = viewModel::toggleGuestPrivacyPreview,
+                                        onAddRelativeClick = {
+                                            editingPerson = null
+                                            showAddEditPerson = true
+                                        },
+                                        onDescribeRelativeClick = { showDescribeRelative = true },
+                                        onCustomRelationClick = {
+                                            customRelationInitialPair = data.referencePerson?.id to null
+                                            showCustomRelation = true
+                                        },
+                                        onOpenDiscoverClick = { currentTab = MainTab.DISCOVER },
+                                        onOpenTreesClick = { currentTab = MainTab.TREES },
+                                        onOpenPersonClick = { pid -> viewModel.selectPerson(pid) },
+                                        onLoadSampleFamily = viewModel::loadSampleExtendedFamily,
+                                        onSignInToSyncClick = onSignInToSync
+                                    )
+
+                                    MainTab.TREES -> FamilyTreesScreen(
+                                        data = data,
+                                        treeViewMode = treeViewMode,
+                                        visualMode = visualMode,
+                                        onTreeViewModeChange = viewModel::setTreeViewMode,
+                                        onVisualModeChange = viewModel::setVisualMode,
+                                        onSwitchTree = viewModel::switchActiveTree,
+                                        onOpenCreateTreeDialog = { showCreateTree = true },
+                                        onToggleArchiveTree = viewModel::toggleArchiveTree,
+                                        onDeleteTree = viewModel::deleteTree,
+                                        onAddExistingPersonToTree = viewModel::addExistingPersonToTree,
+                                        onMergeTrees = viewModel::mergeTrees,
+                                        onConnectViaMarriage = { aId, bId ->
+                                            viewModel.createStandardOrCustomRelationship(
+                                                personAId = aId,
+                                                personBId = bId,
+                                                type = RelationshipType.PARTNERSHIP,
+                                                biologicalStatus = BiologicalStatus.BIOLOGICAL,
+                                                partnershipStatus = PartnershipStatus.MARRIED,
+                                                startDate = "",
+                                                endDate = "",
+                                                customForwardLabel = "",
+                                                customInverseLabel = "",
+                                                symmetric = false,
+                                                customCategory = "",
+                                                customColorToken = com.example.domain.model.EdgeColorToken.CORAL,
+                                                customLineStyle = com.example.domain.model.EdgeLineStyle.SOLID,
+                                                notes = "Connected branches via marriage"
+                                            )
+                                        },
+                                        onShareTreeInvite = viewModel::createInvitation,
+                                        onOpenPerson = { pid -> viewModel.selectPerson(pid) },
+                                        onAddCustomRelation = {
+                                            customRelationInitialPair = data.referencePerson?.id to null
+                                            showCustomRelation = true
+                                        }
+                                    )
+
+                                    MainTab.DISCOVER -> DiscoverScreen(
+                                        data = data,
+                                        primaryLang = prefs.primaryLanguage,
+                                        secondaryLang = prefs.secondaryLanguage,
+                                        comparisonLangs = prefs.comparisonLanguages,
+                                        regionCode = prefs.regionCode,
+                                        includeHiddenForSelf = prefs.includeHiddenForSelf,
+                                        searchQuery = searchQuery,
+                                        onSearchQueryChange = viewModel::setSearchQuery,
+                                        onOpenPerson = { pid -> viewModel.selectPerson(pid) },
+                                        onAddRelationBetween = { aId, bId ->
+                                            customRelationInitialPair = aId to bId
+                                            showCustomRelation = true
+                                        },
+                                        onSaveCustomCallingName = viewModel::saveCustomCallingName
+                                    )
+
+                                    MainTab.EVENTS -> EventsAndMemoriesScreen(
+                                        data = data,
+                                        onSaveEvent = viewModel::saveEvent,
+                                        onDeleteEvent = viewModel::deleteEvent,
+                                        onSaveMemory = viewModel::saveMemory,
+                                        onOpenPerson = { pid -> viewModel.selectPerson(pid) }
+                                    )
+
+                                    MainTab.PROFILE -> ProfileAndSettingsScreen(
+                                        data = data,
+                                        primaryLang = prefs.primaryLanguage,
+                                        secondaryLang = prefs.secondaryLanguage,
+                                        comparisonLangs = prefs.comparisonLanguages,
+                                        regionCode = prefs.regionCode,
+                                        themeMode = prefs.themeMode,
+                                        rtlPreviewEnabled = prefs.rtlPreviewEnabled,
+                                        exportJsonOutput = exportJsonOutput,
+                                        importPreview = importPreview,
+                                        lastInviteSecret = lastInviteSecret,
+                                        onUpdateLanguages = viewModel::updateLanguageSettings,
+                                        onUpdateTheme = viewModel::updateThemeSettings,
+                                        onExportJson = viewModel::generateBackupJson,
+                                        onClearExportJson = viewModel::clearExportJson,
+                                        onPreviewImportJson = viewModel::previewImportJson,
+                                        onConfirmImport = viewModel::confirmImportBackup,
+                                        onCancelImport = viewModel::cancelImportPreview,
+                                        onRevokeInvite = viewModel::revokeInvitation,
+                                        onDismissConflict = viewModel::dismissConflict,
+                                        onSignOut = onSignOut,
+                                        onSignInToSync = onSignInToSync
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Modals accessible from anywhere in the app
+            if (showCreateTree) {
+                CreateFamilyTreeDialog(
+                    data = data,
+                    onDismiss = { showCreateTree = false },
+                    onCreate = viewModel::createFamilyTree
+                )
+            }
+
+            if (showAddEditPerson) {
+                AddOrEditPersonDialog(
+                    data = data,
+                    editingPerson = editingPerson,
+                    onDismiss = {
+                        showAddEditPerson = false
+                        editingPerson = null
+                    },
+                    onSave = { person, treeId, contact, connectId, type, aIsParent, bio ->
+                        viewModel.savePersonAndOptionalLink(
+                            person = person,
+                            treeIdToAttach = treeId,
+                            privateContact = contact,
+                            connectToPersonId = connectId,
+                            connectAsType = type,
+                            connectAsAIsParentOrSource = aIsParent,
+                            biologicalStatus = bio
+                        )
+                    }
+                )
+            }
+
+            if (showDescribeRelative) {
+                DescribeRelativeDialog(
+                    isLoading = nlLoading,
+                    proposal = proposedChanges,
+                    onDismiss = { showDescribeRelative = false },
+                    onParse = viewModel::parseRelativeDescription,
+                    onConfirmCommit = viewModel::confirmProposedChanges,
+                    onDiscardProposal = viewModel::dismissProposedChanges
+                )
+            }
+
+            if (showCustomRelation) {
+                CustomRelationBuilderDialog(
+                    data = data,
+                    initialPersonAId = customRelationInitialPair.first,
+                    initialPersonBId = customRelationInitialPair.second,
+                    onDismiss = { showCustomRelation = false },
+                    onCreateRelation = { aId, bId, type, bio, part, sDate, eDate, fwd, inv, sym, cat, color, style, notes, tplName, cLang, cTerm, cTranslit ->
+                        viewModel.createStandardOrCustomRelationship(
+                            personAId = aId,
+                            personBId = bId,
+                            type = type,
+                            biologicalStatus = bio,
+                            partnershipStatus = part,
+                            startDate = sDate,
+                            endDate = eDate,
+                            customForwardLabel = fwd,
+                            customInverseLabel = inv,
+                            symmetric = sym,
+                            customCategory = cat,
+                            customColorToken = color,
+                            customLineStyle = style,
+                            notes = notes,
+                            saveAsTemplateName = tplName,
+                            extraCallingNameLang = cLang,
+                            extraCallingNameTerm = cTerm,
+                            extraCallingNameTranslit = cTranslit
+                        )
+                    }
+                )
+            }
+        }
+    }
+}

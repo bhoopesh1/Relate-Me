@@ -1,0 +1,868 @@
+package com.example.ui.viewmodel
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.core.UiState
+import com.example.data.local.BackupImportPreview
+import com.example.data.local.BackupManager
+import com.example.data.local.PendingMutationEntity
+import com.example.data.local.SyncConflictEntity
+import com.example.data.repository.FamilyRepository
+import com.example.data.repository.LocalAppPreferences
+import com.example.data.repository.UserPreferencesRepository
+import com.example.domain.ai.RelativeDescriptionParser
+import com.example.domain.engine.RelationshipGraphEngine
+import com.example.domain.i18n.CallingNameResolver
+import com.example.domain.i18n.ResolvedCallingName
+import com.example.domain.model.BiologicalStatus
+import com.example.domain.model.CallingNameTargetType
+import com.example.domain.model.CustomCallingName
+import com.example.domain.model.CustomRelationTemplate
+import com.example.domain.model.DeletionImpactPreview
+import com.example.domain.model.EdgeColorToken
+import com.example.domain.model.EdgeLineStyle
+import com.example.domain.model.EventType
+import com.example.domain.model.FamilyEvent
+import com.example.domain.model.FamilyMemory
+import com.example.domain.model.FamilySpace
+import com.example.domain.model.FamilyTree
+import com.example.domain.model.Invitation
+import com.example.domain.model.MemoryType
+import com.example.domain.model.PartnershipStatus
+import com.example.domain.model.Person
+import com.example.domain.model.PersonPrivateContact
+import com.example.domain.model.ProposedGraphChanges
+import com.example.domain.model.Relationship
+import com.example.domain.model.RelationshipType
+import com.example.domain.model.ResolvedRelation
+import com.example.domain.model.ThemeMode
+import com.example.domain.model.TreeViewMode
+import com.example.domain.model.UserProfile
+import com.example.domain.model.VisualMode
+import com.google.firebase.auth.FirebaseUser
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+data class WorkspaceData(
+    val userProfile: UserProfile,
+    val space: FamilySpace,
+    val trees: List<FamilyTree>,
+    val persons: List<Person>,
+    val privateContacts: List<PersonPrivateContact>,
+    val relationships: List<Relationship>,
+    val customTemplates: List<CustomRelationTemplate>,
+    val callingNames: List<CustomCallingName>,
+    val events: List<FamilyEvent>,
+    val memories: List<FamilyMemory>,
+    val invitations: List<Invitation>,
+    val activeTree: FamilyTree?,
+    val referencePerson: Person?,
+    val visiblePersonsInView: List<Person>,
+    val relationsByPersonId: Map<String, List<ResolvedRelation>>,
+    val callingNamesByPersonId: Map<String, List<Pair<ResolvedRelation, List<ResolvedCallingName>>>>,
+    val pendingMutations: List<PendingMutationEntity>,
+    val conflicts: List<SyncConflictEntity>,
+    val isGuestMode: Boolean = false,
+)
+
+class RelateYouViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val repo = FamilyRepository(application)
+    private val prefsRepo = UserPreferencesRepository(application)
+    private val nlParser = RelativeDescriptionParser()
+
+    private val _session = MutableStateFlow<Pair<UserProfile, FamilySpace>?>(null)
+    private val _bootstrapError = MutableStateFlow<String?>(null)
+    private val _isBootstrapping = MutableStateFlow(false)
+
+    private val _treeViewMode = MutableStateFlow(TreeViewMode.FULL_NETWORK)
+    val treeViewMode: StateFlow<TreeViewMode> = _treeViewMode.asStateFlow()
+
+    private val _visualMode = MutableStateFlow(VisualMode.TRADITIONAL_TREE)
+    val visualMode: StateFlow<VisualMode> = _visualMode.asStateFlow()
+
+    private val _selectedPersonId = MutableStateFlow<String?>(null)
+    val selectedPersonId: StateFlow<String?> = _selectedPersonId.asStateFlow()
+
+    private val _comparePersonAId = MutableStateFlow<String?>(null)
+    val comparePersonAId: StateFlow<String?> = _comparePersonAId.asStateFlow()
+
+    private val _comparePersonBId = MutableStateFlow<String?>(null)
+    val comparePersonBId: StateFlow<String?> = _comparePersonBId.asStateFlow()
+
+    private val _searchQuery = MutableStateFlow("")
+    val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
+
+    private val _nlParsingLoading = MutableStateFlow(false)
+    val nlParsingLoading: StateFlow<Boolean> = _nlParsingLoading.asStateFlow()
+
+    private val _proposedChanges = MutableStateFlow<ProposedGraphChanges?>(null)
+    val proposedChanges: StateFlow<ProposedGraphChanges?> = _proposedChanges.asStateFlow()
+
+    private val _statusBanner = MutableStateFlow<String?>(null)
+    val statusBanner: StateFlow<String?> = _statusBanner.asStateFlow()
+
+    private val _exportJsonOutput = MutableStateFlow<String?>(null)
+    val exportJsonOutput: StateFlow<String?> = _exportJsonOutput.asStateFlow()
+
+    private val _importPreview = MutableStateFlow<BackupImportPreview?>(null)
+    val importPreview: StateFlow<BackupImportPreview?> = _importPreview.asStateFlow()
+
+    private val _lastInviteSecret = MutableStateFlow<String?>(null)
+    val lastInviteSecret: StateFlow<String?> = _lastInviteSecret.asStateFlow()
+
+    val localPrefs: StateFlow<LocalAppPreferences> = prefsRepo.preferencesFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), LocalAppPreferences())
+
+    private var activeUid: String = ""
+
+    fun bootstrapForUser(user: FirebaseUser) {
+        if (activeUid == user.uid && _session.value != null) return
+        activeUid = user.uid
+        viewModelScope.launch {
+            _isBootstrapping.value = true
+            _bootstrapError.value = null
+            val res = repo.ensureUserAndDefaultSpace(
+                uid = user.uid,
+                displayName = user.displayName ?: user.email?.substringBefore("@") ?: "Family Member",
+                prefs = localPrefs.value
+            )
+            res.onSuccess { pair ->
+                val migratedCount = repo.migrateGuestWorkspaceIfPresent(user.uid, pair.second)
+                    .getOrDefault(0)
+                _session.value = pair
+                val currentRef = localPrefs.value.referencePersonId
+                if ((currentRef.isBlank() || currentRef == "person_guest_self") && pair.second.selfPersonId.isNotBlank()) {
+                    prefsRepo.setReferencePersonId(pair.second.selfPersonId)
+                }
+                if (migratedCount > 0) {
+                    _statusBanner.value = "Synced $migratedCount local Guest profile(s) to your Google Cloud space!"
+                }
+            }.onFailure { err ->
+                _bootstrapError.value = err.message ?: "Failed to initialize family workspace."
+            }
+            _isBootstrapping.value = false
+        }
+    }
+
+    fun bootstrapGuestMode() {
+        if (activeUid == FamilyRepository.GUEST_UID && _session.value != null) return
+        activeUid = FamilyRepository.GUEST_UID
+        viewModelScope.launch {
+            _isBootstrapping.value = true
+            _bootstrapError.value = null
+            val res = repo.ensureGuestWorkspace(localPrefs.value)
+            res.onSuccess { pair ->
+                _session.value = pair
+                if (localPrefs.value.referencePersonId.isBlank() && pair.second.selfPersonId.isNotBlank()) {
+                    prefsRepo.setReferencePersonId(pair.second.selfPersonId)
+                }
+            }.onFailure { err ->
+                _bootstrapError.value = err.message ?: "Failed to initialize guest workspace."
+            }
+            _isBootstrapping.value = false
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val workspaceState: StateFlow<UiState<WorkspaceData>> = combine(
+        _session,
+        _bootstrapError,
+        _isBootstrapping
+    ) { session, err, loading -> Triple(session, err, loading) }
+        .flatMapLatest { (session, err, loading) ->
+            when {
+                err != null -> flowOf(UiState.Error(err))
+                loading || session == null -> flowOf(UiState.Loading)
+                else -> {
+                    val (profile, space) = session
+                    val uid = profile.userId
+                    val coreFlow = combine(
+                        repo.observeTrees(space.id, uid),
+                        repo.observePersons(space.id, uid),
+                        repo.observePrivateContacts(space.id, uid),
+                        repo.observeRelationships(space.id, uid),
+                        repo.observeCustomTemplates(space.id, uid)
+                    ) { trees, persons, contacts, rels, templates ->
+                        CoreSlice(trees, persons, contacts, rels, templates)
+                    }
+
+                    val secondaryFlow = combine(
+                        repo.observeCallingNames(space.id, uid),
+                        repo.observeEvents(space.id, uid),
+                        repo.observeMemories(space.id, uid),
+                        repo.observeInvitations(uid),
+                        repo.observePendingMutations(),
+                        repo.observeConflicts()
+                    ) { args ->
+                        @Suppress("UNCHECKED_CAST")
+                        SecondarySlice(
+                            callingNames = args[0] as List<CustomCallingName>,
+                            events = args[1] as List<FamilyEvent>,
+                            memories = args[2] as List<FamilyMemory>,
+                            invitations = args[3] as List<Invitation>,
+                            pending = args[4] as List<PendingMutationEntity>,
+                            conflicts = args[5] as List<SyncConflictEntity>
+                        )
+                    }
+
+                    combine(coreFlow, secondaryFlow, localPrefs, _treeViewMode) { core, sec, prefs, viewMode ->
+                        val activeTrees = core.trees.sortedWith(compareBy<FamilyTree> { it.archived }.thenBy { it.treeName })
+                        val activeTree = activeTrees.firstOrNull { it.id == prefs.activeTreeId }
+                            ?: activeTrees.firstOrNull { !it.archived }
+                            ?: activeTrees.firstOrNull()
+
+                        val includeHidden = prefs.includeHiddenForSelf
+                        val accessiblePersons = if (includeHidden) core.persons else core.persons.filter { !it.hiddenFromGuests }
+
+                        val refPerson = accessiblePersons.firstOrNull { it.id == prefs.referencePersonId }
+                            ?: accessiblePersons.firstOrNull { it.id == activeTree?.referencePersonId }
+                            ?: accessiblePersons.firstOrNull { it.id == space.selfPersonId }
+                            ?: accessiblePersons.firstOrNull()
+
+                        val filteredForView = computePersonsInViewMode(
+                            mode = viewMode,
+                            activeTree = activeTree,
+                            referencePerson = refPerson,
+                            persons = accessiblePersons,
+                            relationships = core.relationships
+                        )
+
+                        val activeLanguages = buildList {
+                            add(prefs.primaryLanguage)
+                            add(prefs.secondaryLanguage)
+                            addAll(prefs.comparisonLanguages)
+                        }.distinct()
+
+                        val relationsByPerson = if (refPerson != null) {
+                            accessiblePersons.associate { person ->
+                                val rels = RelationshipGraphEngine.findAllRelationships(
+                                    fromPersonId = refPerson.id,
+                                    toPersonId = person.id,
+                                    allPersons = accessiblePersons,
+                                    allRelationships = core.relationships,
+                                    includeHidden = includeHidden
+                                )
+                                person.id to rels
+                            }
+                        } else emptyMap()
+
+                        val callingNamesByPerson = accessiblePersons.associate { person ->
+                            val rels = relationsByPerson[person.id].orEmpty()
+                            val resolved = CallingNameResolver.resolveAllCallingNamesForPerson(
+                                relations = rels,
+                                personId = person.id,
+                                languages = activeLanguages,
+                                regionCode = prefs.regionCode,
+                                customNames = sec.callingNames
+                            )
+                            person.id to resolved
+                        }
+
+                        UiState.Success(
+                            WorkspaceData(
+                                userProfile = profile,
+                                space = space,
+                                trees = activeTrees,
+                                persons = accessiblePersons,
+                                privateContacts = core.privateContacts,
+                                relationships = core.relationships,
+                                customTemplates = core.customTemplates,
+                                callingNames = sec.callingNames,
+                                events = sec.events.sortedBy { it.eventDate },
+                                memories = sec.memories.sortedByDescending { it.eventDate },
+                                invitations = sec.invitations,
+                                activeTree = activeTree,
+                                referencePerson = refPerson,
+                                visiblePersonsInView = filteredForView,
+                                relationsByPersonId = relationsByPerson,
+                                callingNamesByPersonId = callingNamesByPerson,
+                                pendingMutations = sec.pending,
+                                conflicts = sec.conflicts,
+                                isGuestMode = FamilyRepository.isGuestUid(profile.userId)
+                            )
+                        ) as UiState<WorkspaceData>
+                    }.catch { flowErr ->
+                        emit(UiState.Error(flowErr.localizedMessage ?: "Failed to sync family workspace."))
+                    }
+                }
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UiState.Loading)
+
+    private data class CoreSlice(
+        val trees: List<FamilyTree>,
+        val persons: List<Person>,
+        val privateContacts: List<PersonPrivateContact>,
+        val relationships: List<Relationship>,
+        val customTemplates: List<CustomRelationTemplate>,
+    )
+
+    private data class SecondarySlice(
+        val callingNames: List<CustomCallingName>,
+        val events: List<FamilyEvent>,
+        val memories: List<FamilyMemory>,
+        val invitations: List<Invitation>,
+        val pending: List<PendingMutationEntity>,
+        val conflicts: List<SyncConflictEntity>,
+    )
+
+    private fun computePersonsInViewMode(
+        mode: TreeViewMode,
+        activeTree: FamilyTree?,
+        referencePerson: Person?,
+        persons: List<Person>,
+        relationships: List<Relationship>,
+    ): List<Person> {
+        val map = persons.associateBy { it.id }
+        return when (mode) {
+            TreeViewMode.FULL_NETWORK -> persons
+            TreeViewMode.SINGLE_BRANCH -> {
+                if (activeTree == null || activeTree.personIds.isEmpty()) persons
+                else activeTree.personIds.mapNotNull { map[it] }.ifEmpty { persons }
+            }
+            TreeViewMode.ANCESTOR_TREE -> {
+                val startId = referencePerson?.id ?: return persons
+                val resultIds = linkedSetOf(startId)
+                val queue = ArrayDeque<String>().apply { add(startId) }
+                while (queue.isNotEmpty()) {
+                    val cur = queue.removeFirst()
+                    relationships.filter { it.typeEnum == RelationshipType.PARENT_CHILD && it.personBId == cur }
+                        .forEach { rel ->
+                            if (resultIds.add(rel.personAId)) queue.add(rel.personAId)
+                        }
+                }
+                resultIds.mapNotNull { map[it] }
+            }
+            TreeViewMode.DESCENDANT_TREE -> {
+                val startId = referencePerson?.id ?: return persons
+                val resultIds = linkedSetOf(startId)
+                val descendants = RelationshipGraphEngine.findConnectedThroughAncestor(startId, persons, relationships)
+                descendants.forEach { resultIds.add(it.id) }
+                resultIds.mapNotNull { map[it] }
+            }
+        }
+    }
+
+    // --- UI Actions & Selection ---
+
+    fun clearStatusBanner() { _statusBanner.value = null }
+    fun showBannerMessage(message: String) { _statusBanner.value = message }
+    fun setTreeViewMode(mode: TreeViewMode) { _treeViewMode.value = mode }
+    fun setVisualMode(mode: VisualMode) { _visualMode.value = mode }
+    fun selectPerson(personId: String?) { _selectedPersonId.value = personId }
+    fun setSearchQuery(query: String) { _searchQuery.value = query }
+    fun setComparePair(aId: String?, bId: String?) {
+        _comparePersonAId.value = aId
+        _comparePersonBId.value = bId
+    }
+
+    fun switchActiveTree(treeId: String) {
+        viewModelScope.launch { prefsRepo.setActiveTreeId(treeId) }
+    }
+
+    fun switchReferencePerson(personId: String) {
+        viewModelScope.launch { prefsRepo.setReferencePersonId(personId) }
+    }
+
+    fun toggleGuestPrivacyPreview(includeHidden: Boolean) {
+        viewModelScope.launch { prefsRepo.setIncludeHidden(includeHidden) }
+    }
+
+    fun updateLanguageSettings(primary: String, secondary: String, comparison: List<String>, regionCode: String) {
+        viewModelScope.launch {
+            prefsRepo.updateLanguages(primary, secondary, comparison, regionCode)
+            val session = _session.value ?: return@launch
+            repo.updateUserProfilePreferences(
+                uid = session.first.userId,
+                primaryLanguage = primary,
+                secondaryLanguage = secondary,
+                comparisonLanguages = comparison,
+                countryCode = session.first.countryCode,
+                regionCode = regionCode,
+                themeMode = localPrefs.value.themeMode.name,
+                rtlPreviewEnabled = localPrefs.value.rtlPreviewEnabled
+            )
+            _statusBanner.value = "Updated language & regional preferences."
+        }
+    }
+
+    fun updateThemeSettings(mode: ThemeMode, rtlPreview: Boolean) {
+        viewModelScope.launch {
+            prefsRepo.updateTheme(mode, rtlPreview)
+            val session = _session.value ?: return@launch
+            repo.updateUserProfilePreferences(
+                uid = session.first.userId,
+                primaryLanguage = localPrefs.value.primaryLanguage,
+                secondaryLanguage = localPrefs.value.secondaryLanguage,
+                comparisonLanguages = localPrefs.value.comparisonLanguages,
+                countryCode = session.first.countryCode,
+                regionCode = localPrefs.value.regionCode,
+                themeMode = mode.name,
+                rtlPreviewEnabled = rtlPreview
+            )
+        }
+    }
+
+    // --- Tree Operations ---
+
+    fun createFamilyTree(
+        name: String,
+        description: String,
+        branchCategory: String,
+        referencePersonId: String,
+        initialPersonIds: List<String>,
+        approvalRequired: Boolean,
+    ) {
+        val session = _session.value ?: return
+        viewModelScope.launch {
+            repo.createFamilyTree(
+                space = session.second,
+                uid = session.first.userId,
+                treeName = name,
+                description = description,
+                branchCategory = branchCategory,
+                referencePersonId = referencePersonId,
+                initialPersonIds = initialPersonIds,
+                approvalRequired = approvalRequired
+            ).onSuccess { created ->
+                prefsRepo.setActiveTreeId(created.id)
+                _statusBanner.value = "Created family tree \"${created.treeName}\"."
+            }.onFailure {
+                _statusBanner.value = it.localizedMessage ?: "Failed to create tree."
+            }
+        }
+    }
+
+    fun toggleArchiveTree(tree: FamilyTree) {
+        val session = _session.value ?: return
+        viewModelScope.launch {
+            repo.updateFamilyTree(session.second.id, session.first.userId, tree.copy(archived = !tree.archived))
+                .onSuccess {
+                    _statusBanner.value = if (!tree.archived) "Archived \"${tree.treeName}\"." else "Restored \"${tree.treeName}\"."
+                }
+        }
+    }
+
+    fun addExistingPersonToTree(tree: FamilyTree, personId: String) {
+        val session = _session.value ?: return
+        viewModelScope.launch {
+            repo.addExistingPersonToTree(session.second.id, session.first.userId, tree, personId)
+                .onSuccess { _statusBanner.value = "Linked existing profile into \"${tree.treeName}\" without duplication." }
+        }
+    }
+
+    fun mergeTrees(source: FamilyTree, target: FamilyTree, archiveSource: Boolean) {
+        val session = _session.value ?: return
+        viewModelScope.launch {
+            repo.mergeFamilyTrees(session.second.id, session.first.userId, source, target, archiveSource)
+                .onSuccess {
+                    prefsRepo.setActiveTreeId(target.id)
+                    _statusBanner.value = "Merged \"${source.treeName}\" into \"${target.treeName}\"."
+                }
+        }
+    }
+
+    fun deleteTree(treeId: String) {
+        val session = _session.value ?: return
+        viewModelScope.launch {
+            repo.deleteFamilyTree(session.second.id, session.first.userId, treeId)
+                .onSuccess { _statusBanner.value = "Deleted family branch." }
+        }
+    }
+
+    // --- Person & Relationship CRUD ---
+
+    fun savePersonAndOptionalLink(
+        person: Person,
+        treeIdToAttach: String?,
+        privateContact: PersonPrivateContact?,
+        connectToPersonId: String? = null,
+        connectAsType: RelationshipType? = null,
+        connectAsAIsParentOrSource: Boolean = true,
+        biologicalStatus: BiologicalStatus = BiologicalStatus.BIOLOGICAL,
+        partnershipStatus: PartnershipStatus = PartnershipStatus.NONE,
+    ) {
+        val session = _session.value ?: return
+        val currentData = (workspaceState.value as? UiState.Success)?.data ?: return
+        viewModelScope.launch {
+            val savedRes = repo.savePerson(
+                space = session.second,
+                uid = session.first.userId,
+                person = person,
+                treeIdToAttach = treeIdToAttach,
+                allTrees = currentData.trees,
+                privateContact = privateContact
+            )
+            savedRes.onSuccess { savedPerson ->
+                var createdLinksCount = 0
+                if (!connectToPersonId.isNullOrBlank() && connectAsType != null && connectToPersonId != savedPerson.id) {
+                    val aId = if (connectAsAIsParentOrSource) connectToPersonId else savedPerson.id
+                    val bId = if (connectAsAIsParentOrSource) savedPerson.id else connectToPersonId
+                    val effectivePartnershipStatus = if (connectAsType == RelationshipType.PARTNERSHIP && partnershipStatus == PartnershipStatus.NONE) {
+                        PartnershipStatus.MARRIED
+                    } else {
+                        partnershipStatus
+                    }
+                    val createdRes = repo.createRelationshipWithAutoLinks(
+                        space = session.second,
+                        uid = session.first.userId,
+                        existingRelationships = currentData.relationships,
+                        personAId = aId,
+                        personBId = bId,
+                        type = connectAsType,
+                        biologicalStatus = biologicalStatus,
+                        partnershipStatus = effectivePartnershipStatus
+                    )
+                    val createdLinks = createdRes.getOrDefault(emptyList())
+                    createdLinksCount = createdLinks.size
+
+                    // When adding a sibling, also attach them to any branch trees containing both the anchor sibling and their parent(s)
+                    if (connectAsType == RelationshipType.SIBLING_FALLBACK) {
+                        val parentIds = createdLinks
+                            .filter { it.typeEnum == RelationshipType.PARENT_CHILD && it.personBId == savedPerson.id }
+                            .map { it.personAId }
+                            .toSet()
+                        if (parentIds.isNotEmpty()) {
+                            currentData.trees
+                                .filter { tree ->
+                                    !tree.archived &&
+                                        tree.id != treeIdToAttach &&
+                                        connectToPersonId in tree.personIds &&
+                                        parentIds.any { it in tree.personIds }
+                                }
+                                .forEach { branchTree ->
+                                    repo.addExistingPersonToTree(session.second.id, session.first.userId, branchTree, savedPerson.id)
+                                }
+                        }
+                    }
+                }
+                _statusBanner.value = if (connectAsType == RelationshipType.SIBLING_FALLBACK && createdLinksCount > 0) {
+                    "Saved ${savedPerson.fullName} and auto-linked to parents & family relations."
+                } else {
+                    "Saved ${savedPerson.fullName}."
+                }
+            }.onFailure {
+                _statusBanner.value = it.localizedMessage ?: "Failed to save profile."
+            }
+        }
+    }
+
+    fun previewDeletion(personId: String): DeletionImpactPreview? {
+        val currentData = (workspaceState.value as? UiState.Success)?.data ?: return null
+        return RelationshipGraphEngine.previewPersonDeletion(
+            personId = personId,
+            persons = currentData.persons,
+            relationships = currentData.relationships,
+            trees = currentData.trees
+        )
+    }
+
+    fun deletePersonSafely(personId: String) {
+        val session = _session.value ?: return
+        val currentData = (workspaceState.value as? UiState.Success)?.data ?: return
+        viewModelScope.launch {
+            repo.deletePersonSafely(
+                spaceId = session.second.id,
+                uid = session.first.userId,
+                personId = personId,
+                relationships = currentData.relationships,
+                trees = currentData.trees
+            ).onSuccess {
+                if (_selectedPersonId.value == personId) _selectedPersonId.value = null
+                _statusBanner.value = "Safely removed profile and updated connections."
+            }
+        }
+    }
+
+    fun createStandardOrCustomRelationship(
+        personAId: String,
+        personBId: String,
+        type: RelationshipType,
+        biologicalStatus: BiologicalStatus,
+        partnershipStatus: PartnershipStatus,
+        startDate: String,
+        endDate: String,
+        customForwardLabel: String,
+        customInverseLabel: String,
+        symmetric: Boolean,
+        customCategory: String,
+        customColorToken: EdgeColorToken,
+        customLineStyle: EdgeLineStyle,
+        notes: String,
+        saveAsTemplateName: String = "",
+        extraCallingNameLang: String = "",
+        extraCallingNameTerm: String = "",
+        extraCallingNameTranslit: String = "",
+    ) {
+        val session = _session.value ?: return
+        val currentData = (workspaceState.value as? UiState.Success)?.data ?: return
+        viewModelScope.launch {
+            var templateId = ""
+            if (saveAsTemplateName.isNotBlank() && type == RelationshipType.CUSTOM) {
+                repo.saveCustomTemplate(
+                    space = session.second,
+                    uid = session.first.userId,
+                    templateName = saveAsTemplateName,
+                    forwardLabel = customForwardLabel,
+                    inverseLabel = customInverseLabel,
+                    symmetric = symmetric,
+                    categoryTag = customCategory,
+                    colorToken = customColorToken,
+                    lineStyle = customLineStyle
+                ).onSuccess { templateId = it.id }
+            }
+
+            repo.createRelationship(
+                space = session.second,
+                uid = session.first.userId,
+                existingRelationships = currentData.relationships,
+                personAId = personAId,
+                personBId = personBId,
+                type = type,
+                biologicalStatus = biologicalStatus,
+                partnershipStatus = partnershipStatus,
+                startDate = startDate,
+                endDate = endDate,
+                customForwardLabel = customForwardLabel,
+                customInverseLabel = customInverseLabel,
+                symmetric = symmetric,
+                customCategory = customCategory,
+                customColorToken = customColorToken,
+                customLineStyle = customLineStyle,
+                customTemplateId = templateId,
+                notes = notes
+            ).onSuccess { rel ->
+                if (extraCallingNameTerm.isNotBlank() && extraCallingNameLang.isNotBlank()) {
+                    repo.saveCustomCallingName(
+                        space = session.second,
+                        uid = session.first.userId,
+                        targetType = CallingNameTargetType.RELATIONSHIP,
+                        targetId = rel.id,
+                        languageCode = extraCallingNameLang,
+                        callingName = extraCallingNameTerm,
+                        transliteration = extraCallingNameTranslit,
+                        pronunciation = "",
+                        familyTradition = customCategory.ifBlank { "Custom Relation" },
+                        preferred = true
+                    )
+                }
+                _statusBanner.value = if (type == RelationshipType.CUSTOM) {
+                    "Added custom relation \"$customForwardLabel\"."
+                } else {
+                    "Added ${type.displayLabel} connection."
+                }
+            }.onFailure {
+                _statusBanner.value = it.localizedMessage ?: "Failed to add relationship."
+            }
+        }
+    }
+
+    fun deleteRelationship(relationshipId: String) {
+        val session = _session.value ?: return
+        viewModelScope.launch {
+            repo.deleteRelationship(session.second.id, session.first.userId, relationshipId)
+                .onSuccess { _statusBanner.value = "Removed relationship link." }
+        }
+    }
+
+    // --- Natural Language Parsing & Confirmation Gate ---
+
+    fun parseRelativeDescription(sentence: String, preferAi: Boolean = true) {
+        val currentData = (workspaceState.value as? UiState.Success)?.data ?: return
+        viewModelScope.launch {
+            _nlParsingLoading.value = true
+            val res = nlParser.parseDescription(
+                sentence = sentence,
+                referencePerson = currentData.referencePerson,
+                existingPersons = currentData.persons,
+                existingRelationships = currentData.relationships,
+                preferAi = preferAi
+            )
+            res.onSuccess { proposal ->
+                _proposedChanges.value = proposal
+            }.onFailure { err ->
+                _statusBanner.value = err.message ?: "Unable to parse sentence."
+            }
+            _nlParsingLoading.value = false
+        }
+    }
+
+    fun dismissProposedChanges() { _proposedChanges.value = null }
+
+    fun confirmProposedChanges() {
+        val session = _session.value ?: return
+        val currentData = (workspaceState.value as? UiState.Success)?.data ?: return
+        val proposal = _proposedChanges.value ?: return
+        viewModelScope.launch {
+            repo.commitProposedGraphChanges(
+                space = session.second,
+                uid = session.first.userId,
+                proposal = proposal,
+                targetTree = currentData.activeTree,
+                existingRelationships = currentData.relationships
+            ).onSuccess {
+                _proposedChanges.value = null
+                _statusBanner.value = "Confirmed and added relative(s) to your family graph."
+            }.onFailure {
+                _statusBanner.value = it.localizedMessage ?: "Failed to apply proposed graph changes."
+            }
+        }
+    }
+
+    // --- Calling Names, Events, Memories, Invitations ---
+
+    fun saveCustomCallingName(
+        targetType: CallingNameTargetType,
+        targetId: String,
+        languageCode: String,
+        callingName: String,
+        transliteration: String,
+        pronunciation: String,
+        familyTradition: String,
+    ) {
+        val session = _session.value ?: return
+        viewModelScope.launch {
+            repo.saveCustomCallingName(
+                space = session.second,
+                uid = session.first.userId,
+                targetType = targetType,
+                targetId = targetId,
+                languageCode = languageCode,
+                callingName = callingName,
+                transliteration = transliteration,
+                pronunciation = pronunciation,
+                familyTradition = familyTradition,
+                preferred = true
+            ).onSuccess {
+                _statusBanner.value = "Saved preferred calling name \"$callingName\"."
+            }
+        }
+    }
+
+    fun saveEvent(
+        personId: String,
+        title: String,
+        eventType: EventType,
+        eventDate: String,
+        timezoneId: String,
+        description: String,
+        reminderEnabled: Boolean,
+    ) {
+        val session = _session.value ?: return
+        viewModelScope.launch {
+            repo.saveEvent(session.second, session.first.userId, personId, title, eventType, eventDate, timezoneId, description, reminderEnabled)
+                .onSuccess { _statusBanner.value = "Saved event \"$title\"." }
+        }
+    }
+
+    fun deleteEvent(eventId: String) {
+        val session = _session.value ?: return
+        viewModelScope.launch { repo.deleteEvent(session.second.id, session.first.userId, eventId) }
+    }
+
+    fun saveMemory(
+        title: String,
+        description: String,
+        memoryType: MemoryType,
+        eventDate: String,
+        mediaUri: String,
+        linkedPersonIds: List<String>,
+    ) {
+        val session = _session.value ?: return
+        viewModelScope.launch {
+            repo.saveMemory(session.second, session.first.userId, title, description, memoryType, eventDate, mediaUri, linkedPersonIds)
+                .onSuccess { _statusBanner.value = "Saved memory \"$title\"." }
+        }
+    }
+
+    fun createInvitation(treeId: String, role: String, email: String) {
+        val session = _session.value ?: return
+        viewModelScope.launch {
+            repo.createInvitation(session.second, session.first.userId, treeId, role, email)
+                .onSuccess { (_, secret) ->
+                    _lastInviteSecret.value = secret
+                    _statusBanner.value = "Invitation created. Share code: $secret"
+                }
+                .onFailure { err ->
+                    _statusBanner.value = err.message ?: "Unable to create invitation."
+                }
+        }
+    }
+
+    fun revokeInvitation(inviteId: String) {
+        viewModelScope.launch { repo.revokeInvitation(inviteId) }
+    }
+
+    fun dismissConflict(conflictId: String) {
+        viewModelScope.launch { repo.dismissConflict(conflictId) }
+    }
+
+    // --- Backup Export / Import & Sample Seed ---
+
+    fun generateBackupJson() {
+        val data = (workspaceState.value as? UiState.Success)?.data ?: return
+        _exportJsonOutput.value = BackupManager.exportToJson(
+            trees = data.trees,
+            persons = data.persons,
+            relationships = data.relationships,
+            customTemplates = data.customTemplates,
+            callingNames = data.callingNames,
+            events = data.events,
+            memories = data.memories
+        )
+    }
+
+    fun clearExportJson() { _exportJsonOutput.value = null }
+
+    fun previewImportJson(rawJson: String) {
+        val data = (workspaceState.value as? UiState.Success)?.data ?: return
+        BackupManager.parseAndPreviewImport(rawJson, data.persons)
+            .onSuccess { _importPreview.value = it }
+            .onFailure { _statusBanner.value = it.message ?: "Invalid backup JSON." }
+    }
+
+    fun cancelImportPreview() { _importPreview.value = null }
+
+    fun confirmImportBackup() {
+        val session = _session.value ?: return
+        val preview = _importPreview.value ?: return
+        viewModelScope.launch {
+            repo.importBackupPayload(session.second, session.first.userId, preview.payload)
+                .onSuccess {
+                    _importPreview.value = null
+                    _statusBanner.value = "Imported ${preview.newPersonCount} profiles & ${preview.newTreeCount} branches."
+                }.onFailure {
+                    _statusBanner.value = it.localizedMessage ?: "Backup import failed."
+                }
+        }
+    }
+
+    fun loadSampleExtendedFamily() {
+        val session = _session.value ?: return
+        val data = (workspaceState.value as? UiState.Success)?.data ?: return
+        val selfPerson = data.persons.firstOrNull { it.id == session.second.selfPersonId } ?: data.persons.firstOrNull()
+        viewModelScope.launch {
+            _statusBanner.value = "Creating 3-generation multi-branch sample family..."
+            repo.seedSampleExtendedFamily(session.second, session.first.userId, selfPerson)
+                .onSuccess {
+                    _statusBanner.value = "Loaded 3-generation family across Paternal, Maternal & In-Law trees!"
+                }
+                .onFailure {
+                    _statusBanner.value = it.localizedMessage ?: "Failed to seed sample family."
+                }
+        }
+    }
+}

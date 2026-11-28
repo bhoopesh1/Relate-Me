@@ -1,0 +1,148 @@
+package com.example.data.local
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface RelateYouDao {
+    @Query("SELECT * FROM cached_spaces")
+    fun observeSpaces(): Flow<List<CachedSpaceEntity>>
+
+    @Query("SELECT * FROM cached_spaces WHERE id = :spaceId LIMIT 1")
+    suspend fun getSpaceById(spaceId: String): CachedSpaceEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertSpaces(items: List<CachedSpaceEntity>)
+
+    @Query("DELETE FROM cached_spaces WHERE id = :spaceId")
+    suspend fun deleteSpaceById(spaceId: String)
+
+    @Query("SELECT * FROM cached_trees WHERE spaceId = :spaceId")
+    fun observeTrees(spaceId: String): Flow<List<CachedTreeEntity>>
+
+    @Query("SELECT * FROM cached_trees WHERE spaceId = :spaceId")
+    suspend fun getTreesForSpace(spaceId: String): List<CachedTreeEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertTrees(items: List<CachedTreeEntity>)
+
+    @Query("DELETE FROM cached_trees WHERE id = :treeId")
+    suspend fun deleteTreeById(treeId: String)
+
+    @Query("DELETE FROM cached_trees WHERE spaceId = :spaceId")
+    suspend fun clearTreesForSpace(spaceId: String)
+
+    @Query("SELECT * FROM cached_persons WHERE spaceId = :spaceId")
+    fun observePersons(spaceId: String): Flow<List<CachedPersonEntity>>
+
+    @Query("SELECT * FROM cached_persons WHERE spaceId = :spaceId")
+    suspend fun getPersonsForSpace(spaceId: String): List<CachedPersonEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertPersons(items: List<CachedPersonEntity>)
+
+    @Query("DELETE FROM cached_persons WHERE id = :personId")
+    suspend fun deletePersonById(personId: String)
+
+    @Query("DELETE FROM cached_persons WHERE spaceId = :spaceId")
+    suspend fun clearPersonsForSpace(spaceId: String)
+
+    @Query("SELECT * FROM cached_private_contacts WHERE spaceId = :spaceId AND ownerId = :ownerId")
+    fun observePrivateContacts(spaceId: String, ownerId: String): Flow<List<CachedPrivateContactEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertPrivateContacts(items: List<CachedPrivateContactEntity>)
+
+    @Query("DELETE FROM cached_private_contacts WHERE spaceId = :spaceId")
+    suspend fun clearPrivateContactsForSpace(spaceId: String)
+
+    @Query("SELECT * FROM cached_relationships WHERE spaceId = :spaceId")
+    fun observeRelationships(spaceId: String): Flow<List<CachedRelationshipEntity>>
+
+    @Query("SELECT * FROM cached_relationships WHERE spaceId = :spaceId")
+    suspend fun getRelationshipsForSpace(spaceId: String): List<CachedRelationshipEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertRelationships(items: List<CachedRelationshipEntity>)
+
+    @Query("DELETE FROM cached_relationships WHERE id = :relationshipId")
+    suspend fun deleteRelationshipById(relationshipId: String)
+
+    @Query("DELETE FROM cached_relationships WHERE spaceId = :spaceId")
+    suspend fun clearRelationshipsForSpace(spaceId: String)
+
+    @Query("SELECT * FROM cached_custom_templates WHERE spaceId = :spaceId")
+    fun observeCustomTemplates(spaceId: String): Flow<List<CachedCustomTemplateEntity>>
+
+    @Query("SELECT * FROM cached_custom_templates WHERE spaceId = :spaceId")
+    suspend fun getCustomTemplatesForSpace(spaceId: String): List<CachedCustomTemplateEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertCustomTemplates(items: List<CachedCustomTemplateEntity>)
+
+    @Query("DELETE FROM cached_custom_templates WHERE spaceId = :spaceId")
+    suspend fun clearCustomTemplatesForSpace(spaceId: String)
+
+    @Query("SELECT * FROM cached_calling_names WHERE spaceId = :spaceId")
+    fun observeCallingNames(spaceId: String): Flow<List<CachedCallingNameEntity>>
+
+    @Query("SELECT * FROM cached_calling_names WHERE spaceId = :spaceId")
+    suspend fun getCallingNamesForSpace(spaceId: String): List<CachedCallingNameEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertCallingNames(items: List<CachedCallingNameEntity>)
+
+    @Query("DELETE FROM cached_calling_names WHERE id = :callingNameId")
+    suspend fun deleteCallingNameById(callingNameId: String)
+
+    @Query("DELETE FROM cached_calling_names WHERE spaceId = :spaceId")
+    suspend fun clearCallingNamesForSpace(spaceId: String)
+
+    @Query("SELECT * FROM cached_events WHERE spaceId = :spaceId")
+    fun observeEvents(spaceId: String): Flow<List<CachedEventEntity>>
+
+    @Query("SELECT * FROM cached_events WHERE spaceId = :spaceId")
+    suspend fun getEventsForSpace(spaceId: String): List<CachedEventEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertEvents(items: List<CachedEventEntity>)
+
+    @Query("DELETE FROM cached_events WHERE id = :eventId")
+    suspend fun deleteEventById(eventId: String)
+
+    @Query("DELETE FROM cached_events WHERE spaceId = :spaceId")
+    suspend fun clearEventsForSpace(spaceId: String)
+
+    @Query("SELECT * FROM cached_memories WHERE spaceId = :spaceId")
+    fun observeMemories(spaceId: String): Flow<List<CachedMemoryEntity>>
+
+    @Query("SELECT * FROM cached_memories WHERE spaceId = :spaceId")
+    suspend fun getMemoriesForSpace(spaceId: String): List<CachedMemoryEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertMemories(items: List<CachedMemoryEntity>)
+
+    @Query("DELETE FROM cached_memories WHERE spaceId = :spaceId")
+    suspend fun clearMemoriesForSpace(spaceId: String)
+
+    @Query("SELECT * FROM pending_mutations ORDER BY createdAtMillis ASC")
+    fun observePendingMutations(): Flow<List<PendingMutationEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertPendingMutation(item: PendingMutationEntity)
+
+    @Query("DELETE FROM pending_mutations WHERE id = :id")
+    suspend fun deletePendingMutation(id: String)
+
+    @Query("SELECT * FROM sync_conflicts ORDER BY detectedAtMillis DESC")
+    fun observeConflicts(): Flow<List<SyncConflictEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertConflict(item: SyncConflictEntity)
+
+    @Query("DELETE FROM sync_conflicts WHERE id = :id")
+    suspend fun deleteConflict(id: String)
+}

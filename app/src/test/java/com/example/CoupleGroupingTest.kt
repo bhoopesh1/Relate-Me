@@ -1,0 +1,193 @@
+package com.example
+
+import com.example.domain.engine.CoupleGroupingHelper
+import com.example.domain.engine.FamilyDisplayUnit
+import com.example.domain.model.PartnershipStatus
+import com.example.domain.model.Person
+import com.example.domain.model.Relationship
+import com.example.domain.model.RelationshipType
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class CoupleGroupingTest {
+
+    @Test
+    fun `unmarried child stays inside parents single family block`() {
+        val self = Person(id = "p_self", fullName = "Ananya")
+        val spouse = Person(id = "p_spouse", fullName = "Vikram")
+        val child = Person(id = "p_child", fullName = "Riya")
+
+        val marriage = Relationship(
+            id = "rel_m1",
+            personAId = self.id,
+            personBId = spouse.id,
+            relationshipType = RelationshipType.PARTNERSHIP.name,
+            partnershipStatus = PartnershipStatus.MARRIED.name
+        )
+        val parentChild = Relationship(
+            id = "rel_pc1",
+            personAId = self.id,
+            personBId = child.id,
+            relationshipType = RelationshipType.PARENT_CHILD.name
+        )
+
+        val units = CoupleGroupingHelper.buildDisplayUnits(
+            persons = listOf(self, spouse, child),
+            relationships = listOf(marriage, parentChild),
+            referencePersonId = self.id
+        )
+
+        assertEquals(1, units.size)
+        val block = units[0] as FamilyDisplayUnit.FamilyBlock
+        assertTrue(block.isMarriedUnit)
+        assertEquals("couple_rel_m1", block.unitId)
+        assertEquals(self.id, block.headPartnerA.id)
+        assertEquals(spouse.id, block.headPartnerB?.id)
+        assertEquals(listOf(child.id), block.unmarriedDependents.map { it.id })
+        assertEquals(listOf(self.id, spouse.id, child.id), block.members.map { it.id })
+    }
+
+    @Test
+    fun `getting married creates a separate family block while unmarried sibling remains in parents block`() {
+        val father = Person(id = "p_father", fullName = "Karthik")
+        val mother = Person(id = "p_mother", fullName = "Kavitha")
+        val marriedChild = Person(id = "p_c1", fullName = "Arjun")
+        val childSpouse = Person(id = "p_s1", fullName = "Divya")
+        val unmarriedSibling = Person(id = "p_c2", fullName = "Meera")
+
+        val parentMarriage = Relationship(
+            id = "rel_pm",
+            personAId = father.id,
+            personBId = mother.id,
+            relationshipType = RelationshipType.PARTNERSHIP.name,
+            partnershipStatus = PartnershipStatus.MARRIED.name
+        )
+        val child1Link = Relationship(
+            id = "rel_pc1",
+            personAId = father.id,
+            personBId = marriedChild.id,
+            relationshipType = RelationshipType.PARENT_CHILD.name
+        )
+        val child2Link = Relationship(
+            id = "rel_pc2",
+            personAId = father.id,
+            personBId = unmarriedSibling.id,
+            relationshipType = RelationshipType.PARENT_CHILD.name
+        )
+        val childMarriage = Relationship(
+            id = "rel_cm",
+            personAId = marriedChild.id,
+            personBId = childSpouse.id,
+            relationshipType = RelationshipType.PARTNERSHIP.name,
+            partnershipStatus = PartnershipStatus.MARRIED.name
+        )
+
+        val units = CoupleGroupingHelper.buildDisplayUnits(
+            persons = listOf(father, mother, marriedChild, childSpouse, unmarriedSibling),
+            relationships = listOf(parentMarriage, child1Link, child2Link, childMarriage),
+            referencePersonId = father.id
+        )
+
+        assertEquals(2, units.size)
+        val parentBlock = units[0] as FamilyDisplayUnit.FamilyBlock
+        assertEquals(listOf(father.id, mother.id, unmarriedSibling.id), parentBlock.members.map { it.id })
+
+        val marriedChildBlock = units[1] as FamilyDisplayUnit.FamilyBlock
+        assertEquals(listOf(marriedChild.id, childSpouse.id), marriedChildBlock.members.map { it.id })
+    }
+
+    @Test
+    fun `unmarried siblings without parents form one family block until one marries`() {
+        val sibA = Person(id = "p_a", fullName = "Ravi")
+        val sibB = Person(id = "p_b", fullName = "Priya")
+        val sibLink = Relationship(
+            id = "rel_sib",
+            personAId = sibA.id,
+            personBId = sibB.id,
+            relationshipType = RelationshipType.SIBLING_FALLBACK.name
+        )
+
+        val unmarriedUnits = CoupleGroupingHelper.buildDisplayUnits(
+            persons = listOf(sibA, sibB),
+            relationships = listOf(sibLink),
+            referencePersonId = sibA.id
+        )
+        assertEquals(1, unmarriedUnits.size)
+        val familyBlock = unmarriedUnits[0] as FamilyDisplayUnit.FamilyBlock
+        assertFalse(familyBlock.isMarriedUnit)
+        assertEquals(listOf(sibA.id, sibB.id), familyBlock.members.map { it.id })
+
+        // Now sibB gets married -> sibB moves into a separate married FamilyBlock
+        val partnerB = Person(id = "p_pb", fullName = "Suresh")
+        val marriageB = Relationship(
+            id = "rel_mb",
+            personAId = sibB.id,
+            personBId = partnerB.id,
+            relationshipType = RelationshipType.PARTNERSHIP.name,
+            partnershipStatus = PartnershipStatus.MARRIED.name
+        )
+        val afterMarriageUnits = CoupleGroupingHelper.buildDisplayUnits(
+            persons = listOf(sibA, sibB, partnerB),
+            relationships = listOf(sibLink, marriageB),
+            referencePersonId = sibA.id
+        )
+        assertEquals(2, afterMarriageUnits.size)
+        assertTrue(afterMarriageUnits[0] is FamilyDisplayUnit.Single)
+        assertEquals(sibA.id, (afterMarriageUnits[0] as FamilyDisplayUnit.Single).person.id)
+        val newMarriedBlock = afterMarriageUnits[1] as FamilyDisplayUnit.FamilyBlock
+        assertEquals(listOf(sibB.id, partnerB.id), newMarriedBlock.members.map { it.id })
+    }
+
+    @Test
+    fun `divorced partnerships remain separate blocks`() {
+        val a = Person(id = "p1", fullName = "Aarav")
+        val b = Person(id = "p2", fullName = "Meera")
+
+        val divorced = Relationship(
+            id = "rel_div",
+            personAId = a.id,
+            personBId = b.id,
+            relationshipType = RelationshipType.PARTNERSHIP.name,
+            partnershipStatus = PartnershipStatus.DIVORCED.name
+        )
+
+        val units = CoupleGroupingHelper.buildDisplayUnits(listOf(a, b), listOf(divorced))
+        assertEquals(2, units.size)
+        assertTrue(units.all { it is FamilyDisplayUnit.Single })
+    }
+
+    @Test
+    fun `unitIdForPerson maps all family members to unified block until block is split`() {
+        val a = Person(id = "p1", fullName = "Karthik")
+        val b = Person(id = "p2", fullName = "Divya")
+        val c = Person(id = "p3", fullName = "Aarav")
+        val marriage = Relationship(
+            id = "rel_m2",
+            personAId = a.id,
+            personBId = b.id,
+            relationshipType = RelationshipType.PARTNERSHIP.name,
+            partnershipStatus = PartnershipStatus.MARRIED.name
+        )
+        val parentChild = Relationship(
+            id = "rel_pc",
+            personAId = a.id,
+            personBId = c.id,
+            relationshipType = RelationshipType.PARENT_CHILD.name
+        )
+
+        val units = CoupleGroupingHelper.buildDisplayUnits(listOf(a, b, c), listOf(marriage, parentChild))
+
+        // Merged state: all members route to unified family block unitId
+        assertEquals("couple_rel_m2", CoupleGroupingHelper.unitIdForPerson(a.id, units, emptySet()))
+        assertEquals("couple_rel_m2", CoupleGroupingHelper.unitIdForPerson(b.id, units, emptySet()))
+        assertEquals("couple_rel_m2", CoupleGroupingHelper.unitIdForPerson(c.id, units, emptySet()))
+
+        // Split state: each member routes to their individual person id for split viewing
+        val splitSet = setOf("couple_rel_m2")
+        assertEquals(a.id, CoupleGroupingHelper.unitIdForPerson(a.id, units, splitSet))
+        assertEquals(b.id, CoupleGroupingHelper.unitIdForPerson(b.id, units, splitSet))
+        assertEquals(c.id, CoupleGroupingHelper.unitIdForPerson(c.id, units, splitSet))
+    }
+}

@@ -54,7 +54,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.domain.engine.PersonNameDisambiguator
 import com.example.domain.engine.RelationshipGraphEngine
+import com.example.domain.engine.TreeConnectivityHelper
 import com.example.domain.i18n.CallingNameResolver
 import com.example.domain.i18n.LanguageRegistry
 import com.example.domain.model.CallingNameTargetType
@@ -110,17 +112,66 @@ fun DiscoverScreen(
         )
     }
 
-    val callingMatrixAB = remember(resolvedRelationsAB, personBId, activeLanguages, regionCode, data.callingNames) {
+    val callingMatrixAB = remember(resolvedRelationsAB, personAId, personBId, data.persons, activeLanguages, regionCode, data.callingNames) {
         CallingNameResolver.resolveAllCallingNamesForPerson(
             relations = resolvedRelationsAB.filter { it.kinshipKey != KinshipKey.NO_VISIBLE_CONNECTION },
             personId = personBId,
             languages = activeLanguages,
             regionCode = regionCode,
-            customNames = data.callingNames
+            customNames = data.callingNames,
+            fromPersonId = personAId,
+            personById = data.persons.associateBy { it.id }
         )
     }
 
-    val searchResults = remember(searchQuery, data.persons, data.trees, data.callingNames, data.relationsByPersonId, activeLanguages, regionCode) {
+    var includeUnconnectedTreesInSearch by remember { mutableStateOf(false) }
+
+    val connectivityScope = remember(data.activeTree, data.trees, data.relationships) {
+        TreeConnectivityHelper.computeScope(
+            activeTree = data.activeTree,
+            allTrees = data.trees,
+            allRelationships = data.relationships,
+            includeArchived = false
+        )
+    }
+
+    val connectedPersonsForSearch = remember(data.persons, data.trees, connectivityScope) {
+        if (connectivityScope.connectedPersonIds.isEmpty()) data.persons
+        else data.persons.filter { it.id in connectivityScope.connectedPersonIds }
+    }
+
+    val connectedSearchResults = remember(
+        searchQuery,
+        connectedPersonsForSearch,
+        data.trees,
+        data.callingNames,
+        data.relationsByPersonId,
+        activeLanguages,
+        regionCode,
+        data.displayNameByPersonId
+    ) {
+        CallingNameResolver.searchPersonsMultilingual(
+            query = searchQuery,
+            persons = connectedPersonsForSearch,
+            trees = data.trees,
+            customNames = data.callingNames,
+            relationsByPersonId = data.relationsByPersonId,
+            activeLanguages = activeLanguages,
+            regionCode = regionCode,
+            displayNameByPersonId = data.displayNameByPersonId
+        )
+    }
+
+    val allSearchResults = remember(
+        searchQuery,
+        data.persons,
+        data.trees,
+        data.callingNames,
+        data.relationsByPersonId,
+        activeLanguages,
+        regionCode,
+        data.displayNameByPersonId
+    ) {
         CallingNameResolver.searchPersonsMultilingual(
             query = searchQuery,
             persons = data.persons,
@@ -128,9 +179,13 @@ fun DiscoverScreen(
             customNames = data.callingNames,
             relationsByPersonId = data.relationsByPersonId,
             activeLanguages = activeLanguages,
-            regionCode = regionCode
+            regionCode = regionCode,
+            displayNameByPersonId = data.displayNameByPersonId
         )
     }
+
+    val searchResults = if (includeUnconnectedTreesInSearch) allSearchResults else connectedSearchResults
+    val excludedUnconnectedCount = (allSearchResults.size - connectedSearchResults.size).coerceAtLeast(0)
 
     val smartResults = remember(smartQueryType, personAId, data.persons, data.relationships, includeHiddenForSelf) {
         if (personAId.isBlank() || smartQueryType == null) emptyList()
@@ -157,18 +212,60 @@ fun DiscoverScreen(
                 )
             }
 
-            // Multilingual Search Bar
+            // Multilingual Connected-Trees Search Bar
             item {
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = onSearchQueryChange,
-                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-                    label = { Text("Search name, city, or native script (e.g. பெரியப்பா, Mama, தாத்தா)") },
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("multilingual_search_input")
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = onSearchQueryChange,
+                        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                        label = { Text("Search across connected trees (name, city, relation)") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("multilingual_search_input")
+                    )
+                    if (connectivityScope.connectedTreeIds.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            FilterChip(
+                                selected = !includeUnconnectedTreesInSearch,
+                                onClick = { includeUnconnectedTreesInSearch = false },
+                                label = {
+                                    Text(
+                                        if (connectivityScope.unconnectedTreeIds.isEmpty()) {
+                                            "Connected Trees (${connectivityScope.connectedTreeIds.size})"
+                                        } else {
+                                            "Connected Trees (${connectivityScope.connectedTreeIds.size}) • ${connectivityScope.unconnectedTreeIds.size} unconnected hidden"
+                                        }
+                                    )
+                                },
+                                modifier = Modifier.testTag("search_scope_connected_chip")
+                            )
+                            if (connectivityScope.unconnectedTreeIds.isNotEmpty()) {
+                                FilterChip(
+                                    selected = includeUnconnectedTreesInSearch,
+                                    onClick = { includeUnconnectedTreesInSearch = !includeUnconnectedTreesInSearch },
+                                    label = {
+                                        Text(
+                                            if (excludedUnconnectedCount > 0 && !includeUnconnectedTreesInSearch) {
+                                                "Include Unconnected ($excludedUnconnectedCount)"
+                                            } else {
+                                                "All Trees"
+                                            }
+                                        )
+                                    },
+                                    modifier = Modifier.testTag("search_scope_all_chip")
+                                )
+                            }
+                        }
+                    }
+                }
             }
 
             // Guided Smart Queries
@@ -206,7 +303,8 @@ fun DiscoverScreen(
                                 fontWeight = FontWeight.Bold
                             )
                             if (smartResults.isEmpty()) {
-                                Text("No matches found for ${personA?.fullName ?: "reference person"}.", style = MaterialTheme.typography.bodySmall)
+                                val refDisplay = personA?.let { PersonNameDisambiguator.displayName(it, data.displayNameByPersonId) } ?: "reference person"
+                                Text("No matches found for $refDisplay.", style = MaterialTheme.typography.bodySmall)
                             } else {
                                 smartResults.forEach { (p, rels) ->
                                     Row(
@@ -216,7 +314,7 @@ fun DiscoverScreen(
                                             .padding(vertical = 4.dp),
                                         horizontalArrangement = Arrangement.SpaceBetween
                                     ) {
-                                        Text(p.fullName, fontWeight = FontWeight.SemiBold)
+                                        Text(PersonNameDisambiguator.displayName(p, data.displayNameByPersonId), fontWeight = FontWeight.SemiBold)
                                         Text(rels.joinToString(" • ") { it.displayTitle }, style = MaterialTheme.typography.bodySmall)
                                     }
                                 }
@@ -266,7 +364,7 @@ fun DiscoverScreen(
                                 modifier = Modifier.weight(1f)
                             ) {
                                 OutlinedTextField(
-                                    value = personA?.fullName ?: "Select",
+                                    value = personA?.let { PersonNameDisambiguator.displayName(it, data.displayNameByPersonId) } ?: "Select",
                                     onValueChange = {},
                                     readOnly = true,
                                     label = { Text("From") },
@@ -275,7 +373,10 @@ fun DiscoverScreen(
                                 )
                                 ExposedDropdownMenu(expanded = expA, onDismissRequest = { expA = false }) {
                                     data.persons.forEach { p ->
-                                        DropdownMenuItem(text = { Text(p.fullName) }, onClick = { personAId = p.id; expA = false })
+                                        DropdownMenuItem(
+                                            text = { Text(PersonNameDisambiguator.displayName(p, data.displayNameByPersonId)) },
+                                            onClick = { personAId = p.id; expA = false }
+                                        )
                                     }
                                 }
                             }
@@ -286,7 +387,7 @@ fun DiscoverScreen(
                                 modifier = Modifier.weight(1f)
                             ) {
                                 OutlinedTextField(
-                                    value = personB?.fullName ?: "Select",
+                                    value = personB?.let { PersonNameDisambiguator.displayName(it, data.displayNameByPersonId) } ?: "Select",
                                     onValueChange = {},
                                     readOnly = true,
                                     label = { Text("To") },
@@ -295,7 +396,10 @@ fun DiscoverScreen(
                                 )
                                 ExposedDropdownMenu(expanded = expB, onDismissRequest = { expB = false }) {
                                     data.persons.forEach { p ->
-                                        DropdownMenuItem(text = { Text(p.fullName) }, onClick = { personBId = p.id; expB = false })
+                                        DropdownMenuItem(
+                                            text = { Text(PersonNameDisambiguator.displayName(p, data.displayNameByPersonId)) },
+                                            onClick = { personBId = p.id; expB = false }
+                                        )
                                     }
                                 }
                             }
@@ -350,7 +454,7 @@ fun DiscoverScreen(
                             ) {
                                 Icon(Icons.Filled.Translate, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                                 Text(
-                                    text = "How Do I Call ${personB.fullName}?",
+                                    text = "How Do I Call ${PersonNameDisambiguator.displayName(personB, data.displayNameByPersonId)}?",
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold,
                                     modifier = Modifier.weight(1f)
@@ -422,11 +526,25 @@ fun DiscoverScreen(
 
             // Multilingual Search Results
             item {
-                Text(
-                    text = if (searchQuery.isBlank()) "All Profiles (${searchResults.size})" else "Matches for \"$searchQuery\" (${searchResults.size})",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = if (searchQuery.isBlank()) {
+                            if (includeUnconnectedTreesInSearch) "All Profiles (${searchResults.size})"
+                            else "Connected Tree Profiles (${searchResults.size})"
+                        } else {
+                            "Matches for \"$searchQuery\" (${searchResults.size})"
+                        },
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    if (!includeUnconnectedTreesInSearch && excludedUnconnectedCount > 0 && searchQuery.isNotBlank()) {
+                        Text(
+                            text = "$excludedUnconnectedCount match(es) in unconnected trees hidden (no connection to active tree).",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
             }
 
             items(searchResults, key = { it.id }) { person ->
@@ -435,6 +553,7 @@ fun DiscoverScreen(
                     relations = data.relationsByPersonId[person.id].orEmpty(),
                     callingPairs = data.callingNamesByPersonId[person.id].orEmpty(),
                     branchNames = data.trees.filter { !it.archived && person.id in it.personIds }.map { it.treeName },
+                    displayNameByPersonId = data.displayNameByPersonId,
                     onClick = { onOpenPerson(person.id) }
                 )
             }

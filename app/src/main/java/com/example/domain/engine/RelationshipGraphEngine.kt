@@ -116,23 +116,181 @@ object RelationshipGraphEngine {
     }
 
     /**
-     * Computes ALL valid relationship names and paths between two visible people.
-     * Supports multiple relation names for one person (e.g. blood + marriage + custom).
+     * Fast single-source batch computation of ALL valid relationship names and paths
+     * from [fromPersonId] to every target in [targetPersonIds]. Avoids rebuilding adjacency
+     * and traversing the graph N separate times.
      */
-    fun findAllRelationships(
+    fun findAllRelationshipsBatch(
         fromPersonId: String,
-        toPersonId: String,
+        targetPersonIds: Collection<String>,
         allPersons: List<Person>,
         allRelationships: List<Relationship>,
         includeHidden: Boolean = true,
-        maxDepth: Int = 5,
-    ): List<ResolvedRelation> {
+        maxDepth: Int = 6,
+    ): Map<String, List<ResolvedRelation>> {
         val visiblePersons = if (includeHidden) allPersons else allPersons.filter { !it.hiddenFromGuests }
         val personMap = visiblePersons.associateBy { it.id }
         val fromPerson = personMap[fromPersonId]
-        val toPerson = personMap[toPersonId]
-        if (fromPerson == null || toPerson == null) {
-            return listOf(
+
+        val distinctTargets = targetPersonIds.distinct()
+        if (fromPerson == null) {
+            return distinctTargets.associateWith {
+                listOf(
+                    ResolvedRelation(
+                        kinshipKey = KinshipKey.NO_VISIBLE_CONNECTION,
+                        displayTitle = KinshipKey.NO_VISIBLE_CONNECTION.defaultEnglishTitle,
+                        chainDescription = "No visible connection",
+                        explanation = "One or both profiles are hidden or missing from your visible trees.",
+                        steps = emptyList(),
+                        missingLinkHint = "Check tree visibility permissions or add the missing relative profile.",
+                        priorityScore = 999
+                    )
+                )
+            }
+        }
+
+        val visibleRels = allRelationships.filter {
+            personMap.containsKey(it.personAId) && personMap.containsKey(it.personBId)
+        }
+        val adjacency = buildAdjacency(visibleRels, personMap)
+
+        val recordedParentsByChild = mutableMapOf<String, MutableSet<String>>()
+        val directSiblingsByPerson = mutableMapOf<String, MutableSet<String>>()
+        visibleRels.forEach { rel ->
+            when (rel.typeEnum) {
+                RelationshipType.PARENT_CHILD ->
+                    recordedParentsByChild.getOrPut(rel.personBId) { mutableSetOf() }.add(rel.personAId)
+                RelationshipType.SIBLING_FALLBACK -> {
+                    directSiblingsByPerson.getOrPut(rel.personAId) { mutableSetOf() }.add(rel.personBId)
+                    directSiblingsByPerson.getOrPut(rel.personBId) { mutableSetOf() }.add(rel.personAId)
+                }
+                else -> {}
+            }
+        }
+
+        val targetSet = distinctTargets.filter { it != fromPersonId && it in personMap }.toSet()
+        val pathsByTarget = mutableMapOf<String, MutableList<List<TraversalEdge>>>()
+        val maxPathsPerTarget = 20
+
+        fun isRedundantDetour(prev: TraversalEdge?, next: TraversalEdge): Boolean {
+            if (prev == null) return false
+            if (prev.kind == EdgeKind.UP_PARENT && next.kind == EdgeKind.SPOUSE) {
+                if (next.toId in recordedParentsByChild[prev.fromId].orEmpty()) return true
+            }
+            if (prev.kind == EdgeKind.SPOUSE && next.kind == EdgeKind.DOWN_CHILD) {
+                if (prev.fromId in recordedParentsByChild[next.toId].orEmpty()) return true
+            }
+            if (prev.kind == EdgeKind.UP_PARENT && next.kind == EdgeKind.SIBLING_DIRECT) {
+                if (next.toId in recordedParentsByChild[prev.fromId].orEmpty()) return true
+            }
+            if (prev.kind == EdgeKind.SIBLING_DIRECT && next.kind == EdgeKind.DOWN_CHILD) {
+                if (prev.fromId in recordedParentsByChild[next.toId].orEmpty()) return true
+            }
+            if (prev.kind == EdgeKind.DOWN_CHILD && next.kind == EdgeKind.SIBLING_DIRECT) {
+                if (prev.fromId in recordedParentsByChild[next.toId].orEmpty()) return true
+            }
+            if (prev.kind == EdgeKind.SIBLING_DIRECT && next.kind == EdgeKind.UP_PARENT) {
+                val pA = recordedParentsByChild[prev.fromId].orEmpty()
+                val pB = recordedParentsByChild[prev.toId].orEmpty()
+                if (next.toId in pA || next.toId in pB) return true
+            }
+            if (prev.kind == EdgeKind.SIBLING_DIRECT && next.kind == EdgeKind.SIBLING_DIRECT) {
+                if (next.toId in directSiblingsByPerson[prev.fromId].orEmpty()) return true
+                val pA = recordedParentsByChild[prev.fromId].orEmpty()
+                val pB = recordedParentsByChild[next.toId].orEmpty()
+                if (pA.intersect(pB).isNotEmpty()) return true
+            }
+            return false
+        }
+
+        if (targetSet.isNotEmpty()) {
+            val currentPath = mutableListOf<TraversalEdge>()
+            val visited = mutableSetOf(fromPersonId)
+            var expansions = 0
+            val maxExpansions = 25_000
+
+            fun dfsLimited(currentId: String, depth: Int, limit: Int) {
+                if (expansions >= maxExpansions) return
+                expansions++
+                val prevEdge = currentPath.lastOrNull()
+                val edges = adjacency[currentId].orEmpty()
+                for (edge in edges) {
+                    if (edge.toId in visited) continue
+                    if (isRedundantDetour(prevEdge, edge)) continue
+                    currentPath.add(edge)
+                    if (depth == limit) {
+                        if (edge.toId in targetSet) {
+                            val list = pathsByTarget.getOrPut(edge.toId) { mutableListOf() }
+                            if (list.size < maxPathsPerTarget) {
+                                list.add(currentPath.toList())
+                            }
+                        }
+                    } else {
+                        visited.add(edge.toId)
+                        dfsLimited(edge.toId, depth + 1, limit)
+                        visited.remove(edge.toId)
+                    }
+                    currentPath.removeAt(currentPath.lastIndex)
+                }
+            }
+
+            // Iterative deepening discovers shortest 1-hop, 2-hop, 3-hop paths before deeper paths
+            for (limit in 1..maxDepth) {
+                if (expansions >= maxExpansions) break
+                dfsLimited(fromPersonId, 1, limit)
+            }
+
+            // Guarantee EVERY linked/reachable target gets a relation name even beyond maxDepth or DFS expansion cap
+            val missingTargets = targetSet.filter { pathsByTarget[it].isNullOrEmpty() }.toMutableSet()
+            if (missingTargets.isNotEmpty()) {
+                val bfsVisited = hashSetOf(fromPersonId)
+                val parentEdgeByNode = HashMap<String, TraversalEdge>()
+                val bfsQueue = ArrayDeque<String>()
+                bfsQueue.add(fromPersonId)
+                while (bfsQueue.isNotEmpty() && missingTargets.isNotEmpty()) {
+                    val cur = bfsQueue.removeFirst()
+                    val edges = adjacency[cur].orEmpty()
+                    for (edge in edges) {
+                        if (bfsVisited.add(edge.toId)) {
+                            parentEdgeByNode[edge.toId] = edge
+                            if (missingTargets.remove(edge.toId)) {
+                                val rev = ArrayList<TraversalEdge>()
+                                var cursor = edge.toId
+                                while (cursor != fromPersonId) {
+                                    val pe = parentEdgeByNode[cursor] ?: break
+                                    rev.add(pe)
+                                    cursor = pe.fromId
+                                }
+                                rev.reverse()
+                                if (rev.isNotEmpty()) {
+                                    pathsByTarget.getOrPut(edge.toId) { mutableListOf() }.add(rev)
+                                }
+                            }
+                            bfsQueue.add(edge.toId)
+                        }
+                    }
+                }
+            }
+        }
+
+        val hiddenSet = if (!includeHidden) {
+            allPersons.filter { it.hiddenFromGuests }.map { it.id }.toSet()
+        } else emptySet()
+
+        return distinctTargets.associateWith { toPersonId ->
+            if (toPersonId == fromPersonId) {
+                return@associateWith listOf(
+                    ResolvedRelation(
+                        kinshipKey = KinshipKey.SELF,
+                        displayTitle = KinshipKey.SELF.defaultEnglishTitle,
+                        chainDescription = fromPerson.fullName,
+                        explanation = "${fromPerson.fullName} is the current reference person.",
+                        steps = emptyList(),
+                        priorityScore = 0
+                    )
+                )
+            }
+            val toPerson = personMap[toPersonId] ?: return@associateWith listOf(
                 ResolvedRelation(
                     kinshipKey = KinshipKey.NO_VISIBLE_CONNECTION,
                     displayTitle = KinshipKey.NO_VISIBLE_CONNECTION.defaultEnglishTitle,
@@ -143,82 +301,98 @@ object RelationshipGraphEngine {
                     priorityScore = 999
                 )
             )
-        }
-        if (fromPersonId == toPersonId) {
-            return listOf(
-                ResolvedRelation(
-                    kinshipKey = KinshipKey.SELF,
-                    displayTitle = KinshipKey.SELF.defaultEnglishTitle,
-                    chainDescription = fromPerson.fullName,
-                    explanation = "${fromPerson.fullName} is the current reference person.",
-                    steps = emptyList(),
-                    priorityScore = 0
-                )
-            )
-        }
 
-        val visibleRels = allRelationships.filter {
-            personMap.containsKey(it.personAId) && personMap.containsKey(it.personBId)
-        }
-        val adjacency = buildAdjacency(visibleRels, personMap)
-
-        // Collect all simple paths up to maxDepth
-        val foundPaths = mutableListOf<List<TraversalEdge>>()
-        val currentPath = mutableListOf<TraversalEdge>()
-        val visited = mutableSetOf(fromPersonId)
-
-        fun dfs(currentId: String, depth: Int) {
-            if (depth > maxDepth) return
-            val edges = adjacency[currentId].orEmpty()
-            for (edge in edges) {
-                if (edge.toId in visited) continue
-                currentPath.add(edge)
-                if (edge.toId == toPersonId) {
-                    foundPaths.add(currentPath.toList())
-                } else if (depth < maxDepth) {
-                    visited.add(edge.toId)
-                    dfs(edge.toId, depth + 1)
-                    visited.remove(edge.toId)
-                }
-                currentPath.removeAt(currentPath.lastIndex)
-            }
-        }
-
-        dfs(fromPersonId, 1)
-
-        if (foundPaths.isEmpty()) {
-            val missingHint = if (!includeHidden && allPersons.any { it.id == toPersonId && it.hiddenFromGuests }) {
-                "No visible connection was found because a linking relative is hidden from guests."
-            } else {
-                "No visible connection was found. Add a parent, spouse, or custom link to connect ${fromPerson.fullName} and ${toPerson.fullName}."
-            }
-            return listOf(
-                ResolvedRelation(
-                    kinshipKey = KinshipKey.NO_VISIBLE_CONNECTION,
-                    displayTitle = KinshipKey.NO_VISIBLE_CONNECTION.defaultEnglishTitle,
-                    chainDescription = "${fromPerson.fullName} ? ${toPerson.fullName}",
-                    explanation = missingHint,
-                    steps = emptyList(),
-                    missingLinkHint = missingHint,
-                    priorityScore = 999
-                )
-            )
-        }
-
-        val resolved = foundPaths.mapNotNull { path ->
-            classifyPath(fromPerson, toPerson, path, personMap, visibleRels)
-        }
-
-        // Deduplicate canonical kinship keys while keeping all genuinely distinct relation names stacked!
-        return resolved
-            .sortedWith(compareBy<ResolvedRelation> { it.priorityScore }.thenBy { it.steps.size })
-            .distinctBy {
-                if (it.kinshipKey == KinshipKey.CUSTOM || it.kinshipKey == KinshipKey.EXTENDED_RELATIVE) {
-                    "${it.kinshipKey.name}|${it.customRelationId ?: ""}|${it.displayTitle}|${it.steps.size}"
+            val foundPaths = pathsByTarget[toPersonId].orEmpty()
+            if (foundPaths.isEmpty()) {
+                val missingHint = if (!includeHidden && toPersonId in hiddenSet) {
+                    "No visible connection was found because a linking relative is hidden from guests."
                 } else {
-                    it.kinshipKey.name
+                    "No visible connection was found. Add a parent, spouse, or custom link to connect ${fromPerson.fullName} and ${toPerson.fullName}."
                 }
+                return@associateWith listOf(
+                    ResolvedRelation(
+                        kinshipKey = KinshipKey.NO_VISIBLE_CONNECTION,
+                        displayTitle = KinshipKey.NO_VISIBLE_CONNECTION.defaultEnglishTitle,
+                        chainDescription = "${fromPerson.fullName} ? ${toPerson.fullName}",
+                        explanation = missingHint,
+                        steps = emptyList(),
+                        missingLinkHint = missingHint,
+                        priorityScore = 999
+                    )
+                )
             }
+
+            val rawResolved = foundPaths.mapNotNull { path ->
+                classifyPath(fromPerson, toPerson, path, personMap, visibleRels)
+            }
+            val resolved = if (rawResolved.isNotEmpty()) {
+                rawResolved
+            } else {
+                val fallbackPath = foundPaths.first()
+                val fallbackSteps = fallbackPath.map { e ->
+                    KinshipStep(
+                        fromPersonId = e.fromId,
+                        toPersonId = e.toId,
+                        relationshipId = e.rel.id,
+                        stepTitle = e.stepLabel,
+                        relationshipType = e.rel.typeEnum,
+                        biologicalStatus = e.rel.bioEnum,
+                        partnershipStatus = e.rel.partnershipEnum,
+                        customLabel = if (e.rel.typeEnum == RelationshipType.CUSTOM) e.stepLabel else ""
+                    )
+                }
+                val fallbackChain = buildString {
+                    append(fromPerson.fullName)
+                    fallbackPath.forEach { e ->
+                        val targetName = personMap[e.toId]?.fullName ?: "Relative"
+                        append(" → (${e.stepLabel}) $targetName")
+                    }
+                }
+                listOf(
+                    classifyMultiHopPath(
+                        from = fromPerson,
+                        to = toPerson,
+                        path = fallbackPath,
+                        personMap = personMap,
+                        allRels = visibleRels,
+                        chainText = fallbackChain,
+                        steps = fallbackSteps
+                    )
+                )
+            }
+
+            resolved
+                .sortedWith(compareBy<ResolvedRelation> { it.priorityScore }.thenBy { it.steps.size })
+                .distinctBy {
+                    if (it.kinshipKey == KinshipKey.CUSTOM || it.kinshipKey == KinshipKey.EXTENDED_RELATIVE) {
+                        "${it.kinshipKey.name}|${it.customRelationId ?: ""}|${it.displayTitle}"
+                    } else {
+                        it.kinshipKey.name
+                    }
+                }
+        }
+    }
+
+    /**
+     * Computes ALL valid relationship names and paths between two visible people.
+     * Supports multiple relation names for one person (e.g. blood + marriage + custom).
+     */
+    fun findAllRelationships(
+        fromPersonId: String,
+        toPersonId: String,
+        allPersons: List<Person>,
+        allRelationships: List<Relationship>,
+        includeHidden: Boolean = true,
+        maxDepth: Int = 6,
+    ): List<ResolvedRelation> {
+        return findAllRelationshipsBatch(
+            fromPersonId = fromPersonId,
+            targetPersonIds = listOf(toPersonId),
+            allPersons = allPersons,
+            allRelationships = allRelationships,
+            includeHidden = includeHidden,
+            maxDepth = maxDepth
+        )[toPersonId].orEmpty()
     }
 
     private fun buildAdjacency(
@@ -387,8 +561,22 @@ object RelationshipGraphEngine {
                 EdgeKind.DOWN_CHILD -> classifyChild(from, to, e, chainText, steps)
                 EdgeKind.SPOUSE -> classifySpouse(from, to, e, ended = false, chainText, steps)
                 EdgeKind.EX_SPOUSE -> classifySpouse(from, to, e, ended = true, chainText, steps)
-                EdgeKind.GUARDIAN_UP -> buildResolved(KinshipKey.GUARDIAN, chainText, steps, "${to.fullName} is ${from.fullName}'s guardian.", 22)
-                EdgeKind.WARD_DOWN -> buildResolved(KinshipKey.WARD, chainText, steps, "${to.fullName} is under ${from.fullName}'s guardianship.", 22)
+                EdgeKind.GUARDIAN_UP -> {
+                    val gKey = when (to.genderEnum) {
+                        Gender.FEMALE -> KinshipKey.GUARDIAN_FEMALE
+                        Gender.MALE -> KinshipKey.GUARDIAN_MALE
+                        else -> KinshipKey.GUARDIAN
+                    }
+                    buildResolved(gKey, chainText, steps, "${to.fullName} is ${from.fullName}'s guardian.", 22)
+                }
+                EdgeKind.WARD_DOWN -> {
+                    val wKey = when (to.genderEnum) {
+                        Gender.FEMALE -> KinshipKey.WARD_FEMALE
+                        Gender.MALE -> KinshipKey.WARD_MALE
+                        else -> KinshipKey.WARD
+                    }
+                    buildResolved(wKey, chainText, steps, "${to.fullName} is under ${from.fullName}'s guardianship.", 22)
+                }
                 EdgeKind.SIBLING_DIRECT -> classifyDirectSiblingFallback(from, to, e, chainText, steps)
                 else -> null
             }
@@ -428,7 +616,7 @@ object RelationshipGraphEngine {
                 val isAlreadyParent = allRels.any {
                     it.typeEnum == RelationshipType.PARENT_CHILD && it.personAId == to.id && it.personBId == from.id
                 }
-                if (isAlreadyParent) return null // Avoid redundant step-parent label for biological co-parent
+                if (isAlreadyParent) return null
                 val key = if (to.genderEnum == Gender.FEMALE) KinshipKey.STEP_MOTHER else KinshipKey.STEP_FATHER
                 return buildResolved(key, chainText, steps, "${to.fullName} is married to ${from.fullName}'s parent (${personMap[parentId]?.fullName ?: ""}).", 18, bioModifier = "Step")
             }
@@ -485,103 +673,543 @@ object RelationshipGraphEngine {
             }
         }
 
-        // 3-hop patterns
-        if (path.size == 3) {
-            // Uncle / Aunt via shared grandparent: UP_PARENT -> UP_PARENT -> DOWN_CHILD
-            if (kinds == listOf(EdgeKind.UP_PARENT, EdgeKind.UP_PARENT, EdgeKind.DOWN_CHILD)) {
-                val parent = personMap[path[0].toId]
-                return classifyUncleOrAunt(from, to, parent, path[2].rel, chainText, steps)
+        // 3+ hop paths: normalize active nuclear co-parents & sibling segments, then classify cleanly
+        return classifyMultiHopPath(from, to, path, personMap, allRels, chainText, steps)
+    }
+
+    private sealed interface KinAtom {
+        val fromId: String
+        val toId: String
+        val tag: String
+
+        data class Parent(override val fromId: String, override val toId: String, val rel: Relationship) : KinAtom {
+            override val tag: String = "P"
+        }
+        data class Child(override val fromId: String, override val toId: String, val rel: Relationship) : KinAtom {
+            override val tag: String = "C"
+        }
+        data class Spouse(override val fromId: String, override val toId: String, val ended: Boolean, val rel: Relationship) : KinAtom {
+            override val tag: String = "S"
+        }
+        data class Sibling(override val fromId: String, override val toId: String, val rel: Relationship) : KinAtom {
+            override val tag: String = "SIB"
+        }
+        data class Guardian(override val fromId: String, override val toId: String) : KinAtom {
+            override val tag: String = "G"
+        }
+        data class Ward(override val fromId: String, override val toId: String) : KinAtom {
+            override val tag: String = "W"
+        }
+        data class Custom(override val fromId: String, override val toId: String, val label: String, val rel: Relationship) : KinAtom {
+            override val tag: String = "CUST"
+        }
+    }
+
+    private fun canBridgeActiveCoParent(
+        childId: String,
+        recordedParentId: String,
+        spouseId: String,
+        parentChildRel: Relationship,
+        spouseRel: Relationship,
+        personMap: Map<String, Person>,
+        allRels: List<Relationship>,
+    ): Boolean {
+        if (parentChildRel.bioEnum == BiologicalStatus.STEP) return false
+        if (spouseRel.partnershipEnum == PartnershipStatus.DIVORCED || spouseRel.partnershipEnum == PartnershipStatus.SEPARATED) {
+            return false
+        }
+        val recordedParents = allRels.filter {
+            it.typeEnum == RelationshipType.PARENT_CHILD &&
+                it.personBId == childId &&
+                it.bioEnum != BiologicalStatus.STEP
+        }.map { it.personAId }.toSet()
+        // Only bridge when the child has at most 1 recorded parent (missing co-parent in nuclear block)
+        if (recordedParents.size > 1 || spouseId in recordedParents) return false
+
+        val activeSpousesOfParent = allRels.filter {
+            it.typeEnum == RelationshipType.PARTNERSHIP &&
+                it.partnershipEnum != PartnershipStatus.DIVORCED &&
+                it.partnershipEnum != PartnershipStatus.SEPARATED &&
+                (it.personAId == recordedParentId || it.personBId == recordedParentId)
+        }
+        if (activeSpousesOfParent.size > 1) return false
+
+        val parentGender = personMap[recordedParentId]?.genderEnum ?: Gender.UNKNOWN
+        val spouseGender = personMap[spouseId]?.genderEnum ?: Gender.UNKNOWN
+        if (parentGender != Gender.UNKNOWN && spouseGender != Gender.UNKNOWN && parentGender == spouseGender) {
+            return false
+        }
+        return true
+    }
+
+    private fun reducePathToAtoms(
+        path: List<TraversalEdge>,
+        personMap: Map<String, Person>,
+        allRels: List<Relationship>,
+    ): List<KinAtom> {
+        val raw = path.map { e ->
+            when (e.kind) {
+                EdgeKind.UP_PARENT -> KinAtom.Parent(e.fromId, e.toId, e.rel)
+                EdgeKind.DOWN_CHILD -> KinAtom.Child(e.fromId, e.toId, e.rel)
+                EdgeKind.SPOUSE -> KinAtom.Spouse(e.fromId, e.toId, ended = false, rel = e.rel)
+                EdgeKind.EX_SPOUSE -> KinAtom.Spouse(e.fromId, e.toId, ended = true, rel = e.rel)
+                EdgeKind.SIBLING_DIRECT -> KinAtom.Sibling(e.fromId, e.toId, e.rel)
+                EdgeKind.GUARDIAN_UP -> KinAtom.Guardian(e.fromId, e.toId)
+                EdgeKind.WARD_DOWN -> KinAtom.Ward(e.fromId, e.toId)
+                EdgeKind.CUSTOM_FORWARD, EdgeKind.CUSTOM_INVERSE -> KinAtom.Custom(e.fromId, e.toId, e.stepLabel, e.rel)
             }
-            // Nephew / Niece via shared parent: UP_PARENT -> DOWN_CHILD -> DOWN_CHILD
-            if (kinds == listOf(EdgeKind.UP_PARENT, EdgeKind.DOWN_CHILD, EdgeKind.DOWN_CHILD)) {
-                val key = if (to.genderEnum == Gender.FEMALE) KinshipKey.NIECE else KinshipKey.NEPHEW
-                return buildResolved(key, chainText, steps, "${to.fullName} is ${from.fullName}'s sibling's child.", 16)
-            }
-            // Great-grandparent: UP_PARENT -> UP_PARENT -> UP_PARENT
-            if (kinds == listOf(EdgeKind.UP_PARENT, EdgeKind.UP_PARENT, EdgeKind.UP_PARENT)) {
-                val key = if (to.genderEnum == Gender.FEMALE) KinshipKey.GREAT_GRANDMOTHER else KinshipKey.GREAT_GRANDFATHER
-                return buildResolved(key, chainText, steps, "${to.fullName} is ${from.fullName}'s ${key.defaultEnglishTitle.lowercase()}.", 19)
-            }
-            // Spouse's sibling via parent: SPOUSE -> UP_PARENT -> DOWN_CHILD
-            if (kinds == listOf(EdgeKind.SPOUSE, EdgeKind.UP_PARENT, EdgeKind.DOWN_CHILD)) {
-                val spouse = personMap[path[0].toId]
-                return classifySpouseSibling(to, spouse, chainText, steps)
-            }
-            // Sibling's spouse via parent: UP_PARENT -> DOWN_CHILD -> SPOUSE
-            if (kinds == listOf(EdgeKind.UP_PARENT, EdgeKind.DOWN_CHILD, EdgeKind.SPOUSE)) {
-                val key = if (to.genderEnum == Gender.FEMALE) KinshipKey.SISTER_IN_LAW else KinshipKey.BROTHER_IN_LAW
-                return buildResolved(key, chainText, steps, "${to.fullName} is married to ${from.fullName}'s sibling.", 17)
-            }
-            // Step-sibling via parent -> spouse -> child (UP_PARENT -> SPOUSE -> DOWN_CHILD)
-            if (kinds == listOf(EdgeKind.UP_PARENT, EdgeKind.SPOUSE, EdgeKind.DOWN_CHILD)) {
-                val shareBiologicalParent = sharesAnyParent(from.id, to.id, allRels)
-                if (!shareBiologicalParent) {
-                    val key = if (to.genderEnum == Gender.FEMALE) KinshipKey.STEP_SISTER else KinshipKey.STEP_BROTHER
-                    return buildResolved(key, chainText, steps, "${to.fullName} is ${from.fullName}'s step-parent's child.", 21, bioModifier = "Step")
+        }.toMutableList()
+
+        // Pass 1: Active-marriage co-parent bridge for 3+ hop chains
+        var changed = true
+        while (changed) {
+            changed = false
+            var i = 0
+            while (i < raw.size - 1) {
+                val cur = raw[i]
+                val nxt = raw[i + 1]
+                if (cur is KinAtom.Parent && nxt is KinAtom.Spouse && !nxt.ended &&
+                    canBridgeActiveCoParent(cur.fromId, cur.toId, nxt.toId, cur.rel, nxt.rel, personMap, allRels)
+                ) {
+                    raw[i] = KinAtom.Parent(cur.fromId, nxt.toId, cur.rel)
+                    raw.removeAt(i + 1)
+                    changed = true
+                    continue
                 }
-            }
-            // Parent + direct sibling + child -> Cousin!
-            if (kinds == listOf(EdgeKind.UP_PARENT, EdgeKind.SIBLING_DIRECT, EdgeKind.DOWN_CHILD)) {
-                val parent = personMap[path[0].toId]
-                val uncleAunt = personMap[path[1].toId]
-                return classifyCousin(from, to, parent, uncleAunt, chainText, steps)
-            }
-            // Great-uncle / Great-aunt via grandparent + sibling fallback
-            if (kinds == listOf(EdgeKind.UP_PARENT, EdgeKind.UP_PARENT, EdgeKind.SIBLING_DIRECT)) {
-                val key = if (to.genderEnum == Gender.FEMALE) KinshipKey.GREAT_AUNT else KinshipKey.GREAT_UNCLE
-                return buildResolved(key, chainText, steps, "${to.fullName} is ${from.fullName}'s grandparent's sibling.", 21)
-            }
-            // Sibling -> Parent -> Parent => Grandparent
-            if (kinds == listOf(EdgeKind.SIBLING_DIRECT, EdgeKind.UP_PARENT, EdgeKind.UP_PARENT)) {
-                val p = personMap[path[1].toId]
-                val key = when {
-                    p?.genderEnum == Gender.FEMALE && to.genderEnum == Gender.FEMALE -> KinshipKey.MATERNAL_GRANDMOTHER
-                    p?.genderEnum == Gender.FEMALE -> KinshipKey.MATERNAL_GRANDFATHER
-                    to.genderEnum == Gender.FEMALE -> KinshipKey.PATERNAL_GRANDMOTHER
-                    else -> KinshipKey.PATERNAL_GRANDFATHER
+                if (cur is KinAtom.Spouse && nxt is KinAtom.Child && !cur.ended &&
+                    canBridgeActiveCoParent(nxt.toId, nxt.fromId, cur.fromId, nxt.rel, cur.rel, personMap, allRels)
+                ) {
+                    raw[i] = KinAtom.Child(cur.fromId, nxt.toId, nxt.rel)
+                    raw.removeAt(i + 1)
+                    changed = true
+                    continue
                 }
-                return buildResolved(key, chainText, steps, "${to.fullName} is ${from.fullName}'s ${key.defaultEnglishTitle.lowercase()}.", 13)
+                i++
             }
         }
 
-        // 4-hop patterns
-        if (path.size == 4) {
-            // Cousin: UP_PARENT -> UP_PARENT -> DOWN_CHILD -> DOWN_CHILD
-            if (kinds == listOf(EdgeKind.UP_PARENT, EdgeKind.UP_PARENT, EdgeKind.DOWN_CHILD, EdgeKind.DOWN_CHILD)) {
-                val parent = personMap[path[0].toId]
-                val uncleAunt = personMap[path[2].toId]
-                return classifyCousin(from, to, parent, uncleAunt, chainText, steps)
-            }
-            // Great-uncle / Great-aunt: UP_PARENT -> UP_PARENT -> UP_PARENT -> DOWN_CHILD
-            if (kinds == listOf(EdgeKind.UP_PARENT, EdgeKind.UP_PARENT, EdgeKind.UP_PARENT, EdgeKind.DOWN_CHILD)) {
-                val key = if (to.genderEnum == Gender.FEMALE) KinshipKey.GREAT_AUNT else KinshipKey.GREAT_UNCLE
-                return buildResolved(key, chainText, steps, "${to.fullName} is ${from.fullName}'s grandparent's sibling.", 21)
-            }
-            // Uncle's/Aunt's spouse: UP_PARENT -> UP_PARENT -> DOWN_CHILD -> SPOUSE
-            if (kinds == listOf(EdgeKind.UP_PARENT, EdgeKind.UP_PARENT, EdgeKind.DOWN_CHILD, EdgeKind.SPOUSE)) {
-                val parent = personMap[path[0].toId]
-                val uncleAunt = personMap[path[2].toId]
-                val key = classifyUncleAuntSpouse(parent, uncleAunt, to)
-                return buildResolved(key, chainText, steps, "${to.fullName} is married to ${from.fullName}'s parent's sibling.", 20)
+        // Pass 2: Collapse Parent + Child into Sibling inside multi-hop paths (keeps >2 atom structures crisp)
+        if (raw.size >= 3) {
+            changed = true
+            while (changed && raw.size >= 3) {
+                changed = false
+                var i = 0
+                while (i < raw.size - 1) {
+                    val cur = raw[i]
+                    val nxt = raw[i + 1]
+                    if (cur is KinAtom.Parent && nxt is KinAtom.Child && cur.fromId != nxt.toId) {
+                        raw[i] = KinAtom.Sibling(cur.fromId, nxt.toId, nxt.rel)
+                        raw.removeAt(i + 1)
+                        changed = true
+                        break
+                    }
+                    i++
+                }
             }
         }
+        return raw
+    }
 
-        // Generic multi-hop fallback (includes custom or long extended paths)
+    private fun classifyMultiHopPath(
+        from: Person,
+        to: Person,
+        path: List<TraversalEdge>,
+        personMap: Map<String, Person>,
+        allRels: List<Relationship>,
+        chainText: String,
+        steps: List<KinshipStep>,
+    ): ResolvedRelation {
+        val atoms = reducePathToAtoms(path, personMap, allRels)
+        val sig = atoms.map { it.tag }
+
+        fun maleOrFemale(maleKey: KinshipKey, femaleKey: KinshipKey): KinshipKey =
+            if (to.genderEnum == Gender.FEMALE) femaleKey else maleKey
+
+        // 1. Direct collapsed 1 or 2-atom patterns (when co-parent bridging reduced raw edges)
+        if (sig == listOf("C", "C")) {
+            val key = maleOrFemale(KinshipKey.GRANDSON, KinshipKey.GRANDDAUGHTER)
+            return buildResolved(key, chainText, steps, "${to.fullName} is ${from.fullName}'s ${key.defaultEnglishTitle.lowercase()}.", 12)
+        }
+        if (sig == listOf("P", "P")) {
+            val p = personMap[atoms[0].toId]
+            val key = when {
+                p?.genderEnum == Gender.FEMALE && to.genderEnum == Gender.FEMALE -> KinshipKey.MATERNAL_GRANDMOTHER
+                p?.genderEnum == Gender.FEMALE -> KinshipKey.MATERNAL_GRANDFATHER
+                to.genderEnum == Gender.FEMALE -> KinshipKey.PATERNAL_GRANDMOTHER
+                else -> KinshipKey.PATERNAL_GRANDFATHER
+            }
+            return buildResolved(key, chainText, steps, "${to.fullName} is ${from.fullName}'s ${key.defaultEnglishTitle.lowercase()}.", 12)
+        }
+        if (sig == listOf("S", "P")) {
+            val key = maleOrFemale(KinshipKey.FATHER_IN_LAW, KinshipKey.MOTHER_IN_LAW)
+            return buildResolved(key, chainText, steps, "${to.fullName} is ${from.fullName}'s spouse's parent.", 16)
+        }
+        if (sig == listOf("C", "S")) {
+            val key = maleOrFemale(KinshipKey.SON_IN_LAW, KinshipKey.DAUGHTER_IN_LAW)
+            return buildResolved(key, chainText, steps, "${to.fullName} is married to ${from.fullName}'s child.", 16)
+        }
+
+        // 2. Uncle / Aunt & Great-Uncle / Great-Aunt
+        if (sig == listOf("P", "SIB")) {
+            val parent = personMap[atoms[0].toId]
+            val sibRel = (atoms[1] as KinAtom.Sibling).rel
+            return classifyUncleOrAunt(from, to, parent, sibRel, chainText, steps)
+        }
+        if (sig == listOf("P", "SIB", "S")) {
+            val parent = personMap[atoms[0].toId]
+            val uncleAunt = personMap[atoms[1].toId]
+            val key = classifyUncleAuntSpouse(parent, uncleAunt, to)
+            return buildResolved(key, chainText, steps, "${to.fullName} is married to ${from.fullName}'s parent's sibling.", 20)
+        }
+        if (sig == listOf("P", "P", "SIB")) {
+            val key = maleOrFemale(KinshipKey.GREAT_UNCLE, KinshipKey.GREAT_AUNT)
+            return buildResolved(key, chainText, steps, "${to.fullName} is ${from.fullName}'s grandparent's sibling.", 21)
+        }
+        if (sig == listOf("P", "P", "SIB", "S")) {
+            val uncleAunt = personMap[atoms[2].toId]
+            val key = when {
+                uncleAunt?.genderEnum == Gender.MALE || to.genderEnum == Gender.FEMALE -> KinshipKey.GREAT_UNCLE_WIFE
+                else -> KinshipKey.GREAT_AUNT_HUSBAND
+            }
+            return buildResolved(key, chainText, steps, "${to.fullName} is married to ${from.fullName}'s grandparent's sibling.", 22)
+        }
+
+        // 3. Great-Grandparents & Great-Grandchildren
+        if (sig == listOf("P", "P", "P")) {
+            val key = maleOrFemale(KinshipKey.GREAT_GRANDFATHER, KinshipKey.GREAT_GRANDMOTHER)
+            return buildResolved(key, chainText, steps, "${to.fullName} is ${from.fullName}'s ${key.defaultEnglishTitle.lowercase()}.", 19)
+        }
+        if (sig == listOf("P", "P", "P", "P")) {
+            val key = maleOrFemale(KinshipKey.GREAT_GREAT_GRANDFATHER, KinshipKey.GREAT_GREAT_GRANDMOTHER)
+            return buildResolved(key, chainText, steps, "${to.fullName} is ${from.fullName}'s ${key.defaultEnglishTitle.lowercase()}.", 23)
+        }
+        if (sig == listOf("C", "C", "C")) {
+            val key = maleOrFemale(KinshipKey.GREAT_GRANDSON, KinshipKey.GREAT_GRANDDAUGHTER)
+            return buildResolved(key, chainText, steps, "${to.fullName} is ${from.fullName}'s ${key.defaultEnglishTitle.lowercase()}.", 19)
+        }
+        if (sig == listOf("C", "C", "S")) {
+            val key = maleOrFemale(KinshipKey.GRANDSON_IN_LAW, KinshipKey.GRANDDAUGHTER_IN_LAW)
+            return buildResolved(key, chainText, steps, "${to.fullName} is married to ${from.fullName}'s grandchild.", 20)
+        }
+
+        // 4. Cousins & Removed Cousins & Second Cousins
+        if (sig == listOf("P", "SIB", "C")) {
+            val parent = personMap[atoms[0].toId]
+            val uncleAunt = personMap[atoms[1].toId]
+            return classifyCousin(from, to, parent, uncleAunt, chainText, steps)
+        }
+        if (sig == listOf("P", "SIB", "C", "S")) {
+            val key = maleOrFemale(KinshipKey.COUSIN_IN_LAW_MALE, KinshipKey.COUSIN_IN_LAW_FEMALE)
+            return buildResolved(key, chainText, steps, "${to.fullName} is married to ${from.fullName}'s cousin.", 22)
+        }
+        if (sig == listOf("P", "SIB", "C", "C")) {
+            val key = when (to.genderEnum) {
+                Gender.FEMALE -> KinshipKey.FIRST_COUSIN_ONCE_REMOVED_DOWN_FEMALE
+                Gender.MALE -> KinshipKey.FIRST_COUSIN_ONCE_REMOVED_DOWN_MALE
+                else -> KinshipKey.FIRST_COUSIN_ONCE_REMOVED_DOWN
+            }
+            return buildResolved(key, chainText, steps, "${to.fullName} is ${from.fullName}'s cousin's child.", 22)
+        }
+        if (sig == listOf("P", "P", "SIB", "C")) {
+            val key = when (to.genderEnum) {
+                Gender.FEMALE -> KinshipKey.FIRST_COUSIN_ONCE_REMOVED_UP_FEMALE
+                Gender.MALE -> KinshipKey.FIRST_COUSIN_ONCE_REMOVED_UP_MALE
+                else -> KinshipKey.FIRST_COUSIN_ONCE_REMOVED_UP
+            }
+            return buildResolved(key, chainText, steps, "${to.fullName} is ${from.fullName}'s parent's cousin.", 22)
+        }
+        if (sig == listOf("P", "P", "SIB", "C", "C")) {
+            val key = when (to.genderEnum) {
+                Gender.FEMALE -> KinshipKey.SECOND_COUSIN_FEMALE
+                Gender.MALE -> KinshipKey.SECOND_COUSIN_MALE
+                else -> KinshipKey.SECOND_COUSIN
+            }
+            return buildResolved(key, chainText, steps, "${to.fullName} is ${from.fullName}'s second cousin.", 24)
+        }
+
+        // 5. Nephews, Nieces & Descendants
+        if (sig == listOf("SIB", "C")) {
+            val key = maleOrFemale(KinshipKey.NEPHEW, KinshipKey.NIECE)
+            return buildResolved(key, chainText, steps, "${to.fullName} is ${from.fullName}'s sibling's child.", 16)
+        }
+        if (sig == listOf("SIB", "C", "S")) {
+            val key = maleOrFemale(KinshipKey.NIECE_HUSBAND, KinshipKey.NEPHEW_WIFE)
+            return buildResolved(key, chainText, steps, "${to.fullName} is married to ${from.fullName}'s nephew or niece.", 21)
+        }
+        if (sig == listOf("SIB", "C", "C")) {
+            val key = maleOrFemale(KinshipKey.GRAND_NEPHEW, KinshipKey.GRAND_NIECE)
+            return buildResolved(key, chainText, steps, "${to.fullName} is ${from.fullName}'s sibling's grandchild.", 22)
+        }
+
+        // 6. Sibling & Spouse In-Laws
+        if (sig == listOf("S", "SIB")) {
+            val spouse = personMap[atoms[0].toId]
+            return classifySpouseSibling(to, spouse, chainText, steps)
+        }
+        if (sig == listOf("SIB", "S")) {
+            val key = maleOrFemale(KinshipKey.BROTHER_IN_LAW, KinshipKey.SISTER_IN_LAW)
+            return buildResolved(key, chainText, steps, "${to.fullName} is married to ${from.fullName}'s sibling.", 17)
+        }
+        if (sig == listOf("S", "SIB", "S")) {
+            val key = maleOrFemale(KinshipKey.CO_BROTHER, KinshipKey.CO_SISTER)
+            return buildResolved(key, chainText, steps, "${to.fullName} is married to ${from.fullName}'s spouse's sibling.", 20)
+        }
+        if (sig == listOf("S", "SIB", "C")) {
+            val key = maleOrFemale(KinshipKey.SPOUSE_NEPHEW, KinshipKey.SPOUSE_NIECE)
+            return buildResolved(key, chainText, steps, "${to.fullName} is ${from.fullName}'s spouse's sibling's child.", 21)
+        }
+        if (sig == listOf("S", "P", "P")) {
+            val key = maleOrFemale(KinshipKey.SPOUSE_GRANDFATHER, KinshipKey.SPOUSE_GRANDMOTHER)
+            return buildResolved(key, chainText, steps, "${to.fullName} is ${from.fullName}'s spouse's grandparent.", 21)
+        }
+        if (sig == listOf("S", "P", "SIB")) {
+            val key = maleOrFemale(KinshipKey.SPOUSE_UNCLE, KinshipKey.SPOUSE_AUNT)
+            return buildResolved(key, chainText, steps, "${to.fullName} is ${from.fullName}'s spouse's parent's sibling.", 22)
+        }
+        if (sig == listOf("S", "P", "SIB", "C")) {
+            val key = when (to.genderEnum) {
+                Gender.FEMALE -> KinshipKey.SPOUSE_COUSIN_FEMALE
+                Gender.MALE -> KinshipKey.SPOUSE_COUSIN_MALE
+                else -> KinshipKey.SPOUSE_COUSIN
+            }
+            return buildResolved(key, chainText, steps, "${to.fullName} is ${from.fullName}'s spouse's cousin.", 23)
+        }
+        if (sig == listOf("C", "S", "P")) {
+            val key = when (to.genderEnum) {
+                Gender.FEMALE -> KinshipKey.CO_MOTHER_IN_LAW
+                Gender.MALE -> KinshipKey.CO_FATHER_IN_LAW
+                else -> KinshipKey.CO_PARENT_IN_LAW
+            }
+            return buildResolved(key, chainText, steps, "${to.fullName} is ${from.fullName}'s child's parent-in-law.", 20)
+        }
+        if (sig == listOf("C", "S", "SIB")) {
+            val key = when (to.genderEnum) {
+                Gender.FEMALE -> KinshipKey.CHILD_SPOUSE_SISTER
+                Gender.MALE -> KinshipKey.CHILD_SPOUSE_BROTHER
+                else -> KinshipKey.CHILD_SPOUSE_SIBLING
+            }
+            return buildResolved(key, chainText, steps, "${to.fullName} is ${from.fullName}'s child's spouse's sibling.", 22)
+        }
+        if (sig == listOf("SIB", "S", "P")) {
+            val key = when (to.genderEnum) {
+                Gender.FEMALE -> KinshipKey.SIBLING_MOTHER_IN_LAW
+                Gender.MALE -> KinshipKey.SIBLING_FATHER_IN_LAW
+                else -> KinshipKey.SIBLING_PARENT_IN_LAW
+            }
+            return buildResolved(key, chainText, steps, "${to.fullName} is ${from.fullName}'s sibling's parent-in-law.", 22)
+        }
+        if (sig == listOf("SIB", "S", "SIB")) {
+            val key = when (to.genderEnum) {
+                Gender.FEMALE -> KinshipKey.SIBLING_SPOUSE_SISTER
+                Gender.MALE -> KinshipKey.SIBLING_SPOUSE_BROTHER
+                else -> KinshipKey.SIBLING_SPOUSE_SIBLING
+            }
+            return buildResolved(key, chainText, steps, "${to.fullName} is ${from.fullName}'s sibling's spouse's sibling.", 23)
+        }
+
+        // 7. Step & Sibling-Parent Shortcuts
+        if (sig == listOf("P", "S", "C")) {
+            val shareBio = sharesAnyParent(from.id, to.id, allRels)
+            if (!shareBio) {
+                val key = maleOrFemale(KinshipKey.STEP_BROTHER, KinshipKey.STEP_SISTER)
+                return buildResolved(key, chainText, steps, "${to.fullName} is ${from.fullName}'s step-parent's child.", 21, bioModifier = "Step")
+            }
+        }
+        if (sig == listOf("P", "S", "P")) {
+            val key = maleOrFemale(KinshipKey.STEP_GRANDFATHER, KinshipKey.STEP_GRANDMOTHER)
+            return buildResolved(key, chainText, steps, "${to.fullName} is ${from.fullName}'s parent's step-parent.", 22, bioModifier = "Step")
+        }
+        if (sig == listOf("SIB", "P", "P")) {
+            val p = personMap[atoms[1].toId]
+            val key = when {
+                p?.genderEnum == Gender.FEMALE && to.genderEnum == Gender.FEMALE -> KinshipKey.MATERNAL_GRANDMOTHER
+                p?.genderEnum == Gender.FEMALE -> KinshipKey.MATERNAL_GRANDFATHER
+                to.genderEnum == Gender.FEMALE -> KinshipKey.PATERNAL_GRANDMOTHER
+                else -> KinshipKey.PATERNAL_GRANDFATHER
+            }
+            return buildResolved(key, chainText, steps, "${to.fullName} is ${from.fullName}'s ${key.defaultEnglishTitle.lowercase()}.", 13)
+        }
+
+        // 8. Compositional Clear Descriptive Kinship Fallback (never emits "Extended Relative (N steps)")
         val hasCustom = path.any { it.rel.typeEnum == RelationshipType.CUSTOM }
-        val lastCustomLabel = path.lastOrNull { it.rel.typeEnum == RelationshipType.CUSTOM }?.stepLabel
-        val title = if (hasCustom && !lastCustomLabel.isNullOrBlank()) {
-            "Extended ($lastCustomLabel)"
-        } else {
-            "Extended Relative (${path.size} steps)"
-        }
+        val composedTitle = composeClearDescriptiveTitle(atoms, personMap)
         return ResolvedRelation(
             kinshipKey = if (hasCustom) KinshipKey.CUSTOM else KinshipKey.EXTENDED_RELATIVE,
-            displayTitle = title,
+            displayTitle = composedTitle,
             chainDescription = chainText,
-            explanation = "Connected via ${path.size} documented relationship steps.",
+            explanation = "${to.fullName} is ${from.fullName}'s $composedTitle.",
             steps = steps,
-            priorityScore = 50 + path.size
+            priorityScore = 26 + atoms.size,
+            customForwardOrInverseLabel = if (hasCustom) composedTitle else null
         )
+    }
+
+    private fun composeClearDescriptiveTitle(
+        atoms: List<KinAtom>,
+        personMap: Map<String, Person>,
+    ): String {
+        val parts = mutableListOf<String>()
+        var i = 0
+        while (i < atoms.size) {
+            val rem = atoms.subList(i, atoms.size)
+            val tags = rem.map { it.tag }
+            val (chunkLabel, consumed) = when {
+                tags.take(3) == listOf("P", "SIB", "C") -> {
+                    val target = personMap[rem[2].toId]
+                    val lbl = when (target?.genderEnum) {
+                        Gender.FEMALE -> "Cousin (Sister)"
+                        Gender.MALE -> "Cousin (Brother)"
+                        else -> "Cousin"
+                    }
+                    lbl to 3
+                }
+                tags.take(2) == listOf("P", "SIB") -> {
+                    val parent = personMap[rem[0].toId]
+                    val ua = personMap[rem[1].toId]
+                    val matPat = when (parent?.genderEnum) {
+                        Gender.FEMALE -> "Maternal"
+                        Gender.MALE -> "Paternal"
+                        else -> "Parent's"
+                    }
+                    val role = when (ua?.genderEnum) {
+                        Gender.FEMALE -> "Aunt"
+                        Gender.MALE -> "Uncle"
+                        else -> "Sibling"
+                    }
+                    "$matPat $role" to 2
+                }
+                tags.take(3) == listOf("P", "P", "P") -> {
+                    val target = personMap[rem[2].toId]
+                    when (target?.genderEnum) {
+                        Gender.FEMALE -> "Great-Grandmother"
+                        Gender.MALE -> "Great-Grandfather"
+                        else -> "Great-Grandparent"
+                    } to 3
+                }
+                tags.take(2) == listOf("P", "P") -> {
+                    val target = personMap[rem[1].toId]
+                    when (target?.genderEnum) {
+                        Gender.FEMALE -> "Grandmother"
+                        Gender.MALE -> "Grandfather"
+                        else -> "Grandparent"
+                    } to 2
+                }
+                tags.take(3) == listOf("C", "C", "C") -> {
+                    val target = personMap[rem[2].toId]
+                    when (target?.genderEnum) {
+                        Gender.FEMALE -> "Great-Granddaughter"
+                        Gender.MALE -> "Great-Grandson"
+                        else -> "Great-Grandchild"
+                    } to 3
+                }
+                tags.take(2) == listOf("C", "C") -> {
+                    val target = personMap[rem[1].toId]
+                    when (target?.genderEnum) {
+                        Gender.FEMALE -> "Granddaughter"
+                        Gender.MALE -> "Grandson"
+                        else -> "Grandchild"
+                    } to 2
+                }
+                tags.take(2) == listOf("S", "P") -> {
+                    val target = personMap[rem[1].toId]
+                    when (target?.genderEnum) {
+                        Gender.FEMALE -> "Mother-in-Law"
+                        Gender.MALE -> "Father-in-Law"
+                        else -> "Parent-in-Law"
+                    } to 2
+                }
+                tags.take(2) == listOf("C", "S") -> {
+                    val target = personMap[rem[1].toId]
+                    when (target?.genderEnum) {
+                        Gender.FEMALE -> "Daughter-in-Law"
+                        Gender.MALE -> "Son-in-Law"
+                        else -> "Child-in-Law"
+                    } to 2
+                }
+                tags.take(2) == listOf("SIB", "C") -> {
+                    val target = personMap[rem[1].toId]
+                    when (target?.genderEnum) {
+                        Gender.FEMALE -> "Niece"
+                        Gender.MALE -> "Nephew"
+                        else -> "Sibling's Child"
+                    } to 2
+                }
+                tags.take(2) == listOf("S", "SIB") || tags.take(2) == listOf("SIB", "S") -> {
+                    val target = personMap[rem[1].toId]
+                    when (target?.genderEnum) {
+                        Gender.FEMALE -> "Sister-in-Law"
+                        Gender.MALE -> "Brother-in-Law"
+                        else -> "Sibling-in-Law"
+                    } to 2
+                }
+                tags.take(2) == listOf("P", "S") -> {
+                    val target = personMap[rem[1].toId]
+                    when (target?.genderEnum) {
+                        Gender.FEMALE -> "Stepmother"
+                        Gender.MALE -> "Stepfather"
+                        else -> "Step-Parent"
+                    } to 2
+                }
+                tags.take(2) == listOf("S", "C") -> {
+                    val target = personMap[rem[1].toId]
+                    when (target?.genderEnum) {
+                        Gender.FEMALE -> "Stepdaughter"
+                        Gender.MALE -> "Stepson"
+                        else -> "Stepchild"
+                    } to 2
+                }
+                else -> {
+                    val a = rem[0]
+                    val target = personMap[a.toId]
+                    val singleLabel = when (a) {
+                        is KinAtom.Parent -> when (target?.genderEnum) {
+                            Gender.FEMALE -> "Mother"
+                            Gender.MALE -> "Father"
+                            else -> "Parent"
+                        }
+                        is KinAtom.Child -> when (target?.genderEnum) {
+                            Gender.FEMALE -> "Daughter"
+                            Gender.MALE -> "Son"
+                            else -> "Child"
+                        }
+                        is KinAtom.Spouse -> {
+                            val prefix = if (a.ended) "Former " else ""
+                            prefix + when (target?.genderEnum) {
+                                Gender.FEMALE -> "Wife"
+                                Gender.MALE -> "Husband"
+                                else -> "Spouse"
+                            }
+                        }
+                        is KinAtom.Sibling -> when (target?.genderEnum) {
+                            Gender.FEMALE -> "Sister"
+                            Gender.MALE -> "Brother"
+                            else -> "Sibling"
+                        }
+                        is KinAtom.Guardian -> when (target?.genderEnum) {
+                            Gender.FEMALE -> "Female Guardian"
+                            Gender.MALE -> "Male Guardian"
+                            else -> "Guardian"
+                        }
+                        is KinAtom.Ward -> when (target?.genderEnum) {
+                            Gender.FEMALE -> "Female Ward"
+                            Gender.MALE -> "Male Ward"
+                            else -> "Ward"
+                        }
+                        is KinAtom.Custom -> a.label.ifBlank { "Custom Relation" }
+                    }
+                    singleLabel to 1
+                }
+            }
+            parts.add(chunkLabel)
+            i += consumed
+        }
+        return if (parts.isEmpty()) {
+            "Family Relative"
+        } else if (parts.size == 1) {
+            parts[0]
+        } else {
+            parts.dropLast(1).joinToString("'s ") + "'s " + parts.last()
+        }
     }
 
     private fun classifyParent(
@@ -618,7 +1246,11 @@ object RelationshipGraphEngine {
         val bio = edge.rel.bioEnum
         val key = when (bio) {
             BiologicalStatus.ADOPTIVE -> if (to.genderEnum == Gender.FEMALE) KinshipKey.ADOPTIVE_DAUGHTER else KinshipKey.ADOPTIVE_SON
-            BiologicalStatus.FOSTER -> KinshipKey.FOSTER_CHILD
+            BiologicalStatus.FOSTER -> when (to.genderEnum) {
+                Gender.FEMALE -> KinshipKey.FOSTER_DAUGHTER
+                Gender.MALE -> KinshipKey.FOSTER_SON
+                else -> KinshipKey.FOSTER_CHILD
+            }
             BiologicalStatus.STEP -> if (to.genderEnum == Gender.FEMALE) KinshipKey.STEP_DAUGHTER else KinshipKey.STEP_SON
             else -> if (to.genderEnum == Gender.FEMALE) KinshipKey.DAUGHTER else KinshipKey.SON
         }
@@ -814,7 +1446,11 @@ object RelationshipGraphEngine {
                 if (to.genderEnum == Gender.FEMALE) KinshipKey.MATERNAL_PARALLEL_COUSIN_FEMALE else KinshipKey.MATERNAL_PARALLEL_COUSIN_MALE
             (pGender == Gender.MALE && uGender == Gender.FEMALE) || (pGender == Gender.FEMALE && uGender == Gender.MALE) ->
                 if (to.genderEnum == Gender.FEMALE) KinshipKey.CROSS_COUSIN_FEMALE else KinshipKey.CROSS_COUSIN_MALE
-            else -> KinshipKey.COUSIN
+            else -> when (to.genderEnum) {
+                Gender.FEMALE -> KinshipKey.COUSIN_FEMALE
+                Gender.MALE -> KinshipKey.COUSIN_MALE
+                else -> KinshipKey.COUSIN
+            }
         }
         return buildResolved(
             key = key,
@@ -867,6 +1503,12 @@ object RelationshipGraphEngine {
         if (candidateElder.birthOrderRank > 0L && other.birthOrderRank > 0L && candidateElder.birthOrderRank != other.birthOrderRank) {
             return candidateElder.birthOrderRank < other.birthOrderRank
         }
+        if (candidateElder.birthOrderEnum == BirthOrder.ELDER && other.birthOrderEnum == BirthOrder.ELDER) {
+            return null
+        }
+        if (candidateElder.birthOrderEnum == BirthOrder.YOUNGER && other.birthOrderEnum == BirthOrder.YOUNGER) {
+            return null
+        }
         return when (candidateElder.birthOrderEnum) {
             BirthOrder.ELDER -> true
             BirthOrder.YOUNGER -> false
@@ -915,41 +1557,54 @@ object RelationshipGraphEngine {
         persons: List<Person>,
         relationships: List<Relationship>,
         includeHidden: Boolean = true,
-    ): List<Pair<Person, List<ResolvedRelation>>> =
-        persons.filter { it.id != referencePersonId }.mapNotNull { candidate ->
-            val rels = findAllRelationships(referencePersonId, candidate.id, persons, relationships, includeHidden)
-            val cousinRels = rels.filter {
-                it.kinshipKey in setOf(
-                    KinshipKey.PATERNAL_PARALLEL_COUSIN_MALE,
-                    KinshipKey.PATERNAL_PARALLEL_COUSIN_FEMALE,
-                    KinshipKey.MATERNAL_PARALLEL_COUSIN_MALE,
-                    KinshipKey.MATERNAL_PARALLEL_COUSIN_FEMALE,
-                    KinshipKey.CROSS_COUSIN_MALE,
-                    KinshipKey.CROSS_COUSIN_FEMALE,
-                    KinshipKey.COUSIN
-                )
-            }
-            if (cousinRels.isNotEmpty()) candidate to rels else null
+    ): List<Pair<Person, List<ResolvedRelation>>> {
+        val cousinKeys = setOf(
+            KinshipKey.PATERNAL_PARALLEL_COUSIN_MALE,
+            KinshipKey.PATERNAL_PARALLEL_COUSIN_FEMALE,
+            KinshipKey.MATERNAL_PARALLEL_COUSIN_MALE,
+            KinshipKey.MATERNAL_PARALLEL_COUSIN_FEMALE,
+            KinshipKey.CROSS_COUSIN_MALE,
+            KinshipKey.CROSS_COUSIN_FEMALE,
+            KinshipKey.COUSIN_MALE,
+            KinshipKey.COUSIN_FEMALE,
+            KinshipKey.COUSIN,
+            KinshipKey.FIRST_COUSIN_ONCE_REMOVED_UP_MALE,
+            KinshipKey.FIRST_COUSIN_ONCE_REMOVED_UP_FEMALE,
+            KinshipKey.FIRST_COUSIN_ONCE_REMOVED_UP,
+            KinshipKey.FIRST_COUSIN_ONCE_REMOVED_DOWN_MALE,
+            KinshipKey.FIRST_COUSIN_ONCE_REMOVED_DOWN_FEMALE,
+            KinshipKey.FIRST_COUSIN_ONCE_REMOVED_DOWN,
+            KinshipKey.SECOND_COUSIN_MALE,
+            KinshipKey.SECOND_COUSIN_FEMALE,
+            KinshipKey.SECOND_COUSIN
+        )
+        val candidates = persons.filter { it.id != referencePersonId }
+        val batch = findAllRelationshipsBatch(referencePersonId, candidates.map { it.id }, persons, relationships, includeHidden)
+        return candidates.mapNotNull { candidate ->
+            val rels = batch[candidate.id].orEmpty()
+            if (rels.any { it.kinshipKey in cousinKeys }) candidate to rels else null
         }
+    }
 
     fun findMothersSiblings(
         referencePersonId: String,
         persons: List<Person>,
         relationships: List<Relationship>,
         includeHidden: Boolean = true,
-    ): List<Pair<Person, List<ResolvedRelation>>> =
-        persons.filter { it.id != referencePersonId }.mapNotNull { candidate ->
-            val rels = findAllRelationships(referencePersonId, candidate.id, persons, relationships, includeHidden)
-            val matches = rels.filter {
-                it.kinshipKey in setOf(
-                    KinshipKey.MATERNAL_UNCLE,
-                    KinshipKey.MATERNAL_ELDER_AUNT,
-                    KinshipKey.MATERNAL_YOUNGER_AUNT,
-                    KinshipKey.MATERNAL_AUNT
-                )
-            }
-            if (matches.isNotEmpty()) candidate to rels else null
+    ): List<Pair<Person, List<ResolvedRelation>>> {
+        val targetKeys = setOf(
+            KinshipKey.MATERNAL_UNCLE,
+            KinshipKey.MATERNAL_ELDER_AUNT,
+            KinshipKey.MATERNAL_YOUNGER_AUNT,
+            KinshipKey.MATERNAL_AUNT
+        )
+        val candidates = persons.filter { it.id != referencePersonId }
+        val batch = findAllRelationshipsBatch(referencePersonId, candidates.map { it.id }, persons, relationships, includeHidden)
+        return candidates.mapNotNull { candidate ->
+            val rels = batch[candidate.id].orEmpty()
+            if (rels.any { it.kinshipKey in targetKeys }) candidate to rels else null
         }
+    }
 
     fun findConnectedThroughAncestor(
         ancestorPersonId: String,

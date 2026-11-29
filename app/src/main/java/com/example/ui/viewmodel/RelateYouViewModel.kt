@@ -12,10 +12,13 @@ import com.example.data.repository.FamilyRepository
 import com.example.data.repository.LocalAppPreferences
 import com.example.data.repository.UserPreferencesRepository
 import com.example.domain.ai.RelativeDescriptionParser
+import com.example.domain.engine.CoupleGroupingHelper
+import com.example.domain.engine.PersonNameDisambiguator
 import com.example.domain.engine.RelationshipGraphEngine
 import com.example.domain.i18n.CallingNameResolver
 import com.example.domain.i18n.ResolvedCallingName
 import com.example.domain.model.BiologicalStatus
+import com.example.domain.model.BirthOrder
 import com.example.domain.model.CallingNameTargetType
 import com.example.domain.model.CustomCallingName
 import com.example.domain.model.CustomRelationTemplate
@@ -42,6 +45,7 @@ import com.example.domain.model.UserProfile
 import com.example.domain.model.VisualMode
 import com.google.firebase.auth.FirebaseUser
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -51,6 +55,7 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -75,6 +80,7 @@ data class WorkspaceData(
     val pendingMutations: List<PendingMutationEntity>,
     val conflicts: List<SyncConflictEntity>,
     val isGuestMode: Boolean = false,
+    val displayNameByPersonId: Map<String, String> = emptyMap(),
 )
 
 class RelateYouViewModel(application: Application) : AndroidViewModel(application) {
@@ -247,18 +253,16 @@ class RelateYouViewModel(application: Application) : AndroidViewModel(applicatio
                         }.distinct()
 
                         val relationsByPerson = if (refPerson != null) {
-                            accessiblePersons.associate { person ->
-                                val rels = RelationshipGraphEngine.findAllRelationships(
-                                    fromPersonId = refPerson.id,
-                                    toPersonId = person.id,
-                                    allPersons = accessiblePersons,
-                                    allRelationships = core.relationships,
-                                    includeHidden = includeHidden
-                                )
-                                person.id to rels
-                            }
+                            RelationshipGraphEngine.findAllRelationshipsBatch(
+                                fromPersonId = refPerson.id,
+                                targetPersonIds = accessiblePersons.map { it.id },
+                                allPersons = accessiblePersons,
+                                allRelationships = core.relationships,
+                                includeHidden = includeHidden
+                            )
                         } else emptyMap()
 
+                        val personByIdMap = accessiblePersons.associateBy { it.id }
                         val callingNamesByPerson = accessiblePersons.associate { person ->
                             val rels = relationsByPerson[person.id].orEmpty()
                             val resolved = CallingNameResolver.resolveAllCallingNamesForPerson(
@@ -266,10 +270,18 @@ class RelateYouViewModel(application: Application) : AndroidViewModel(applicatio
                                 personId = person.id,
                                 languages = activeLanguages,
                                 regionCode = prefs.regionCode,
-                                customNames = sec.callingNames
+                                customNames = sec.callingNames,
+                                fromPersonId = refPerson?.id,
+                                personById = personByIdMap
                             )
                             person.id to resolved
                         }
+
+                        val displayNamesByPerson = PersonNameDisambiguator.buildDisplayNameMap(
+                            persons = accessiblePersons,
+                            trees = activeTrees,
+                            relationships = core.relationships
+                        )
 
                         UiState.Success(
                             WorkspaceData(
@@ -291,12 +303,15 @@ class RelateYouViewModel(application: Application) : AndroidViewModel(applicatio
                                 callingNamesByPersonId = callingNamesByPerson,
                                 pendingMutations = sec.pending,
                                 conflicts = sec.conflicts,
-                                isGuestMode = FamilyRepository.isGuestUid(profile.userId)
+                                isGuestMode = FamilyRepository.isGuestUid(profile.userId),
+                                displayNameByPersonId = displayNamesByPerson
                             )
                         ) as UiState<WorkspaceData>
-                    }.catch { flowErr ->
-                        emit(UiState.Error(flowErr.localizedMessage ?: "Failed to sync family workspace."))
                     }
+                        .flowOn(Dispatchers.Default)
+                        .catch { flowErr ->
+                            emit(UiState.Error(flowErr.localizedMessage ?: "Failed to sync family workspace."))
+                        }
                 }
             }
         }
@@ -344,6 +359,12 @@ class RelateYouViewModel(application: Application) : AndroidViewModel(applicatio
                             if (resultIds.add(rel.personAId)) queue.add(rel.personAId)
                         }
                 }
+                // Include active married spouses of ancestors so couples & co-parents stay intact
+                val ancestorIds = resultIds.toSet()
+                relationships.filter { CoupleGroupingHelper.isActiveMarriage(it) }.forEach { mar ->
+                    if (mar.personAId in ancestorIds && mar.personBId in map) resultIds.add(mar.personBId)
+                    if (mar.personBId in ancestorIds && mar.personAId in map) resultIds.add(mar.personAId)
+                }
                 resultIds.mapNotNull { map[it] }
             }
             TreeViewMode.DESCENDANT_TREE -> {
@@ -351,6 +372,12 @@ class RelateYouViewModel(application: Application) : AndroidViewModel(applicatio
                 val resultIds = linkedSetOf(startId)
                 val descendants = RelationshipGraphEngine.findConnectedThroughAncestor(startId, persons, relationships)
                 descendants.forEach { resultIds.add(it.id) }
+                // Include active married spouses of descendants so child-couple blocks render together
+                val descIds = resultIds.toSet()
+                relationships.filter { CoupleGroupingHelper.isActiveMarriage(it) }.forEach { mar ->
+                    if (mar.personAId in descIds && mar.personBId in map) resultIds.add(mar.personBId)
+                    if (mar.personBId in descIds && mar.personAId in map) resultIds.add(mar.personAId)
+                }
                 resultIds.mapNotNull { map[it] }
             }
         }
@@ -416,7 +443,48 @@ class RelateYouViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    // --- Tree Operations ---
+    // --- Family Space & Tree Operations ---
+
+    fun updateFamilySpace(spaceName: String, selfPersonId: String) {
+        val session = _session.value ?: return
+        viewModelScope.launch {
+            repo.updateFamilySpace(
+                space = session.second,
+                uid = session.first.userId,
+                spaceName = spaceName,
+                selfPersonId = selfPersonId
+            ).onSuccess { updatedSpace ->
+                _session.value = session.first to updatedSpace
+                if (selfPersonId.isNotBlank()) {
+                    prefsRepo.setReferencePersonId(selfPersonId)
+                }
+                _statusBanner.value = "Updated family information."
+            }.onFailure {
+                _statusBanner.value = it.localizedMessage ?: "Failed to update family information."
+            }
+        }
+    }
+
+    fun updateFamilyTreeDetails(tree: FamilyTree) {
+        val session = _session.value ?: return
+        val cleaned = tree.copy(
+            treeName = tree.treeName.trim().take(120),
+            description = tree.description.trim().take(500)
+        )
+        if (cleaned.treeName.isBlank()) {
+            _statusBanner.value = "Family tree name cannot be empty."
+            return
+        }
+        viewModelScope.launch {
+            repo.updateFamilyTree(session.second.id, session.first.userId, cleaned)
+                .onSuccess {
+                    _statusBanner.value = "Updated \"${cleaned.treeName}\" details."
+                }
+                .onFailure {
+                    _statusBanner.value = it.localizedMessage ?: "Failed to update tree details."
+                }
+        }
+    }
 
     fun createFamilyTree(
         name: String,
@@ -494,6 +562,10 @@ class RelateYouViewModel(application: Application) : AndroidViewModel(applicatio
         connectAsAIsParentOrSource: Boolean = true,
         biologicalStatus: BiologicalStatus = BiologicalStatus.BIOLOGICAL,
         partnershipStatus: PartnershipStatus = PartnershipStatus.NONE,
+        relationshipStartDate: String = "",
+        relationshipEndDate: String = "",
+        relationshipNotes: String = "",
+        alsoLinkCoParentId: String? = null,
     ) {
         val session = _session.value ?: return
         val currentData = (workspaceState.value as? UiState.Success)?.data ?: return
@@ -524,30 +596,57 @@ class RelateYouViewModel(application: Application) : AndroidViewModel(applicatio
                         personBId = bId,
                         type = connectAsType,
                         biologicalStatus = biologicalStatus,
-                        partnershipStatus = effectivePartnershipStatus
+                        partnershipStatus = effectivePartnershipStatus,
+                        startDate = relationshipStartDate,
+                        endDate = relationshipEndDate,
+                        notes = relationshipNotes
                     )
                     val createdLinks = createdRes.getOrDefault(emptyList())
                     createdLinksCount = createdLinks.size
 
-                    // When adding a sibling, also attach them to any branch trees containing both the anchor sibling and their parent(s)
-                    if (connectAsType == RelationshipType.SIBLING_FALLBACK) {
-                        val parentIds = createdLinks
+                    if (
+                        !alsoLinkCoParentId.isNullOrBlank() &&
+                        connectAsType == RelationshipType.PARENT_CHILD &&
+                        connectAsAIsParentOrSource &&
+                        alsoLinkCoParentId != connectToPersonId &&
+                        alsoLinkCoParentId != savedPerson.id
+                    ) {
+                        val coRes = repo.createRelationshipWithAutoLinks(
+                            space = session.second,
+                            uid = session.first.userId,
+                            existingRelationships = currentData.relationships + createdLinks,
+                            personAId = alsoLinkCoParentId,
+                            personBId = savedPerson.id,
+                            type = RelationshipType.PARENT_CHILD,
+                            biologicalStatus = biologicalStatus,
+                            notes = relationshipNotes
+                        )
+                        createdLinksCount += coRes.getOrDefault(emptyList()).size
+                    }
+
+                    // Attach connected relative to branch trees anchored on connectToPersonId (or parent branch trees for siblings)
+                    val siblingParentIds = if (connectAsType == RelationshipType.SIBLING_FALLBACK) {
+                        createdLinks
                             .filter { it.typeEnum == RelationshipType.PARENT_CHILD && it.personBId == savedPerson.id }
                             .map { it.personAId }
                             .toSet()
-                        if (parentIds.isNotEmpty()) {
-                            currentData.trees
-                                .filter { tree ->
-                                    !tree.archived &&
-                                        tree.id != treeIdToAttach &&
-                                        connectToPersonId in tree.personIds &&
-                                        parentIds.any { it in tree.personIds }
-                                }
-                                .forEach { branchTree ->
-                                    repo.addExistingPersonToTree(session.second.id, session.first.userId, branchTree, savedPerson.id)
-                                }
+                    } else emptySet()
+
+                    currentData.trees
+                        .filter { tree ->
+                            !tree.archived &&
+                                tree.id != treeIdToAttach &&
+                                savedPerson.id !in tree.personIds && (
+                                    tree.referencePersonId == connectToPersonId ||
+                                        (treeIdToAttach.isNullOrBlank() && connectToPersonId in tree.personIds) ||
+                                        (siblingParentIds.isNotEmpty() &&
+                                            connectToPersonId in tree.personIds &&
+                                            siblingParentIds.any { it in tree.personIds })
+                                )
                         }
-                    }
+                        .forEach { branchTree ->
+                            repo.addExistingPersonToTree(session.second.id, session.first.userId, branchTree, savedPerson.id)
+                        }
                 }
                 _statusBanner.value = if (connectAsType == RelationshipType.SIBLING_FALLBACK && createdLinksCount > 0) {
                     "Saved ${savedPerson.fullName} and auto-linked to parents & family relations."
@@ -556,6 +655,39 @@ class RelateYouViewModel(application: Application) : AndroidViewModel(applicatio
                 }
             }.onFailure {
                 _statusBanner.value = it.localizedMessage ?: "Failed to save profile."
+            }
+        }
+    }
+
+    fun updatePersonBirthOrderRank(person: Person, newRank: Long) {
+        val session = _session.value ?: return
+        val currentData = (workspaceState.value as? UiState.Success)?.data ?: return
+        val clamped = newRank.coerceIn(0L, 100L)
+        val updatedBirthOrder = when {
+            clamped == 1L && person.birthOrderEnum == BirthOrder.UNKNOWN -> BirthOrder.ELDER.name
+            clamped > 1L && person.birthOrderEnum == BirthOrder.UNKNOWN -> BirthOrder.YOUNGER.name
+            else -> person.birthOrder
+        }
+        val updated = person.copy(
+            birthOrderRank = clamped,
+            birthOrder = updatedBirthOrder
+        )
+        viewModelScope.launch {
+            repo.savePerson(
+                space = session.second,
+                uid = session.first.userId,
+                person = updated,
+                treeIdToAttach = null,
+                allTrees = currentData.trees,
+                privateContact = null
+            ).onSuccess {
+                _statusBanner.value = if (clamped > 0L) {
+                    "Updated ${person.fullName}'s child birth order to #$clamped."
+                } else {
+                    "Cleared ${person.fullName}'s child birth order number."
+                }
+            }.onFailure {
+                _statusBanner.value = it.localizedMessage ?: "Failed to update child order."
             }
         }
     }
@@ -666,6 +798,23 @@ class RelateYouViewModel(application: Application) : AndroidViewModel(applicatio
                 }
             }.onFailure {
                 _statusBanner.value = it.localizedMessage ?: "Failed to add relationship."
+            }
+        }
+    }
+
+    fun updateRelationship(relationship: Relationship) {
+        val session = _session.value ?: return
+        val currentData = (workspaceState.value as? UiState.Success)?.data ?: return
+        viewModelScope.launch {
+            repo.updateRelationship(
+                spaceId = session.second.id,
+                uid = session.first.userId,
+                existingRelationships = currentData.relationships,
+                relationship = relationship
+            ).onSuccess {
+                _statusBanner.value = "Updated relationship status & details."
+            }.onFailure {
+                _statusBanner.value = it.localizedMessage ?: "Failed to update relationship."
             }
         }
     }

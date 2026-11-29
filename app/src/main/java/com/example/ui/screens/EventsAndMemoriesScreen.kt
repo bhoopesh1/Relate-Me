@@ -69,6 +69,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.example.domain.engine.PersonNameDisambiguator
 import com.example.domain.model.EventType
 import com.example.domain.model.MemoryType
 import com.example.ui.viewmodel.WorkspaceData
@@ -188,7 +189,7 @@ fun EventsAndMemoriesScreen(
                                     )
                                     if (person != null) {
                                         Text(
-                                            text = "Person: ${person.fullName}",
+                                            text = "Person: ${PersonNameDisambiguator.displayName(person, data.displayNameByPersonId)}",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.secondary,
                                             modifier = Modifier.clickable { onOpenPerson(person.id) }
@@ -265,7 +266,9 @@ fun EventsAndMemoriesScreen(
                                     Text(mem.description, style = MaterialTheme.typography.bodyMedium)
                                 }
                                 if (mem.linkedPersonIds.isNotEmpty()) {
-                                    val names = mem.linkedPersonIds.mapNotNull { personMap[it]?.fullName }
+                                    val names = mem.linkedPersonIds.mapNotNull { id ->
+                                        personMap[id]?.let { PersonNameDisambiguator.displayName(it, data.displayNameByPersonId) }
+                                    }
                                     if (names.isNotEmpty()) {
                                         Text(
                                             text = "Featuring: ${names.joinToString(", ")}",
@@ -307,7 +310,7 @@ fun EventsAndMemoriesScreen(
                     OutlinedTextField(value = timezoneId, onValueChange = { timezoneId = it }, label = { Text("Timezone ID") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     ExposedDropdownMenuBox(expanded = expPerson, onExpandedChange = { expPerson = it }) {
                         OutlinedTextField(
-                            value = personMap[selectedPersonId]?.fullName ?: "General Family",
+                            value = personMap[selectedPersonId]?.let { PersonNameDisambiguator.displayName(it, data.displayNameByPersonId) } ?: "General Family",
                             onValueChange = {},
                             readOnly = true,
                             label = { Text("Person") },
@@ -316,7 +319,10 @@ fun EventsAndMemoriesScreen(
                         )
                         ExposedDropdownMenu(expanded = expPerson, onDismissRequest = { expPerson = false }) {
                             data.persons.forEach { p ->
-                                DropdownMenuItem(text = { Text(p.fullName) }, onClick = { selectedPersonId = p.id; expPerson = false })
+                                DropdownMenuItem(
+                                    text = { Text(PersonNameDisambiguator.displayName(p, data.displayNameByPersonId)) },
+                                    onClick = { selectedPersonId = p.id; expPerson = false }
+                                )
                             }
                         }
                     }
@@ -419,7 +425,7 @@ fun EventsAndMemoriesScreen(
                                 .clickable { if (checked) linkedIds.remove(p.id) else linkedIds.add(p.id) }
                         ) {
                             Checkbox(checked = checked, onCheckedChange = { if (it) linkedIds.add(p.id) else linkedIds.remove(p.id) })
-                            Text(p.fullName)
+                            Text(PersonNameDisambiguator.displayName(p, data.displayNameByPersonId))
                         }
                     }
                 }

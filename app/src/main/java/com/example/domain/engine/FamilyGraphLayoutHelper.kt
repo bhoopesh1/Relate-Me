@@ -1,0 +1,202 @@
+package com.example.domain.engine
+
+import com.example.domain.model.Person
+import com.example.domain.model.Relationship
+import com.example.domain.model.RelationshipType
+
+/**
+ * Deterministic generation-level & row-ordering engine for Traditional Tree layouts.
+ *
+ * Fixes three structural issues:
+ * 1. Prioritizes real structural kinship edges (PARENT_CHILD, PARTNERSHIP, SIBLING_FALLBACK)
+ *    before secondary links (GUARDIANSHIP, CUSTOM), so custom edges never flatten true parent->child rows.
+ * 2. Lays out disconnected branches/components hierarchically instead of dumping them all onto row 0.
+ * 3. Orders display units within each generation row using a parent barycenter heuristic to minimize
+ *    crossed branch lines.
+ */
+object FamilyGraphLayoutHelper {
+
+    fun computeGenerationLevels(
+        persons: List<Person>,
+        relationships: List<Relationship>,
+        referencePersonId: String?,
+    ): Map<String, Int> {
+        val levels = mutableMapOf<String, Int>()
+        if (persons.isEmpty()) return levels
+
+        val personIds = persons.map { it.id }.toSet()
+        val structuralRels = relationships.filter {
+            it.personAId in personIds &&
+                it.personBId in personIds &&
+                it.personAId != it.personBId &&
+                (it.typeEnum == RelationshipType.PARENT_CHILD ||
+                    it.typeEnum == RelationshipType.PARTNERSHIP ||
+                    it.typeEnum == RelationshipType.SIBLING_FALLBACK)
+        }
+        val secondaryRels = relationships.filter {
+            it.personAId in personIds &&
+                it.personBId in personIds &&
+                it.personAId != it.personBId &&
+                (it.typeEnum == RelationshipType.GUARDIANSHIP ||
+                    it.typeEnum == RelationshipType.CUSTOM)
+        }
+
+        val hasParents = structuralRels
+            .filter { it.typeEnum == RelationshipType.PARENT_CHILD }
+            .map { it.personBId }
+            .toSet()
+        val hasChildren = structuralRels
+            .filter { it.typeEnum == RelationshipType.PARENT_CHILD }
+            .map { it.personAId }
+            .toSet()
+
+        fun bfsStructuralComponent(seedId: String, seedLevel: Int): Map<String, Int> {
+            val local = mutableMapOf<String, Int>()
+            local[seedId] = seedLevel
+            val queue = ArrayDeque<String>().apply { add(seedId) }
+            while (queue.isNotEmpty()) {
+                val curr = queue.removeFirst()
+                val lvl = local[curr] ?: seedLevel
+                structuralRels.forEach { rel ->
+                    when (rel.typeEnum) {
+                        RelationshipType.PARENT_CHILD -> {
+                            if (rel.personAId == curr && rel.personBId !in local && rel.personBId !in levels) {
+                                local[rel.personBId] = lvl + 1
+                                queue.add(rel.personBId)
+                            } else if (rel.personBId == curr && rel.personAId !in local && rel.personAId !in levels) {
+                                local[rel.personAId] = lvl - 1
+                                queue.add(rel.personAId)
+                            }
+                        }
+                        RelationshipType.PARTNERSHIP, RelationshipType.SIBLING_FALLBACK -> {
+                            if (rel.personAId == curr && rel.personBId !in local && rel.personBId !in levels) {
+                                local[rel.personBId] = lvl
+                                queue.add(rel.personBId)
+                            } else if (rel.personBId == curr && rel.personAId !in local && rel.personAId !in levels) {
+                                local[rel.personAId] = lvl
+                                queue.add(rel.personAId)
+                            }
+                        }
+                        else -> {}
+                    }
+                }
+            }
+            return local
+        }
+
+        // 1. Primary component anchored on referencePersonId (or eldest root if ref null)
+        val primaryStart = referencePersonId?.takeIf { it in personIds }
+            ?: persons.firstOrNull { it.id !in hasParents && it.id in hasChildren }?.id
+            ?: persons.first().id
+        levels.putAll(bfsStructuralComponent(primaryStart, 0))
+
+        // 2. Any components connected only via GUARDIANSHIP / CUSTOM expand from visited neighbors
+        var expandedBridge = true
+        while (expandedBridge) {
+            expandedBridge = false
+            for (rel in secondaryRels) {
+                val deltaAtoB = if (rel.typeEnum == RelationshipType.GUARDIANSHIP) 1 else 0
+                if (rel.personAId in levels && rel.personBId !in levels) {
+                    val anchorLvl = (levels[rel.personAId] ?: 0) + deltaAtoB
+                    levels.putAll(bfsStructuralComponent(rel.personBId, anchorLvl))
+                    expandedBridge = true
+                } else if (rel.personBId in levels && rel.personAId !in levels) {
+                    val anchorLvl = (levels[rel.personBId] ?: 0) - deltaAtoB
+                    levels.putAll(bfsStructuralComponent(rel.personAId, anchorLvl))
+                    expandedBridge = true
+                }
+            }
+        }
+
+        // 3. Disconnected structural components preserve their own top-to-bottom generations
+        val mainMinLevel = levels.values.minOrNull() ?: 0
+        for (p in persons) {
+            if (p.id in levels) continue
+            // Pick the top ancestor of this unvisited component when available
+            val seed = bfsStructuralComponent(p.id, 0)
+            val topInComponent = seed.keys
+                .firstOrNull { it !in hasParents && it in hasChildren }
+                ?: p.id
+            val comp = if (topInComponent == p.id) seed else bfsStructuralComponent(topInComponent, 0)
+            val compMin = comp.values.minOrNull() ?: 0
+            val compMax = comp.values.maxOrNull() ?: 0
+            val targetTop = if (compMax - compMin >= 1 && mainMinLevel < 0) mainMinLevel else 0
+            val shift = targetTop - compMin
+            comp.forEach { (id, l) -> levels[id] = l + shift }
+        }
+
+        persons.forEach { if (it.id !in levels) levels[it.id] = 0 }
+        return levels
+    }
+
+    /**
+     * Groups display units into sorted generation rows, ordering units inside each row
+     * by the average X-slot of connected upper-row units (barycenter) to reduce line crossings.
+     */
+    fun buildOrderedGenerationRows(
+        displayUnits: List<FamilyDisplayUnit>,
+        relationships: List<Relationship>,
+        levels: Map<String, Int>,
+    ): List<Pair<Int, List<FamilyDisplayUnit>>> {
+        if (displayUnits.isEmpty()) return emptyList()
+
+        val unitIdByPersonId = buildMap {
+            displayUnits.forEach { unit ->
+                unit.members.forEach { put(it.id, unit.unitId) }
+            }
+        }
+        val originalOrder = displayUnits.mapIndexed { idx, u -> u.unitId to idx }.toMap()
+
+        val rawByLevel = displayUnits.groupBy { unit ->
+            when (unit) {
+                is FamilyDisplayUnit.Single -> levels[unit.person.id] ?: 0
+                is FamilyDisplayUnit.FamilyBlock -> {
+                    val aLevel = levels[unit.headPartnerA.id] ?: 0
+                    val bLevel = unit.headPartnerB?.let { levels[it.id] }
+                    if (bLevel != null) minOf(aLevel, bLevel) else aLevel
+                }
+            }
+        }.toSortedMap()
+
+        val neighborsByUnit = mutableMapOf<String, MutableSet<String>>()
+        relationships.forEach { rel ->
+            val uA = unitIdByPersonId[rel.personAId] ?: return@forEach
+            val uB = unitIdByPersonId[rel.personBId] ?: return@forEach
+            if (uA != uB) {
+                neighborsByUnit.getOrPut(uA) { mutableSetOf() }.add(uB)
+                neighborsByUnit.getOrPut(uB) { mutableSetOf() }.add(uA)
+            }
+        }
+
+        val placedXSlot = mutableMapOf<String, Double>()
+        val result = mutableListOf<Pair<Int, List<FamilyDisplayUnit>>>()
+
+        rawByLevel.forEach { (lvl, rowUnits) ->
+            val ordered = if (placedXSlot.isEmpty()) {
+                rowUnits
+            } else {
+                rowUnits.sortedWith(
+                    compareBy<FamilyDisplayUnit>(
+                        { unit ->
+                            val upperPositions = neighborsByUnit[unit.unitId]
+                                .orEmpty()
+                                .mapNotNull { placedXSlot[it] }
+                            if (upperPositions.isNotEmpty()) {
+                                upperPositions.average()
+                            } else {
+                                Double.MAX_VALUE / 2.0 + (originalOrder[unit.unitId] ?: 0)
+                            }
+                        },
+                        { originalOrder[it.unitId] ?: Int.MAX_VALUE }
+                    )
+                )
+            }
+            ordered.forEachIndexed { idx, unit ->
+                placedXSlot[unit.unitId] = idx.toDouble()
+            }
+            result.add(lvl to ordered)
+        }
+
+        return result
+    }
+}

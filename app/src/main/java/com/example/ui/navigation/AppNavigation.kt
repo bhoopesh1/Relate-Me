@@ -43,14 +43,22 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.core.UiState
 import com.example.domain.model.BiologicalStatus
+import com.example.domain.model.EdgeColorToken
+import com.example.domain.model.EdgeLineStyle
+import com.example.domain.model.FamilyTree
 import com.example.domain.model.PartnershipStatus
 import com.example.domain.model.Person
+import com.example.domain.model.Relationship
 import com.example.domain.model.RelationshipType
+import com.example.domain.model.TreeViewMode
 import com.example.ui.screens.AddOrEditPersonDialog
 import com.example.ui.screens.CreateFamilyTreeDialog
 import com.example.ui.screens.CustomRelationBuilderDialog
 import com.example.ui.screens.DescribeRelativeDialog
 import com.example.ui.screens.DiscoverScreen
+import com.example.ui.screens.EditFamilySpaceDialog
+import com.example.ui.screens.EditFamilyTreeDialog
+import com.example.ui.screens.EditRelationshipDialog
 import com.example.ui.screens.EventsAndMemoriesScreen
 import com.example.ui.screens.FamilyTreesScreen
 import com.example.ui.screens.HomeDashboardScreen
@@ -90,8 +98,14 @@ fun RelateYouAppShell(
 
     var currentTab by rememberSaveable { mutableStateOf(MainTab.HOME) }
     var showCreateTree by remember { mutableStateOf(false) }
+    var createTreeAnchorPerson by remember { mutableStateOf<Person?>(null) }
+    var showEditFamilySpace by remember { mutableStateOf(false) }
+    var editingTree by remember { mutableStateOf<FamilyTree?>(null) }
+    var editingRelationship by remember { mutableStateOf<Relationship?>(null) }
     var showAddEditPerson by remember { mutableStateOf(false) }
     var editingPerson by remember { mutableStateOf<Person?>(null) }
+    var addRelativeTargetPersonId by remember { mutableStateOf<String?>(null) }
+    var addRelativeDefaultRole by remember { mutableStateOf("CHILD_OF") }
     var showDescribeRelative by remember { mutableStateOf(false) }
     var showCustomRelation by remember { mutableStateOf(false) }
     var customRelationInitialPair by remember { mutableStateOf<Pair<String?, String?>>(null to null) }
@@ -141,6 +155,7 @@ fun RelateYouAppShell(
                     onBack = { viewModel.selectPerson(null) },
                     onEditPerson = { p ->
                         editingPerson = p
+                        addRelativeTargetPersonId = null
                         showAddEditPerson = true
                     },
                     onSetAsReference = { pid -> viewModel.switchReferencePerson(pid) },
@@ -148,6 +163,33 @@ fun RelateYouAppShell(
                         customRelationInitialPair = data.referencePerson?.id to targetId
                         showCustomRelation = true
                     },
+                    onAddDirectRelative = { targetPersonId, defaultRole ->
+                        editingPerson = null
+                        addRelativeTargetPersonId = targetPersonId
+                        addRelativeDefaultRole = defaultRole
+                        showAddEditPerson = true
+                    },
+                    onUpdateBirthOrderRank = { p, newRank ->
+                        viewModel.updatePersonBirthOrderRank(p, newRank)
+                    },
+                    onCreateNewFamilyTreeForPerson = { p ->
+                        createTreeAnchorPerson = p
+                        showCreateTree = true
+                    },
+                    onEditTreeDetails = { tree -> editingTree = tree },
+                    onViewPersonTree = { targetTreeId, personId ->
+                        viewModel.selectPerson(null)
+                        if (targetTreeId != null) {
+                            viewModel.setTreeViewMode(TreeViewMode.SINGLE_BRANCH)
+                            viewModel.switchActiveTree(targetTreeId)
+                        } else {
+                            viewModel.setTreeViewMode(TreeViewMode.FULL_NETWORK)
+                            viewModel.switchReferencePerson(personId)
+                        }
+                        currentTab = MainTab.TREES
+                    },
+                    onOpenPerson = { pid -> viewModel.selectPerson(pid) },
+                    onEditRelationship = { rel -> editingRelationship = rel },
                     onDeleteRelationship = { relId -> viewModel.deleteRelationship(relId) },
                     onLinkToTree = { tree, pid -> viewModel.addExistingPersonToTree(tree, pid) },
                     onPreviewDeletion = { pid -> viewModel.previewDeletion(pid) },
@@ -203,11 +245,18 @@ fun RelateYouAppShell(
                                         secondaryLang = prefs.secondaryLanguage,
                                         includeHiddenForSelf = prefs.includeHiddenForSelf,
                                         onSwitchTree = viewModel::switchActiveTree,
-                                        onCreateTreeClick = { showCreateTree = true },
+                                        onCreateTreeClick = {
+                                            createTreeAnchorPerson = null
+                                            showCreateTree = true
+                                        },
+                                        onEditFamilySpaceClick = { showEditFamilySpace = true },
+                                        onEditTreeClick = { tree -> editingTree = tree },
                                         onSwitchReferencePerson = viewModel::switchReferencePerson,
                                         onToggleGuestPrivacy = viewModel::toggleGuestPrivacyPreview,
                                         onAddRelativeClick = {
                                             editingPerson = null
+                                            addRelativeTargetPersonId = null
+                                            addRelativeDefaultRole = "CHILD_OF"
                                             showAddEditPerson = true
                                         },
                                         onDescribeRelativeClick = { showDescribeRelative = true },
@@ -229,19 +278,23 @@ fun RelateYouAppShell(
                                         onTreeViewModeChange = viewModel::setTreeViewMode,
                                         onVisualModeChange = viewModel::setVisualMode,
                                         onSwitchTree = viewModel::switchActiveTree,
-                                        onOpenCreateTreeDialog = { showCreateTree = true },
+                                        onOpenCreateTreeDialog = {
+                                            createTreeAnchorPerson = null
+                                            showCreateTree = true
+                                        },
+                                        onEditTreeDetails = { tree -> editingTree = tree },
                                         onToggleArchiveTree = viewModel::toggleArchiveTree,
                                         onDeleteTree = viewModel::deleteTree,
                                         onAddExistingPersonToTree = viewModel::addExistingPersonToTree,
                                         onMergeTrees = viewModel::mergeTrees,
-                                        onConnectViaMarriage = { aId, bId ->
+                                        onConnectViaMarriage = { aId, bId, status, startDate, notes ->
                                             viewModel.createStandardOrCustomRelationship(
                                                 personAId = aId,
                                                 personBId = bId,
                                                 type = RelationshipType.PARTNERSHIP,
                                                 biologicalStatus = BiologicalStatus.BIOLOGICAL,
-                                                partnershipStatus = PartnershipStatus.MARRIED,
-                                                startDate = "",
+                                                partnershipStatus = status,
+                                                startDate = startDate,
                                                 endDate = "",
                                                 customForwardLabel = "",
                                                 customInverseLabel = "",
@@ -249,7 +302,7 @@ fun RelateYouAppShell(
                                                 customCategory = "",
                                                 customColorToken = com.example.domain.model.EdgeColorToken.CORAL,
                                                 customLineStyle = com.example.domain.model.EdgeLineStyle.SOLID,
-                                                notes = "Connected branches via marriage"
+                                                notes = notes.ifBlank { "Connected branches via marriage" }
                                             )
                                         },
                                         onShareTreeInvite = viewModel::createInvitation,
@@ -257,6 +310,24 @@ fun RelateYouAppShell(
                                         onAddCustomRelation = {
                                             customRelationInitialPair = data.referencePerson?.id to null
                                             showCustomRelation = true
+                                        },
+                                        onCreateBlockRelationship = { aId, bId, type, bio, partnership, startDate, fwd, inv, sym, color, style, notes ->
+                                            viewModel.createStandardOrCustomRelationship(
+                                                personAId = aId,
+                                                personBId = bId,
+                                                type = type,
+                                                biologicalStatus = bio,
+                                                partnershipStatus = partnership,
+                                                startDate = startDate,
+                                                endDate = "",
+                                                customForwardLabel = fwd,
+                                                customInverseLabel = inv,
+                                                symmetric = sym,
+                                                customCategory = if (type == RelationshipType.CUSTOM) "Custom" else "",
+                                                customColorToken = color,
+                                                customLineStyle = style,
+                                                notes = notes.ifBlank { "Linked from family tree block" }
+                                            )
                                         }
                                     )
 
@@ -317,10 +388,63 @@ fun RelateYouAppShell(
 
             // Modals accessible from anywhere in the app
             if (showCreateTree) {
+                val anchor = createTreeAnchorPerson
+                val preselectedIds = remember(anchor?.id, data.relationships) {
+                    if (anchor == null) {
+                        emptyList()
+                    } else {
+                        buildList {
+                            add(anchor.id)
+                            data.relationships.forEach { rel ->
+                                if (rel.personAId == anchor.id) add(rel.personBId)
+                                if (rel.personBId == anchor.id) add(rel.personAId)
+                            }
+                        }.distinct()
+                    }
+                }
                 CreateFamilyTreeDialog(
                     data = data,
-                    onDismiss = { showCreateTree = false },
+                    initialReferencePersonId = anchor?.id,
+                    suggestedTreeName = anchor?.let { "${it.fullName}'s Family" } ?: "",
+                    initialSelectedPersonIds = preselectedIds,
+                    onDismiss = {
+                        showCreateTree = false
+                        createTreeAnchorPerson = null
+                    },
                     onCreate = viewModel::createFamilyTree
+                )
+            }
+
+            if (showEditFamilySpace) {
+                EditFamilySpaceDialog(
+                    space = data.space,
+                    persons = data.persons,
+                    displayNameByPersonId = data.displayNameByPersonId,
+                    onDismiss = { showEditFamilySpace = false },
+                    onSave = viewModel::updateFamilySpace
+                )
+            }
+
+            editingTree?.let { targetTree ->
+                EditFamilyTreeDialog(
+                    tree = targetTree,
+                    persons = data.persons,
+                    displayNameByPersonId = data.displayNameByPersonId,
+                    onDismiss = { editingTree = null },
+                    onSave = viewModel::updateFamilyTreeDetails
+                )
+            }
+
+            editingRelationship?.let { targetRel ->
+                val pA = data.persons.firstOrNull { it.id == targetRel.personAId }
+                val pB = data.persons.firstOrNull { it.id == targetRel.personBId }
+                EditRelationshipDialog(
+                    relationship = targetRel,
+                    personA = pA,
+                    personB = pB,
+                    displayNameByPersonId = data.displayNameByPersonId,
+                    onDismiss = { editingRelationship = null },
+                    onSave = viewModel::updateRelationship
                 )
             }
 
@@ -328,11 +452,14 @@ fun RelateYouAppShell(
                 AddOrEditPersonDialog(
                     data = data,
                     editingPerson = editingPerson,
+                    initialConnectToPersonId = addRelativeTargetPersonId,
+                    initialConnectRole = addRelativeDefaultRole,
                     onDismiss = {
                         showAddEditPerson = false
                         editingPerson = null
+                        addRelativeTargetPersonId = null
                     },
-                    onSave = { person, treeId, contact, connectId, type, aIsParent, bio ->
+                    onSave = { person, treeId, contact, connectId, type, aIsParent, bio, relPartnerStatus, relStart, relEnd, relNotes, alsoCoParentId ->
                         viewModel.savePersonAndOptionalLink(
                             person = person,
                             treeIdToAttach = treeId,
@@ -340,7 +467,12 @@ fun RelateYouAppShell(
                             connectToPersonId = connectId,
                             connectAsType = type,
                             connectAsAIsParentOrSource = aIsParent,
-                            biologicalStatus = bio
+                            biologicalStatus = bio,
+                            partnershipStatus = relPartnerStatus,
+                            relationshipStartDate = relStart,
+                            relationshipEndDate = relEnd,
+                            relationshipNotes = relNotes,
+                            alsoLinkCoParentId = alsoCoParentId
                         )
                     }
                 )

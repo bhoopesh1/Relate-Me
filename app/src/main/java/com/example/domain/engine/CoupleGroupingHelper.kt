@@ -278,7 +278,13 @@ object CoupleGroupingHelper {
             }
         }
 
-        // 5. Assemble display units preserving deterministic member order.
+        // 5. Assemble display units preserving child birth order (1, 2, 3...) when assigned.
+        val childOrderComparator = compareBy<Person>(
+            { if (it.birthOrderRank > 0L) 0 else 1 },
+            { if (it.birthOrderRank > 0L) it.birthOrderRank else Long.MAX_VALUE },
+            { it.birthDate.takeIf { d -> d.isNotBlank() } ?: "9999-99-99" },
+            { indexById[it.id] ?: Int.MAX_VALUE }
+        )
         val dependentsByOwner = mutableMapOf<FamilyOwner, MutableList<Person>>()
         for (person in persons) {
             val owner = ownerByPersonId[person.id] ?: continue
@@ -295,9 +301,9 @@ object CoupleGroupingHelper {
             when (owner) {
                 is FamilyOwner.Married -> {
                     val pair = pairByUnitId[owner.unitId] ?: continue
-                    val deps = dependentsByOwner[owner].orEmpty().filter {
-                        it.id != pair.partnerA.id && it.id != pair.partnerB.id
-                    }
+                    val deps = dependentsByOwner[owner].orEmpty()
+                        .filter { it.id != pair.partnerA.id && it.id != pair.partnerB.id }
+                        .sortedWith(childOrderComparator)
                     units.add(
                         FamilyDisplayUnit.FamilyBlock(
                             unitId = pair.unitId,
@@ -315,7 +321,9 @@ object CoupleGroupingHelper {
                 }
                 is FamilyOwner.SingleParent -> {
                     val parent = personById[owner.parentId] ?: person
-                    val children = dependentsByOwner[owner].orEmpty().filter { it.id != parent.id }
+                    val children = dependentsByOwner[owner].orEmpty()
+                        .filter { it.id != parent.id }
+                        .sortedWith(childOrderComparator)
                     if (children.isEmpty()) {
                         units.add(FamilyDisplayUnit.Single(parent))
                     } else {
@@ -337,7 +345,9 @@ object CoupleGroupingHelper {
                         units.add(FamilyDisplayUnit.Single(members.firstOrNull() ?: person))
                     } else {
                         val head = personById[owner.rootPersonId] ?: members.first()
-                        val siblings = members.filter { it.id != head.id }
+                        val siblings = members
+                            .filter { it.id != head.id }
+                            .sortedWith(childOrderComparator)
                         units.add(
                             FamilyDisplayUnit.FamilyBlock(
                                 unitId = "family_${head.id}",
@@ -368,5 +378,56 @@ object CoupleGroupingHelper {
         } else {
             personId
         }
+    }
+
+    fun formatOrdinalChildOrder(rank: Long): String {
+        if (rank <= 0L) return ""
+        val n = rank.toInt()
+        val mod100 = n % 100
+        val suffix = if (mod100 in 11..13) "th" else when (n % 10) {
+            1 -> "st"
+            2 -> "nd"
+            3 -> "rd"
+            else -> "th"
+        }
+        return "$n$suffix Child"
+    }
+
+    fun nextSuggestedChildOrder(
+        anchorPersonId: String,
+        roleCode: String,
+        persons: List<Person>,
+        relationships: List<Relationship>,
+    ): Long {
+        if (anchorPersonId.isBlank()) return 0L
+        val personById = persons.associateBy { it.id }
+        val siblingOrChildIds: Set<String> = when (roleCode) {
+            "CHILD_OF" -> {
+                // Children of anchorPersonId (and their active married partner if shared)
+                relationships
+                    .filter { it.typeEnum == RelationshipType.PARENT_CHILD && it.personAId == anchorPersonId }
+                    .map { it.personBId }
+                    .toSet()
+            }
+            "SIBLING_OF" -> {
+                val parentIds = relationships
+                    .filter { it.typeEnum == RelationshipType.PARENT_CHILD && it.personBId == anchorPersonId }
+                    .map { it.personAId }
+                    .toSet()
+                val viaParents = if (parentIds.isNotEmpty()) {
+                    relationships
+                        .filter { it.typeEnum == RelationshipType.PARENT_CHILD && it.personAId in parentIds }
+                        .map { it.personBId }
+                } else emptyList()
+                val directSibs = relationships
+                    .filter { it.typeEnum == RelationshipType.SIBLING_FALLBACK && (it.personAId == anchorPersonId || it.personBId == anchorPersonId) }
+                    .flatMap { listOf(it.personAId, it.personBId) }
+                (viaParents + directSibs + anchorPersonId).toSet()
+            }
+            else -> return 0L
+        }
+        val existingPeople = siblingOrChildIds.mapNotNull { personById[it] }
+        val maxRank = existingPeople.maxOfOrNull { it.birthOrderRank } ?: 0L
+        return (maxOf(maxRank, existingPeople.size.toLong()) + 1L).coerceIn(1L, 100L)
     }
 }

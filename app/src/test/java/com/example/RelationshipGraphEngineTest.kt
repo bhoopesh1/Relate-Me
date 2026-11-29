@@ -229,4 +229,249 @@ class RelationshipGraphEngineTest {
         assertTrue(preview!!.affectedRelationships.isNotEmpty())
         assertTrue(preview.affectedTrees.isNotEmpty())
     }
+
+    @Test
+    fun `multi-hop family chains resolve to clear relation names instead of Extended Relative`() {
+        val ramaswamy = person("ramaswamy", "Ramaswamy", Gender.MALE)
+        val nallaSivam = person("nalla", "Nalla Sivam", Gender.MALE)
+        val santhi = person("santhi", "Santhi", Gender.FEMALE)
+        val selvi = person("selvi", "Selvi", Gender.FEMALE)
+        val chandru = person("chandru", "Chandru", Gender.MALE)
+        val harshini = person("harshini", "Harshini", Gender.FEMALE)
+        val nithya = person("nithya", "Nithya", Gender.FEMALE)
+
+        // Additional multi-hop relatives: Harshini's parents & sister & sister's husband, Nithya's husband
+        val sundar = person("sundar", "Sundar", Gender.MALE)
+        val meena = person("meena", "Meena", Gender.FEMALE)
+        val kavya = person("kavya", "Kavya", Gender.FEMALE)
+        val karthik = person("karthik", "Karthik", Gender.MALE)
+        val arun = person("arun", "Arun", Gender.MALE)
+
+        val people = listOf(
+            ramaswamy, nallaSivam, santhi, selvi, chandru, harshini, nithya,
+            sundar, meena, kavya, karthik, arun
+        )
+
+        val rels = listOf(
+            // Ramaswamy -> daughters Santhi & Selvi
+            parentChild("r1", ramaswamy.id, santhi.id),
+            parentChild("r2", ramaswamy.id, selvi.id),
+            // Nalla Sivam <-> Santhi married; only Nalla Sivam -> Chandru recorded directly
+            spouse("r3", nallaSivam.id, santhi.id),
+            parentChild("r4", nallaSivam.id, chandru.id),
+            // Chandru <-> Harshini
+            spouse("r5", chandru.id, harshini.id),
+            // Selvi -> Nithya -> husband Arun
+            parentChild("r6", selvi.id, nithya.id),
+            spouse("r7", nithya.id, arun.id),
+            // Harshini's parents (Sundar & Meena), sister Kavya, and co-brother Karthik
+            parentChild("r8", sundar.id, harshini.id),
+            parentChild("r9", meena.id, harshini.id),
+            parentChild("r10", sundar.id, kavya.id),
+            spouse("r11", kavya.id, karthik.id)
+        )
+
+        // Screenshot scenario 1: Chandru -> Nithya (5-hop via father's wife = mother)
+        val chandruToNithya = RelationshipGraphEngine.findAllRelationships(chandru.id, nithya.id, people, rels)
+        assertTrue(
+            "Expected Maternal Cousin (Female), got ${chandruToNithya.map { it.kinshipKey to it.displayTitle }}",
+            chandruToNithya.any { it.kinshipKey == KinshipKey.MATERNAL_PARALLEL_COUSIN_FEMALE }
+        )
+        assertFalse(chandruToNithya.any { it.displayTitle.contains("Extended Relative", ignoreCase = true) })
+
+        // Chandru -> Selvi (maternal aunt via father's wife = mother)
+        val chandruToSelvi = RelationshipGraphEngine.findAllRelationships(chandru.id, selvi.id, people, rels)
+        assertTrue(
+            "Expected MATERNAL_AUNT, got ${chandruToSelvi.map { it.kinshipKey to it.displayTitle }}",
+            chandruToSelvi.any { it.kinshipKey == KinshipKey.MATERNAL_AUNT }
+        )
+
+        // Screenshot scenario 2: Ramaswamy -> Harshini (Grandson's Wife = Granddaughter-in-Law)
+        val ramaswamyToHarshini = RelationshipGraphEngine.findAllRelationships(ramaswamy.id, harshini.id, people, rels)
+        assertTrue(
+            "Expected GRANDDAUGHTER_IN_LAW, got ${ramaswamyToHarshini.map { it.kinshipKey to it.displayTitle }}",
+            ramaswamyToHarshini.any { it.kinshipKey == KinshipKey.GRANDDAUGHTER_IN_LAW }
+        )
+        assertFalse(ramaswamyToHarshini.any { it.displayTitle.contains("Extended Relative", ignoreCase = true) })
+
+        // Co-parent-in-law: Nalla Sivam -> Sundar (male) and Nalla Sivam -> Meena (female)
+        val coFatherInLaw = RelationshipGraphEngine.findAllRelationships(nallaSivam.id, sundar.id, people, rels)
+        assertTrue(
+            "Expected CO_FATHER_IN_LAW, got ${coFatherInLaw.map { it.kinshipKey to it.displayTitle }}",
+            coFatherInLaw.any { it.kinshipKey == KinshipKey.CO_FATHER_IN_LAW }
+        )
+        val coMotherInLaw = RelationshipGraphEngine.findAllRelationships(nallaSivam.id, meena.id, people, rels)
+        assertTrue(
+            "Expected CO_MOTHER_IN_LAW, got ${coMotherInLaw.map { it.kinshipKey to it.displayTitle }}",
+            coMotherInLaw.any { it.kinshipKey == KinshipKey.CO_MOTHER_IN_LAW }
+        )
+
+        // Child's spouse's sister: Nalla Sivam -> Kavya
+        val childSpouseSister = RelationshipGraphEngine.findAllRelationships(nallaSivam.id, kavya.id, people, rels)
+        assertTrue(
+            "Expected CHILD_SPOUSE_SISTER, got ${childSpouseSister.map { it.kinshipKey to it.displayTitle }}",
+            childSpouseSister.any { it.kinshipKey == KinshipKey.CHILD_SPOUSE_SISTER }
+        )
+
+        // Co-brother: Chandru -> Karthik (wife's sister's husband)
+        val coBrother = RelationshipGraphEngine.findAllRelationships(chandru.id, karthik.id, people, rels)
+        assertTrue(
+            "Expected CO_BROTHER, got ${coBrother.map { it.kinshipKey to it.displayTitle }}",
+            coBrother.any { it.kinshipKey == KinshipKey.CO_BROTHER }
+        )
+
+        // Cousin-in-law: Chandru -> Arun (maternal cousin Nithya's husband)
+        val cousinInLaw = RelationshipGraphEngine.findAllRelationships(chandru.id, arun.id, people, rels)
+        assertTrue(
+            "Expected COUSIN_IN_LAW_MALE, got ${cousinInLaw.map { it.kinshipKey to it.displayTitle }}",
+            cousinInLaw.any { it.kinshipKey == KinshipKey.COUSIN_IN_LAW_MALE }
+        )
+
+        // Batch resolution matches single-target resolution
+        val batch = RelationshipGraphEngine.findAllRelationshipsBatch(
+            fromPersonId = nallaSivam.id,
+            targetPersonIds = people.map { it.id },
+            allPersons = people,
+            allRelationships = rels
+        )
+        assertEquals(KinshipKey.CO_FATHER_IN_LAW, batch[sundar.id]?.firstOrNull()?.kinshipKey)
+        assertEquals(KinshipKey.CO_MOTHER_IN_LAW, batch[meena.id]?.firstOrNull()?.kinshipKey)
+
+        // No connected pair in this 12-person multi-generational graph should ever fall back to "Extended Relative"
+        for (a in people) {
+            val allFromA = RelationshipGraphEngine.findAllRelationshipsBatch(
+                fromPersonId = a.id,
+                targetPersonIds = people.map { it.id },
+                allPersons = people,
+                allRelationships = rels
+            )
+            for (b in people) {
+                if (a.id == b.id) continue
+                val res = allFromA[b.id].orEmpty()
+                assertFalse(
+                    "Unexpected generic 'Extended Relative' between ${a.fullName} and ${b.fullName}: ${res.map { it.displayTitle }}",
+                    res.any { it.displayTitle.contains("Extended Relative", ignoreCase = true) }
+                )
+            }
+        }
+    }
+
+    @Test
+    fun `foster and guardian relations use gender-specific male and female wording`() {
+        val self = person("self", "Aarav", Gender.MALE)
+        val fosterSon = person("fson", "Dev", Gender.MALE)
+        val fosterDaughter = person("fdau", "Diya", Gender.FEMALE)
+        val guardianMan = person("gm", "Ramesh", Gender.MALE)
+        val guardianWoman = person("gw", "Sita", Gender.FEMALE)
+
+        val people = listOf(self, fosterSon, fosterDaughter, guardianMan, guardianWoman)
+        val rels = listOf(
+            parentChild("r1", self.id, fosterSon.id, BiologicalStatus.FOSTER),
+            parentChild("r2", self.id, fosterDaughter.id, BiologicalStatus.FOSTER),
+            Relationship(
+                id = "r3",
+                personAId = guardianMan.id,
+                personBId = self.id,
+                relationshipType = RelationshipType.GUARDIANSHIP.name
+            ),
+            Relationship(
+                id = "r4",
+                personAId = guardianWoman.id,
+                personBId = self.id,
+                relationshipType = RelationshipType.GUARDIANSHIP.name
+            )
+        )
+
+        assertEquals(
+            KinshipKey.FOSTER_SON,
+            RelationshipGraphEngine.findAllRelationships(self.id, fosterSon.id, people, rels).first().kinshipKey
+        )
+        assertEquals(
+            KinshipKey.FOSTER_DAUGHTER,
+            RelationshipGraphEngine.findAllRelationships(self.id, fosterDaughter.id, people, rels).first().kinshipKey
+        )
+        assertEquals(
+            KinshipKey.GUARDIAN_MALE,
+            RelationshipGraphEngine.findAllRelationships(self.id, guardianMan.id, people, rels).first().kinshipKey
+        )
+        assertEquals(
+            KinshipKey.GUARDIAN_FEMALE,
+            RelationshipGraphEngine.findAllRelationships(self.id, guardianWoman.id, people, rels).first().kinshipKey
+        )
+    }
+
+    @Test
+    fun `every connected link including 8-hop chains, custom links, and unknown genders resolves a named relation`() {
+        val p1 = person("p1", "Aarav", Gender.MALE)
+        val p2 = person("p2", "Vikram", Gender.MALE)
+        val p3 = person("p3", "Meera", Gender.FEMALE)
+        val p4 = person("p4", "Suresh", Gender.MALE)
+        val p5 = person("p5", "Priya", Gender.FEMALE)
+        val p6 = person("p6", "Karthik", Gender.MALE)
+        val p7 = person("p7", "Divya", Gender.FEMALE)
+        val p8 = person("p8", "Alex", Gender.UNKNOWN)
+        val p9 = person("p9", "Rhea", Gender.FEMALE)
+        val isolated = person("p10", "Unlinked Person", Gender.FEMALE)
+
+        val people = listOf(p1, p2, p3, p4, p5, p6, p7, p8, p9, isolated)
+        val rels = listOf(
+            parentChild("r1", p1.id, p2.id),
+            spouse("r2", p2.id, p3.id),
+            parentChild("r3", p4.id, p3.id),
+            parentChild("r4", p4.id, p5.id),
+            spouse("r5", p5.id, p6.id),
+            parentChild("r6", p6.id, p7.id),
+            Relationship(
+                id = "r7",
+                personAId = p7.id,
+                personBId = p8.id,
+                relationshipType = RelationshipType.CUSTOM.name,
+                biologicalStatus = BiologicalStatus.SOCIAL.name,
+                customForwardLabel = "Mentor",
+                customInverseLabel = "Mentee",
+                symmetric = false
+            ),
+            parentChild("r8", p8.id, p9.id)
+        )
+
+        // 8-hop target beyond maxDepth = 6 must still resolve a named relation via BFS fallback
+        val batch = RelationshipGraphEngine.findAllRelationshipsBatch(
+            fromPersonId = p1.id,
+            targetPersonIds = people.map { it.id },
+            allPersons = people,
+            allRelationships = rels
+        )
+
+        for (target in listOf(p2, p3, p4, p5, p6, p7, p8, p9)) {
+            val resolved = batch[target.id].orEmpty()
+            assertTrue("Expected non-empty relation for ${target.fullName}", resolved.isNotEmpty())
+            val first = resolved.first()
+            assertTrue(
+                "Expected connected link ${target.fullName} not to be NO_VISIBLE_CONNECTION",
+                first.kinshipKey != KinshipKey.NO_VISIBLE_CONNECTION
+            )
+            assertTrue("Expected non-blank displayTitle for ${target.fullName}", first.displayTitle.isNotBlank())
+            assertFalse(
+                "Expected descriptive name instead of Extended Relative for ${target.fullName}, got ${first.displayTitle}",
+                first.displayTitle.contains("Extended Relative", ignoreCase = true)
+            )
+        }
+
+        // Single-pair query must also resolve the 8-hop chain and custom/unknown-gender link
+        val deepSingle = RelationshipGraphEngine.findAllRelationships(p1.id, p9.id, people, rels)
+        assertTrue(deepSingle.isNotEmpty())
+        assertTrue(deepSingle.first().kinshipKey != KinshipKey.NO_VISIBLE_CONNECTION)
+        assertTrue(deepSingle.first().displayTitle.isNotBlank())
+
+        // Direct custom + parent link for unknown gender resolves neutral descriptive label
+        val unknownParentToChild = RelationshipGraphEngine.findAllRelationships(p8.id, p9.id, people, rels)
+        assertEquals(KinshipKey.DAUGHTER, unknownParentToChild.first().kinshipKey)
+        val childToUnknownParent = RelationshipGraphEngine.findAllRelationships(p9.id, p8.id, people, rels)
+        assertTrue(childToUnknownParent.first().displayTitle.isNotBlank())
+        assertTrue(childToUnknownParent.first().kinshipKey != KinshipKey.NO_VISIBLE_CONNECTION)
+
+        // Truly disconnected node still reports NO_VISIBLE_CONNECTION
+        assertEquals(KinshipKey.NO_VISIBLE_CONNECTION, batch[isolated.id]?.firstOrNull()?.kinshipKey)
+    }
 }
+

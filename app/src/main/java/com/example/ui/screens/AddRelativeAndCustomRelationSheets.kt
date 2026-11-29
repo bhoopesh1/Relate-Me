@@ -46,7 +46,9 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -59,33 +61,46 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.domain.engine.CoupleGroupingHelper
+import com.example.domain.engine.PersonNameDisambiguator
 import com.example.domain.engine.RelationshipGraphEngine
 import com.example.domain.i18n.LanguageRegistry
 import com.example.domain.model.BiologicalStatus
 import com.example.domain.model.BirthOrder
 import com.example.domain.model.EdgeColorToken
 import com.example.domain.model.EdgeLineStyle
+import com.example.domain.model.FamilySpace
+import com.example.domain.model.FamilyTree
 import com.example.domain.model.Gender
 import com.example.domain.model.PartnershipStatus
 import com.example.domain.model.Person
 import com.example.domain.model.PersonPrivateContact
 import com.example.domain.model.ProposedGraphChanges
+import com.example.domain.model.Relationship
 import com.example.domain.model.RelationshipType
 import com.example.ui.viewmodel.WorkspaceData
 
 @Composable
 fun CreateFamilyTreeDialog(
     data: WorkspaceData,
+    initialReferencePersonId: String? = null,
+    suggestedTreeName: String = "",
+    initialSelectedPersonIds: List<String> = emptyList(),
     onDismiss: () -> Unit,
     onCreate: (name: String, desc: String, category: String, refId: String, initialIds: List<String>, approvalRequired: Boolean) -> Unit,
 ) {
-    var name by remember { mutableStateOf("") }
+    var name by remember(suggestedTreeName) { mutableStateOf(suggestedTreeName) }
     var desc by remember { mutableStateOf("") }
     var category by remember { mutableStateOf("CUSTOM") }
     var approvalReq by remember { mutableStateOf(false) }
-    val selectedIds = remember {
+    val selectedIds = remember(initialReferencePersonId, initialSelectedPersonIds) {
         mutableStateListOf<String>().apply {
-            data.referencePerson?.id?.let { add(it) }
+            val seedIds = if (initialSelectedPersonIds.isNotEmpty()) {
+                initialSelectedPersonIds
+            } else {
+                listOfNotNull(initialReferencePersonId ?: data.referencePerson?.id)
+            }
+            seedIds.distinct().forEach { add(it) }
         }
     }
 
@@ -144,7 +159,7 @@ fun CreateFamilyTreeDialog(
                             .clickable { if (checked) selectedIds.remove(p.id) else selectedIds.add(p.id) }
                     ) {
                         Checkbox(checked = checked, onCheckedChange = { if (it) selectedIds.add(p.id) else selectedIds.remove(p.id) })
-                        Text(p.fullName)
+                        Text(PersonNameDisambiguator.displayName(p, data.displayNameByPersonId))
                     }
                 }
             }
@@ -157,7 +172,7 @@ fun CreateFamilyTreeDialog(
                         name,
                         desc,
                         category,
-                        data.referencePerson?.id ?: selectedIds.firstOrNull().orEmpty(),
+                        initialReferencePersonId ?: data.referencePerson?.id ?: selectedIds.firstOrNull().orEmpty(),
                         selectedIds.toList(),
                         approvalReq
                     )
@@ -172,9 +187,216 @@ fun CreateFamilyTreeDialog(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
+fun EditFamilySpaceDialog(
+    space: FamilySpace,
+    persons: List<Person>,
+    displayNameByPersonId: Map<String, String> = emptyMap(),
+    onDismiss: () -> Unit,
+    onSave: (spaceName: String, selfPersonId: String) -> Unit,
+) {
+    var spaceName by remember(space.id) { mutableStateOf(space.spaceName) }
+    var selfPersonId by remember(space.id) { mutableStateOf(space.selfPersonId) }
+    var expSelf by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Edit Family Information") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    text = "Update your overall family space title and primary root member.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = spaceName,
+                    onValueChange = { spaceName = it },
+                    label = { Text("Family Name / Space Title *") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("edit_space_name_input")
+                )
+                if (persons.isNotEmpty()) {
+                    ExposedDropdownMenuBox(expanded = expSelf, onExpandedChange = { expSelf = it }) {
+                        val currentSelf = persons.firstOrNull { it.id == selfPersonId }
+                        OutlinedTextField(
+                            value = currentSelf?.let { PersonNameDisambiguator.displayName(it, displayNameByPersonId) } ?: "Select Primary Member",
+                            onValueChange = {},
+                            readOnly = true,
+                            label = { Text("Primary / Self Member") },
+                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expSelf) },
+                            modifier = Modifier.menuAnchor().fillMaxWidth()
+                        )
+                        ExposedDropdownMenu(expanded = expSelf, onDismissRequest = { expSelf = false }) {
+                            persons.forEach { p ->
+                                DropdownMenuItem(
+                                    text = { Text(PersonNameDisambiguator.displayName(p, displayNameByPersonId)) },
+                                    onClick = {
+                                        selfPersonId = p.id
+                                        expSelf = false
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = spaceName.isNotBlank(),
+                onClick = {
+                    onSave(spaceName.trim(), selfPersonId)
+                    onDismiss()
+                },
+                modifier = Modifier.testTag("confirm_edit_space_button")
+            ) { Text("Save") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun EditFamilyTreeDialog(
+    tree: FamilyTree,
+    persons: List<Person>,
+    displayNameByPersonId: Map<String, String> = emptyMap(),
+    onDismiss: () -> Unit,
+    onSave: (FamilyTree) -> Unit,
+) {
+    var name by remember(tree.id) { mutableStateOf(tree.treeName) }
+    var description by remember(tree.id) { mutableStateOf(tree.description) }
+    var category by remember(tree.id) { mutableStateOf(tree.branchCategory.ifBlank { "CUSTOM" }) }
+    var referencePersonId by remember(tree.id) { mutableStateOf(tree.referencePersonId) }
+    var approvalRequired by remember(tree.id) { mutableStateOf(tree.approvalRequired) }
+    var expRef by remember { mutableStateOf(false) }
+    val selectedIds = remember(tree.id) {
+        mutableStateListOf<String>().apply { addAll(tree.personIds.distinct()) }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Edit Family Tree Details") },
+        text = {
+            LazyColumn(modifier = Modifier.height(410.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                item {
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = { name = it },
+                        label = { Text("Family Tree Name *") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("edit_tree_name_input")
+                    )
+                }
+                item {
+                    OutlinedTextField(
+                        value = description,
+                        onValueChange = { description = it.take(500) },
+                        label = { Text("Family Tree Description & History") },
+                        placeholder = { Text("Add ancestral roots, hometown, lineage story, or notes...") },
+                        minLines = 3,
+                        modifier = Modifier.fillMaxWidth().testTag("edit_tree_description_input")
+                    )
+                }
+                item {
+                    Text("Branch Category:", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(4.dp))
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf("PATERNAL", "MATERNAL", "IN_LAWS", "GRANDPARENTS", "CUSTOM").forEach { cat ->
+                            FilterChip(selected = category == cat, onClick = { category = cat }, label = { Text(cat) })
+                        }
+                    }
+                }
+                if (persons.isNotEmpty()) {
+                    item {
+                        ExposedDropdownMenuBox(expanded = expRef, onExpandedChange = { expRef = it }) {
+                            val currentRef = persons.firstOrNull { it.id == referencePersonId }
+                            OutlinedTextField(
+                                value = currentRef?.let { PersonNameDisambiguator.displayName(it, displayNameByPersonId) } ?: "Select Focus Member",
+                                onValueChange = {},
+                                readOnly = true,
+                                label = { Text("Center / Focus Member") },
+                                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expRef) },
+                                modifier = Modifier.menuAnchor().fillMaxWidth()
+                            )
+                            ExposedDropdownMenu(expanded = expRef, onDismissRequest = { expRef = false }) {
+                                persons.forEach { p ->
+                                    DropdownMenuItem(
+                                        text = { Text(PersonNameDisambiguator.displayName(p, displayNameByPersonId)) },
+                                        onClick = {
+                                            referencePersonId = p.id
+                                            if (p.id !in selectedIds) selectedIds.add(p.id)
+                                            expRef = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Require edit approval", style = MaterialTheme.typography.bodyMedium)
+                        Switch(checked = approvalRequired, onCheckedChange = { approvalRequired = it })
+                    }
+                }
+                item {
+                    Text("Members in This Family Tree:", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                }
+                items(persons.size) { idx ->
+                    val p = persons[idx]
+                    val checked = p.id in selectedIds
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { if (checked) selectedIds.remove(p.id) else selectedIds.add(p.id) }
+                    ) {
+                        Checkbox(checked = checked, onCheckedChange = { if (it) selectedIds.add(p.id) else selectedIds.remove(p.id) })
+                        Text(PersonNameDisambiguator.displayName(p, displayNameByPersonId))
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = name.isNotBlank(),
+                onClick = {
+                    val updatedPersonIds = selectedIds.distinct()
+                    val effectiveRef = referencePersonId.takeIf { it.isNotBlank() } ?: updatedPersonIds.firstOrNull().orEmpty()
+                    onSave(
+                        tree.copy(
+                            treeName = name.trim(),
+                            description = description.trim(),
+                            branchCategory = category,
+                            referencePersonId = effectiveRef,
+                            personIds = updatedPersonIds,
+                            approvalRequired = approvalRequired
+                        )
+                    )
+                    onDismiss()
+                },
+                modifier = Modifier.testTag("confirm_edit_tree_button")
+            ) { Text("Save Tree") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
 fun AddOrEditPersonDialog(
     data: WorkspaceData,
     editingPerson: Person?,
+    initialConnectToPersonId: String? = null,
+    initialConnectRole: String = "CHILD_OF",
     onDismiss: () -> Unit,
     onSave: (
         person: Person,
@@ -184,6 +406,11 @@ fun AddOrEditPersonDialog(
         connectAsType: RelationshipType?,
         connectAsAIsParentOrSource: Boolean,
         bioStatus: BiologicalStatus,
+        relPartnershipStatus: PartnershipStatus,
+        relStartDate: String,
+        relEndDate: String,
+        relNotes: String,
+        alsoLinkCoParentId: String?,
     ) -> Unit,
 ) {
     val context = LocalContext.current
@@ -194,6 +421,8 @@ fun AddOrEditPersonDialog(
     var gender by remember { mutableStateOf(editingPerson?.genderEnum ?: Gender.UNKNOWN) }
     var birthDate by remember { mutableStateOf(editingPerson?.birthDate.orEmpty()) }
     var birthOrder by remember { mutableStateOf(editingPerson?.birthOrderEnum ?: BirthOrder.UNKNOWN) }
+    var birthOrderRank by remember(editingPerson?.id) { mutableLongStateOf(editingPerson?.birthOrderRank ?: 0L) }
+    var userEditedRank by remember(editingPerson?.id) { mutableStateOf(editingPerson != null) }
     var living by remember { mutableStateOf(editingPerson?.living ?: true) }
     var photoUri by remember { mutableStateOf(editingPerson?.photoUri.orEmpty()) }
     var city by remember { mutableStateOf(editingPerson?.city.orEmpty()) }
@@ -207,11 +436,46 @@ fun AddOrEditPersonDialog(
     var privateNotes by remember { mutableStateOf(existingContact?.privateNotes.orEmpty()) }
 
     // Initial connection when adding new person
-    var connectEnabled by remember { mutableStateOf(editingPerson == null && data.persons.isNotEmpty()) }
-    var connectPersonId by remember { mutableStateOf(data.referencePerson?.id ?: data.persons.firstOrNull()?.id.orEmpty()) }
-    var connectRole by remember { mutableStateOf("CHILD_OF") } // PARENT_OF, CHILD_OF, SPOUSE_OF, SIBLING_OF
+    var connectEnabled by remember(editingPerson?.id, data.persons.isNotEmpty()) {
+        mutableStateOf(editingPerson == null && data.persons.isNotEmpty())
+    }
+    var connectPersonId by remember(initialConnectToPersonId, data.referencePerson?.id) {
+        mutableStateOf(initialConnectToPersonId ?: data.referencePerson?.id ?: data.persons.firstOrNull()?.id.orEmpty())
+    }
+    var connectRole by remember(initialConnectRole) {
+        mutableStateOf(initialConnectRole)
+    } // PARENT_OF, CHILD_OF, SPOUSE_OF, SIBLING_OF
     var bioStatus by remember { mutableStateOf(BiologicalStatus.BIOLOGICAL) }
+    var relPartnershipStatus by remember { mutableStateOf(PartnershipStatus.MARRIED) }
+    var relStartDate by remember { mutableStateOf("") }
+    var relEndDate by remember { mutableStateOf("") }
+    var relNotes by remember { mutableStateOf("") }
     var expConnect by remember { mutableStateOf(false) }
+
+    val activeSpouseOfAnchor = remember(connectPersonId, data.persons, data.relationships) {
+        val spouseRel = data.relationships.firstOrNull { rel ->
+            CoupleGroupingHelper.isActiveMarriage(rel) &&
+                (rel.personAId == connectPersonId || rel.personBId == connectPersonId)
+        }
+        val spouseId = spouseRel?.let { if (it.personAId == connectPersonId) it.personBId else it.personAId }
+        spouseId?.let { id -> data.persons.firstOrNull { it.id == id } }
+    }
+    var linkSpouseAsCoParent by remember(connectPersonId) { mutableStateOf(true) }
+
+    LaunchedEffect(editingPerson?.id, connectEnabled, connectPersonId, connectRole) {
+        if (editingPerson == null && !userEditedRank) {
+            birthOrderRank = if (connectEnabled && (connectRole == "CHILD_OF" || connectRole == "SIBLING_OF")) {
+                CoupleGroupingHelper.nextSuggestedChildOrder(
+                    anchorPersonId = connectPersonId,
+                    roleCode = connectRole,
+                    persons = data.persons,
+                    relationships = data.relationships
+                )
+            } else {
+                0L
+            }
+        }
+    }
 
     val duplicates = remember(fullName, birthDate, data.persons, editingPerson) {
         if (editingPerson != null || fullName.isBlank()) emptyList()
@@ -229,9 +493,21 @@ fun AddOrEditPersonDialog(
         }
     }
 
+    val anchorTargetPerson = remember(initialConnectToPersonId, data.persons) {
+        initialConnectToPersonId?.let { id -> data.persons.firstOrNull { it.id == id } }
+    }
+
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (editingPerson == null) "Add Relative" else "Edit ${editingPerson.fullName}") },
+        title = {
+            Text(
+                when {
+                    editingPerson != null -> "Edit ${PersonNameDisambiguator.displayName(editingPerson, data.displayNameByPersonId)}"
+                    anchorTargetPerson != null -> "Add Relative for ${PersonNameDisambiguator.displayName(anchorTargetPerson, data.displayNameByPersonId)}"
+                    else -> "Add Relative"
+                }
+            )
+        },
         text = {
             LazyColumn(modifier = Modifier.height(420.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 item {
@@ -249,7 +525,7 @@ fun AddOrEditPersonDialog(
                             Row(modifier = Modifier.padding(10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Icon(Icons.Filled.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary)
                                 Text(
-                                    text = "Possible duplicate match: ${duplicates.joinToString { it.fullName }}. Consider linking the existing profile instead.",
+                                    text = "Possible duplicate match: ${duplicates.joinToString { PersonNameDisambiguator.displayName(it, data.displayNameByPersonId) }}. Consider linking the existing profile instead.",
                                     style = MaterialTheme.typography.bodySmall
                                 )
                             }
@@ -275,6 +551,72 @@ fun AddOrEditPersonDialog(
                         BirthOrder.entries.forEach { bo ->
                             FilterChip(selected = birthOrder == bo, onClick = { birthOrder = bo }, label = { Text(bo.displayLabel) })
                         }
+                    }
+                }
+                item {
+                    Text(
+                        text = "Child Birth Order Number (#1 = 1st born, #2 = 2nd born...):",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        FilterChip(
+                            selected = birthOrderRank == 0L,
+                            onClick = {
+                                userEditedRank = true
+                                birthOrderRank = 0L
+                            },
+                            label = { Text("None") },
+                            modifier = Modifier.testTag("dialog_child_order_none")
+                        )
+                        (1L..6L).forEach { rank ->
+                            FilterChip(
+                                selected = birthOrderRank == rank,
+                                onClick = {
+                                    userEditedRank = true
+                                    birthOrderRank = rank
+                                },
+                                label = { Text("#$rank") },
+                                modifier = Modifier.testTag("dialog_child_order_$rank")
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            enabled = birthOrderRank > 0L,
+                            onClick = {
+                                userEditedRank = true
+                                birthOrderRank = (birthOrderRank - 1L).coerceAtLeast(0L)
+                            },
+                            modifier = Modifier.testTag("dialog_child_order_dec")
+                        ) { Text("-") }
+                        Text(
+                            text = if (birthOrderRank > 0L) {
+                                "#$birthOrderRank (${CoupleGroupingHelper.formatOrdinalChildOrder(birthOrderRank)})"
+                            } else {
+                                "Order not set"
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedButton(
+                            enabled = birthOrderRank < 99L,
+                            onClick = {
+                                userEditedRank = true
+                                birthOrderRank = (birthOrderRank + 1L).coerceAtMost(99L)
+                            },
+                            modifier = Modifier.testTag("dialog_child_order_inc")
+                        ) { Text("+") }
                     }
                 }
                 item {
@@ -329,8 +671,9 @@ fun AddOrEditPersonDialog(
                     if (connectEnabled) {
                         item {
                             ExposedDropdownMenuBox(expanded = expConnect, onExpandedChange = { expConnect = it }) {
+                                val selectedAnchor = data.persons.firstOrNull { it.id == connectPersonId }
                                 OutlinedTextField(
-                                    value = data.persons.firstOrNull { it.id == connectPersonId }?.fullName ?: "Select",
+                                    value = selectedAnchor?.let { PersonNameDisambiguator.displayName(it, data.displayNameByPersonId) } ?: "Select",
                                     onValueChange = {},
                                     readOnly = true,
                                     label = { Text("Connected To") },
@@ -339,38 +682,123 @@ fun AddOrEditPersonDialog(
                                 )
                                 ExposedDropdownMenu(expanded = expConnect, onDismissRequest = { expConnect = false }) {
                                     data.persons.forEach { p ->
-                                        DropdownMenuItem(text = { Text(p.fullName) }, onClick = { connectPersonId = p.id; expConnect = false })
+                                        DropdownMenuItem(
+                                            text = { Text(PersonNameDisambiguator.displayName(p, data.displayNameByPersonId)) },
+                                            onClick = { connectPersonId = p.id; expConnect = false }
+                                        )
                                     }
                                 }
                             }
                         }
                         item {
+                            val selectedAnchor = data.persons.firstOrNull { it.id == connectPersonId }
+                            val targetFirstName = selectedAnchor?.fullName?.substringBefore(" ") ?: "selected"
                             Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 listOf(
-                                    "CHILD_OF" to "Child of selected",
-                                    "PARENT_OF" to "Parent of selected",
-                                    "SPOUSE_OF" to "Spouse of selected",
-                                    "SIBLING_OF" to "Sibling of selected"
+                                    "CHILD_OF" to "Child of $targetFirstName",
+                                    "PARENT_OF" to "Parent of $targetFirstName",
+                                    "SPOUSE_OF" to "Spouse of $targetFirstName",
+                                    "SIBLING_OF" to "Sibling of $targetFirstName"
                                 ).forEach { (code, label) ->
                                     FilterChip(selected = connectRole == code, onClick = { connectRole = code }, label = { Text(label) })
                                 }
                             }
                         }
                         item {
+                            Text("Bond / Biological Status:", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
                             Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                listOf(BiologicalStatus.BIOLOGICAL, BiologicalStatus.ADOPTIVE, BiologicalStatus.STEP, BiologicalStatus.FOSTER).forEach { b ->
+                                listOf(
+                                    BiologicalStatus.BIOLOGICAL,
+                                    BiologicalStatus.ADOPTIVE,
+                                    BiologicalStatus.STEP,
+                                    BiologicalStatus.FOSTER,
+                                    BiologicalStatus.LEGAL,
+                                    BiologicalStatus.SOCIAL
+                                ).forEach { b ->
                                     FilterChip(selected = bioStatus == b, onClick = { bioStatus = b }, label = { Text(b.displayLabel) })
+                                }
+                            }
+                        }
+                        if (connectRole == "SPOUSE_OF") {
+                            item {
+                                Text("Relation / Marriage Status:", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
+                                Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    PartnershipStatus.entries.filter { it != PartnershipStatus.NONE }.forEach { ps ->
+                                        FilterChip(
+                                            selected = relPartnershipStatus == ps,
+                                            onClick = { relPartnershipStatus = ps },
+                                            label = { Text(ps.displayLabel) },
+                                            modifier = Modifier.testTag("add_person_partnership_status_${ps.name}")
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        item {
+                            OutlinedTextField(
+                                value = relStartDate,
+                                onValueChange = { relStartDate = it },
+                                label = { Text(if (connectRole == "SPOUSE_OF") "Marriage / Start Date (optional)" else "Relation Start Date (optional)") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth().testTag("add_person_relation_start_date_input")
+                            )
+                            if (connectRole == "SPOUSE_OF" && relPartnershipStatus != PartnershipStatus.MARRIED) {
+                                Spacer(Modifier.height(6.dp))
+                                OutlinedTextField(
+                                    value = relEndDate,
+                                    onValueChange = { relEndDate = it },
+                                    label = { Text("End Date (optional)") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            OutlinedTextField(
+                                value = relNotes,
+                                onValueChange = { relNotes = it },
+                                label = { Text("Relation Details / Notes (optional)") },
+                                minLines = 2,
+                                modifier = Modifier.fillMaxWidth().testTag("add_person_relation_notes_input")
+                            )
+                        }
+                        if (connectRole == "CHILD_OF" && bioStatus != BiologicalStatus.STEP && activeSpouseOfAnchor != null) {
+                            item {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable { linkSpouseAsCoParent = !linkSpouseAsCoParent }
+                                            .padding(horizontal = 8.dp, vertical = 6.dp)
+                                    ) {
+                                        Checkbox(
+                                            checked = linkSpouseAsCoParent,
+                                            onCheckedChange = { linkSpouseAsCoParent = it },
+                                            modifier = Modifier.testTag("add_person_link_coparent_checkbox")
+                                        )
+                                        Text(
+                                            text = "Also link spouse (${PersonNameDisambiguator.displayName(activeSpouseOfAnchor, data.displayNameByPersonId)}) as parent",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                    }
                                 }
                             }
                         }
                         if (connectRole == "SIBLING_OF") {
                             item {
-                                val parentNames = remember(connectPersonId, data.relationships, data.persons) {
+                                val parentNames = remember(connectPersonId, data.relationships, data.persons, data.displayNameByPersonId) {
                                     val pIds = data.relationships
                                         .filter { it.typeEnum == RelationshipType.PARENT_CHILD && it.personBId == connectPersonId }
                                         .map { it.personAId }
                                         .toSet()
-                                    data.persons.filter { it.id in pIds }.map { it.fullName }
+                                    data.persons.filter { it.id in pIds }.map {
+                                        PersonNameDisambiguator.displayName(it, data.displayNameByPersonId)
+                                    }
                                 }
                                 Surface(
                                     color = MaterialTheme.colorScheme.secondaryContainer,
@@ -397,12 +825,19 @@ fun AddOrEditPersonDialog(
             Button(
                 enabled = fullName.isNotBlank(),
                 onClick = {
+                    val resolvedBirthOrder = when {
+                        birthOrder != BirthOrder.UNKNOWN -> birthOrder
+                        birthOrderRank == 1L -> BirthOrder.ELDER
+                        birthOrderRank > 1L -> BirthOrder.YOUNGER
+                        else -> BirthOrder.UNKNOWN
+                    }
                     val personObj = (editingPerson ?: Person()).copy(
                         fullName = fullName.trim(),
                         nickname = nickname.trim(),
                         gender = gender.name,
                         birthDate = birthDate.trim(),
-                        birthOrder = birthOrder.name,
+                        birthOrder = resolvedBirthOrder.name,
+                        birthOrderRank = birthOrderRank.coerceIn(0L, 100L),
                         living = living,
                         photoUri = photoUri,
                         city = city.trim(),
@@ -423,6 +858,15 @@ fun AddOrEditPersonDialog(
                         else -> RelationshipType.SIBLING_FALLBACK to true
                     }
 
+                    val coParentId = if (
+                        connectEnabled &&
+                        connectRole == "CHILD_OF" &&
+                        bioStatus != BiologicalStatus.STEP &&
+                        linkSpouseAsCoParent
+                    ) {
+                        activeSpouseOfAnchor?.id
+                    } else null
+
                     onSave(
                         personObj,
                         data.activeTree?.id,
@@ -430,7 +874,12 @@ fun AddOrEditPersonDialog(
                         if (connectEnabled) connectPersonId else null,
                         type,
                         aIsExisting,
-                        bioStatus
+                        bioStatus,
+                        if (connectEnabled && connectRole == "SPOUSE_OF") relPartnershipStatus else PartnershipStatus.NONE,
+                        if (connectEnabled) relStartDate else "",
+                        if (connectEnabled) relEndDate else "",
+                        if (connectEnabled) relNotes else "",
+                        coParentId
                     )
                     onDismiss()
                 },
@@ -583,6 +1032,8 @@ fun CustomRelationBuilderDialog(
     var category by remember { mutableStateOf("Custom") }
     var colorToken by remember { mutableStateOf(EdgeColorToken.PURPLE) }
     var lineStyle by remember { mutableStateOf(EdgeLineStyle.DASHED) }
+    var startDate by remember { mutableStateOf("") }
+    var endDate by remember { mutableStateOf("") }
     var notes by remember { mutableStateOf("") }
 
     var saveTemplate by remember { mutableStateOf(false) }
@@ -632,7 +1083,7 @@ fun CustomRelationBuilderDialog(
                 item {
                     ExposedDropdownMenuBox(expanded = expA, onExpandedChange = { expA = it }) {
                         OutlinedTextField(
-                            value = personMap[personAId]?.fullName ?: "Select Person A",
+                            value = personMap[personAId]?.let { PersonNameDisambiguator.displayName(it, data.displayNameByPersonId) } ?: "Select Person A",
                             onValueChange = {},
                             readOnly = true,
                             label = { Text("Person A (Source)") },
@@ -641,7 +1092,10 @@ fun CustomRelationBuilderDialog(
                         )
                         ExposedDropdownMenu(expanded = expA, onDismissRequest = { expA = false }) {
                             data.persons.forEach { p ->
-                                DropdownMenuItem(text = { Text(p.fullName) }, onClick = { personAId = p.id; expA = false })
+                                DropdownMenuItem(
+                                    text = { Text(PersonNameDisambiguator.displayName(p, data.displayNameByPersonId)) },
+                                    onClick = { personAId = p.id; expA = false }
+                                )
                             }
                         }
                     }
@@ -650,7 +1104,7 @@ fun CustomRelationBuilderDialog(
                 item {
                     ExposedDropdownMenuBox(expanded = expB, onExpandedChange = { expB = it }) {
                         OutlinedTextField(
-                            value = personMap[personBId]?.fullName ?: "Select Person B",
+                            value = personMap[personBId]?.let { PersonNameDisambiguator.displayName(it, data.displayNameByPersonId) } ?: "Select Person B",
                             onValueChange = {},
                             readOnly = true,
                             label = { Text("Person B (Target)") },
@@ -659,7 +1113,10 @@ fun CustomRelationBuilderDialog(
                         )
                         ExposedDropdownMenu(expanded = expB, onDismissRequest = { expB = false }) {
                             data.persons.forEach { p ->
-                                DropdownMenuItem(text = { Text(p.fullName) }, onClick = { personBId = p.id; expB = false })
+                                DropdownMenuItem(
+                                    text = { Text(PersonNameDisambiguator.displayName(p, data.displayNameByPersonId)) },
+                                    onClick = { personBId = p.id; expB = false }
+                                )
                             }
                         }
                     }
@@ -806,9 +1263,28 @@ fun CustomRelationBuilderDialog(
 
                 item {
                     OutlinedTextField(
+                        value = startDate,
+                        onValueChange = { startDate = it },
+                        label = { Text("Relation Start / Marriage Date (optional)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (relType == RelationshipType.PARTNERSHIP && partnershipStatus != PartnershipStatus.MARRIED) {
+                        Spacer(Modifier.height(6.dp))
+                        OutlinedTextField(
+                            value = endDate,
+                            onValueChange = { endDate = it },
+                            label = { Text("End Date (optional)") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    OutlinedTextField(
                         value = notes,
                         onValueChange = { notes = it },
-                        label = { Text("Relationship Notes") },
+                        label = { Text("Relationship Details & Notes") },
+                        minLines = 2,
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -826,8 +1302,8 @@ fun CustomRelationBuilderDialog(
                         relType,
                         bioStatus,
                         if (relType == RelationshipType.PARTNERSHIP) partnershipStatus else PartnershipStatus.NONE,
-                        "",
-                        "",
+                        startDate,
+                        endDate,
                         forwardLabel,
                         inverseLabel,
                         symmetric,
@@ -844,6 +1320,201 @@ fun CustomRelationBuilderDialog(
                 },
                 modifier = Modifier.testTag("confirm_custom_relation_button")
             ) { Text("Save Link") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
+}
+
+@Composable
+fun EditRelationshipDialog(
+    relationship: Relationship,
+    personA: Person?,
+    personB: Person?,
+    displayNameByPersonId: Map<String, String> = emptyMap(),
+    onDismiss: () -> Unit,
+    onSave: (Relationship) -> Unit,
+) {
+    var relType by remember(relationship.id) { mutableStateOf(relationship.typeEnum) }
+    var bioStatus by remember(relationship.id) { mutableStateOf(relationship.bioEnum) }
+    var partnershipStatus by remember(relationship.id) {
+        mutableStateOf(
+            if (relationship.partnershipEnum == PartnershipStatus.NONE && relationship.typeEnum == RelationshipType.PARTNERSHIP) {
+                PartnershipStatus.MARRIED
+            } else {
+                relationship.partnershipEnum
+            }
+        )
+    }
+    var startDate by remember(relationship.id) { mutableStateOf(relationship.startDate) }
+    var endDate by remember(relationship.id) { mutableStateOf(relationship.endDate) }
+    var forwardLabel by remember(relationship.id) { mutableStateOf(relationship.customForwardLabel) }
+    var inverseLabel by remember(relationship.id) { mutableStateOf(relationship.customInverseLabel) }
+    var symmetric by remember(relationship.id) { mutableStateOf(relationship.symmetric) }
+    var customCategory by remember(relationship.id) { mutableStateOf(relationship.customCategory) }
+    var notes by remember(relationship.id) { mutableStateOf(relationship.notes) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Edit Relation Status & Details") },
+        text = {
+            LazyColumn(modifier = Modifier.height(420.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                item {
+                    Surface(
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        val nameA = personA?.let { PersonNameDisambiguator.displayName(it, displayNameByPersonId) } ?: "Member A"
+                        val nameB = personB?.let { PersonNameDisambiguator.displayName(it, displayNameByPersonId) } ?: "Member B"
+                        Text(
+                            text = "$nameA ↔ $nameB",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+                }
+                item {
+                    Text("Relationship Type:", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(4.dp))
+                    Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        RelationshipType.entries.forEach { rt ->
+                            FilterChip(
+                                selected = relType == rt,
+                                onClick = {
+                                    relType = rt
+                                    if (rt == RelationshipType.PARTNERSHIP && partnershipStatus == PartnershipStatus.NONE) {
+                                        partnershipStatus = PartnershipStatus.MARRIED
+                                    }
+                                },
+                                label = { Text(rt.displayLabel) }
+                            )
+                        }
+                    }
+                }
+                if (relType == RelationshipType.PARTNERSHIP) {
+                    item {
+                        Text("Relation / Marriage Status:", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.height(4.dp))
+                        Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            PartnershipStatus.entries.forEach { ps ->
+                                FilterChip(
+                                    selected = partnershipStatus == ps,
+                                    onClick = { partnershipStatus = ps },
+                                    label = { Text(ps.displayLabel) },
+                                    modifier = Modifier.testTag("edit_relation_partnership_status_${ps.name}")
+                                )
+                            }
+                        }
+                    }
+                }
+                item {
+                    Text("Bond / Biological Status:", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(4.dp))
+                    Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        BiologicalStatus.entries.forEach { bs ->
+                            FilterChip(
+                                selected = bioStatus == bs,
+                                onClick = { bioStatus = bs },
+                                label = { Text(bs.displayLabel) },
+                                modifier = Modifier.testTag("edit_relation_bio_status_${bs.name}")
+                            )
+                        }
+                    }
+                }
+                if (relType == RelationshipType.CUSTOM) {
+                    item {
+                        OutlinedTextField(
+                            value = forwardLabel,
+                            onValueChange = { forwardLabel = it },
+                            label = { Text("Forward Relation Label *") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Same label both directions")
+                            Switch(checked = symmetric, onCheckedChange = { symmetric = it })
+                        }
+                        if (!symmetric) {
+                            OutlinedTextField(
+                                value = inverseLabel,
+                                onValueChange = { inverseLabel = it },
+                                label = { Text("Inverse Relation Label") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        OutlinedTextField(
+                            value = customCategory,
+                            onValueChange = { customCategory = it },
+                            label = { Text("Category") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+                item {
+                    OutlinedTextField(
+                        value = startDate,
+                        onValueChange = { startDate = it },
+                        label = { Text(if (relType == RelationshipType.PARTNERSHIP) "Marriage / Start Date" else "Start Date (optional)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("edit_relation_start_date_input")
+                    )
+                    if (relType == RelationshipType.PARTNERSHIP && partnershipStatus != PartnershipStatus.MARRIED) {
+                        Spacer(Modifier.height(6.dp))
+                        OutlinedTextField(
+                            value = endDate,
+                            onValueChange = { endDate = it },
+                            label = { Text("End Date (optional)") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth().testTag("edit_relation_end_date_input")
+                        )
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    OutlinedTextField(
+                        value = notes,
+                        onValueChange = { notes = it.take(1000) },
+                        label = { Text("Relationship Details & Notes") },
+                        placeholder = { Text("Add ceremony location, relation context, or family notes...") },
+                        minLines = 3,
+                        modifier = Modifier.fillMaxWidth().testTag("edit_relation_notes_input")
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = relType != RelationshipType.CUSTOM || forwardLabel.isNotBlank(),
+                onClick = {
+                    onSave(
+                        relationship.copy(
+                            relationshipType = relType.name,
+                            biologicalStatus = bioStatus.name,
+                            partnershipStatus = if (relType == RelationshipType.PARTNERSHIP) {
+                                partnershipStatus.name
+                            } else {
+                                PartnershipStatus.NONE.name
+                            },
+                            startDate = startDate.trim(),
+                            endDate = if (relType == RelationshipType.PARTNERSHIP) endDate.trim() else "",
+                            customForwardLabel = forwardLabel.trim(),
+                            customInverseLabel = if (symmetric) forwardLabel.trim() else inverseLabel.trim(),
+                            symmetric = symmetric,
+                            customCategory = customCategory.trim(),
+                            notes = notes.trim()
+                        )
+                    )
+                    onDismiss()
+                },
+                modifier = Modifier.testTag("confirm_edit_relation_button")
+            ) { Text("Save Details") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )

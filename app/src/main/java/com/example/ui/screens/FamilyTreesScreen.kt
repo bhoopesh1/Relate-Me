@@ -1,5 +1,17 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector2D
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.VectorConverter
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -7,6 +19,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,8 +31,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredHeight
+import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -28,18 +45,24 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.CallMerge
 import androidx.compose.material.icons.filled.CenterFocusStrong
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Hub
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.OpenInFull
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Unarchive
 import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material.icons.filled.ZoomOut
@@ -53,6 +76,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -62,35 +86,60 @@ import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.domain.engine.CoupleGroupingHelper
 import com.example.domain.engine.FamilyBlockKind
 import com.example.domain.engine.FamilyDisplayUnit
+import com.example.domain.engine.FamilyGraphLayoutHelper
+import com.example.domain.engine.GraphOverlapHelper
+import com.example.domain.engine.PersonNameDisambiguator
+import com.example.domain.engine.RelationshipGraphEngine
+import com.example.domain.engine.TreeConnectivityHelper
+import com.example.domain.engine.UnitWorldBounds
 import com.example.domain.model.BiologicalStatus
 import com.example.domain.model.EdgeColorToken
 import com.example.domain.model.EdgeLineStyle
@@ -104,12 +153,18 @@ import com.example.domain.model.ResolvedRelation
 import com.example.domain.model.TreeViewMode
 import com.example.domain.model.VisualMode
 import com.example.ui.components.AvatarBadge
+import com.example.ui.theme.DeceasedAccent
+import com.example.ui.theme.DeceasedSurface
 import com.example.ui.theme.HeritageNavy
+import com.example.ui.theme.LivingAccent
+import com.example.ui.theme.LivingSurface
 import com.example.ui.theme.RoseCoral
 import com.example.ui.theme.SageTeal
 import com.example.ui.theme.VioletPlum
 import com.example.ui.theme.WarmGold
 import com.example.ui.viewmodel.WorkspaceData
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.roundToInt
@@ -125,18 +180,36 @@ fun FamilyTreesScreen(
     onVisualModeChange: (VisualMode) -> Unit,
     onSwitchTree: (String) -> Unit,
     onOpenCreateTreeDialog: () -> Unit,
+    onEditTreeDetails: (FamilyTree) -> Unit = {},
     onToggleArchiveTree: (FamilyTree) -> Unit,
     onDeleteTree: (String) -> Unit,
     onAddExistingPersonToTree: (FamilyTree, String) -> Unit,
     onMergeTrees: (FamilyTree, FamilyTree, Boolean) -> Unit,
-    onConnectViaMarriage: (String, String) -> Unit,
+    onConnectViaMarriage: (String, String, PartnershipStatus, String, String) -> Unit,
     onShareTreeInvite: (String, String, String) -> Unit,
     onOpenPerson: (String) -> Unit,
     onAddCustomRelation: () -> Unit,
+    onCreateBlockRelationship: (
+        personAId: String,
+        personBId: String,
+        type: RelationshipType,
+        biologicalStatus: BiologicalStatus,
+        partnershipStatus: PartnershipStatus,
+        startDate: String,
+        customForwardLabel: String,
+        customInverseLabel: String,
+        symmetric: Boolean,
+        colorToken: EdgeColorToken,
+        lineStyle: EdgeLineStyle,
+        notes: String,
+    ) -> Unit = { aId, bId, _, _, status, startDate, _, _, _, _, _, notes ->
+        onConnectViaMarriage(aId, bId, status, startDate, notes)
+    },
     modifier: Modifier = Modifier,
 ) {
     var treeSearch by remember { mutableStateOf("") }
     var showArchived by remember { mutableStateOf(false) }
+    var includeUnconnectedInTreeSearch by remember { mutableStateOf(false) }
     var showTreeActionsDialog by remember { mutableStateOf(false) }
     var showMergeDialog by remember { mutableStateOf(false) }
     var showMarriageBridgeDialog by remember { mutableStateOf(false) }
@@ -144,13 +217,58 @@ fun FamilyTreesScreen(
     var showShareDialog by remember { mutableStateOf(false) }
     var highlightedPersonId by remember(data.referencePerson?.id) { mutableStateOf(data.referencePerson?.id) }
 
-    val filteredTrees = remember(data.trees, treeSearch, showArchived) {
+    var isControlsExpanded by rememberSaveable { mutableStateOf(false) }
+
+    val treeConnectivityScope = remember(data.activeTree, data.trees, data.relationships, showArchived) {
+        TreeConnectivityHelper.computeScope(
+            activeTree = data.activeTree,
+            allTrees = data.trees,
+            allRelationships = data.relationships,
+            includeArchived = showArchived
+        )
+    }
+
+    val personById = remember(data.persons) { data.persons.associateBy { it.id } }
+
+    val allSearchMatchingTrees = remember(data.trees, treeSearch, showArchived, personById, data.displayNameByPersonId) {
+        val q = treeSearch.trim()
         data.trees.filter { tree ->
             (showArchived || !tree.archived) &&
-                (treeSearch.isBlank() ||
-                    tree.treeName.contains(treeSearch, ignoreCase = true) ||
-                    tree.branchCategory.contains(treeSearch, ignoreCase = true))
+                (q.isBlank() ||
+                    tree.treeName.contains(q, ignoreCase = true) ||
+                    tree.branchCategory.contains(q, ignoreCase = true) ||
+                    tree.description.contains(q, ignoreCase = true) ||
+                    tree.personIds.any { pid ->
+                        val p = personById[pid]
+                        p != null && (
+                            p.fullName.contains(q, ignoreCase = true) ||
+                                data.displayNameByPersonId[pid]?.contains(q, ignoreCase = true) == true
+                            )
+                    })
         }
+    }
+
+    val filteredTrees = remember(
+        allSearchMatchingTrees,
+        treeSearch,
+        includeUnconnectedInTreeSearch,
+        treeConnectivityScope
+    ) {
+        if (treeSearch.isBlank() || includeUnconnectedInTreeSearch || treeConnectivityScope.connectedTreeIds.isEmpty()) {
+            allSearchMatchingTrees
+        } else {
+            allSearchMatchingTrees.filter { it.id in treeConnectivityScope.connectedTreeIds }
+        }
+    }
+
+    val excludedUnconnectedTreeCount = remember(
+        allSearchMatchingTrees,
+        filteredTrees,
+        treeSearch,
+        includeUnconnectedInTreeSearch
+    ) {
+        if (treeSearch.isBlank() || includeUnconnectedInTreeSearch) 0
+        else (allSearchMatchingTrees.size - filteredTrees.size).coerceAtLeast(0)
     }
 
     val visiblePersons = data.visiblePersonsInView
@@ -160,119 +278,125 @@ fun FamilyTreesScreen(
     }
 
     Column(modifier = modifier.fillMaxSize()) {
-        // Top Tree Manager Bar
+        // Compact Top Strip (always visible, tap or swipe down to bring the full tab down)
         Surface(
             color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 1.dp,
-            modifier = Modifier.fillMaxWidth()
+            tonalElevation = 2.dp,
+            shadowElevation = if (isControlsExpanded) 0.dp else 2.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .pointerInput(isControlsExpanded) {
+                    var dragDelta = 0f
+                    detectVerticalDragGestures(
+                        onDragStart = { dragDelta = 0f },
+                        onVerticalDrag = { _, dragAmount ->
+                            dragDelta += dragAmount
+                            if (!isControlsExpanded && dragDelta > 28f) {
+                                isControlsExpanded = true
+                            } else if (isControlsExpanded && dragDelta < -28f) {
+                                isControlsExpanded = false
+                            }
+                        }
+                    )
+                }
         ) {
-            Column(
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Family Trees & Network",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        OutlinedButton(
-                            onClick = onOpenCreateTreeDialog,
-                            modifier = Modifier.testTag("trees_new_button"),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
-                        ) {
-                            Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Tree")
-                        }
-                        if (data.activeTree != null) {
-                            OutlinedButton(
-                                onClick = { showTreeActionsDialog = true },
-                                modifier = Modifier.testTag("tree_manage_actions_button"),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
-                            ) {
-                                Text("Manage")
-                            }
-                        }
-                    }
-                }
-
-                // Tree Search + Archived Filter + Branch Chips
-                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { isControlsExpanded = !isControlsExpanded }
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    OutlinedTextField(
-                        value = treeSearch,
-                        onValueChange = { treeSearch = it },
-                        placeholder = { Text("Search trees...") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
+                    Icon(
+                        imageVector = Icons.Filled.AccountTree,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp)
                     )
-                    FilterChip(
-                        selected = showArchived,
-                        onClick = { showArchived = !showArchived },
-                        label = { Text("Archived") }
-                    )
-                }
-
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(filteredTrees, key = { it.id }) { tree ->
-                        FilterChip(
-                            selected = tree.id == data.activeTree?.id,
-                            onClick = { onSwitchTree(tree.id) },
-                            label = {
-                                Text(
-                                    text = if (tree.archived) "${tree.treeName} (Archived)" else "${tree.treeName} (${tree.personIds.size})",
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
+                    Column(modifier = Modifier.weight(1f)) {
+                        val activeTitle = data.activeTree?.let {
+                            if (it.archived) "${it.treeName} (Archived)" else "${it.treeName} (${it.personIds.size})"
+                        } ?: "Family Trees & Network"
+                        Text(
+                            text = activeTitle,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "${treeViewMode.displayLabel} • ${visualMode.displayLabel}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
-                }
-
-                // View Scope + Visualization Toggle
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    TreeViewMode.entries.forEach { mode ->
-                        FilterChip(
-                            selected = treeViewMode == mode,
-                            onClick = { onTreeViewModeChange(mode) },
-                            label = { Text(mode.displayLabel) }
-                        )
-                    }
-                }
-
-                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                    VisualMode.entries.forEachIndexed { index, mode ->
-                        SegmentedButton(
-                            selected = visualMode == mode,
-                            onClick = { onVisualModeChange(mode) },
-                            shape = SegmentedButtonDefaults.itemShape(index, VisualMode.entries.size),
-                            icon = {
-                                Icon(
-                                    imageVector = if (mode == VisualMode.TRADITIONAL_TREE) Icons.Filled.AccountTree else Icons.Filled.Hub,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
+                    Surface(
+                        color = if (isControlsExpanded) {
+                            MaterialTheme.colorScheme.secondaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.primaryContainer
+                        },
+                        shape = RoundedCornerShape(20.dp),
+                        modifier = Modifier
+                            .testTag("toggle_tree_controls_tab")
+                            .clickable { isControlsExpanded = !isControlsExpanded }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Text(mode.displayLabel)
+                            Text(
+                                text = if (isControlsExpanded) "Hide Tab" else "Trees & Options",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (isControlsExpanded) {
+                                    MaterialTheme.colorScheme.onSecondaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                },
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                            Icon(
+                                imageVector = if (isControlsExpanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+                                contentDescription = if (isControlsExpanded) "Hide tree controls" else "Bring tree controls down",
+                                tint = if (isControlsExpanded) {
+                                    MaterialTheme.colorScheme.onSecondaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                },
+                                modifier = Modifier.size(18.dp)
+                            )
                         }
+                    }
+                }
+                if (!isControlsExpanded) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 5.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(36.dp)
+                                .height(4.dp)
+                                .background(
+                                    MaterialTheme.colorScheme.outlineVariant,
+                                    RoundedCornerShape(2.dp)
+                                )
+                        )
                     }
                 }
             }
         }
 
-        // Interactive Visualization Canvas
+        // Interactive Visualization Canvas + Pull-down Controls Overlay
         Box(
             modifier = Modifier
                 .weight(1f)
@@ -281,58 +405,372 @@ fun FamilyTreesScreen(
         ) {
             if (visiblePersons.isEmpty()) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text(
-                        text = "No relatives in this branch yet. Add or link a relative!",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.padding(24.dp)
+                    ) {
+                        Text(
+                            text = "No relatives in this branch yet. Add or link a relative!",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        OutlinedButton(onClick = { isControlsExpanded = true }) {
+                            Icon(Icons.Filled.KeyboardArrowDown, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Show Trees & Options")
+                        }
+                    }
                 }
             } else {
+                val graphRootId = remember(treeViewMode, data.activeTree, data.referencePerson, visibleIdSet, visiblePersons) {
+                    (if (treeViewMode == TreeViewMode.SINGLE_BRANCH) {
+                        data.activeTree?.referencePersonId?.takeIf { it in visibleIdSet }
+                    } else {
+                        null
+                    }) ?: data.referencePerson?.id?.takeIf { it in visibleIdSet }
+                        ?: visiblePersons.firstOrNull()?.id
+                }
+                val graphRelationsByPersonId = remember(
+                    graphRootId,
+                    data.referencePerson?.id,
+                    data.relationsByPersonId,
+                    visibleIdSet,
+                    data.persons,
+                    data.relationships
+                ) {
+                    if (graphRootId == null || graphRootId == data.referencePerson?.id) {
+                        data.relationsByPersonId
+                    } else {
+                        RelationshipGraphEngine.findAllRelationshipsBatch(
+                            fromPersonId = graphRootId,
+                            targetPersonIds = visibleIdSet,
+                            allPersons = data.persons,
+                            allRelationships = data.relationships
+                        )
+                    }
+                }
                 InteractiveGraphCanvas(
                     persons = visiblePersons,
                     relationships = visibleRels,
-                    referencePersonId = data.referencePerson?.id,
+                    allPersons = data.persons,
+                    referencePersonId = graphRootId,
                     highlightedPersonId = highlightedPersonId,
-                    relationsByPersonId = data.relationsByPersonId,
+                    relationsByPersonId = graphRelationsByPersonId,
+                    displayNameByPersonId = data.displayNameByPersonId,
                     visualMode = visualMode,
                     onNodeClick = { person ->
                         highlightedPersonId = person.id
                         onOpenPerson(person.id)
-                    }
+                    },
+                    onCreateBlockRelationship = onCreateBlockRelationship
                 )
             }
 
-            // Legend overlay
-            Surface(
-                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
-                shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+            // Bottom Bar: Legend (left, shrinks cleanly) + Custom Link Button (right) without overlapping
+            Row(
                 modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(12.dp)
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .padding(12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                Surface(
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    modifier = Modifier.weight(1f, fill = false)
                 ) {
-                    LegendDot("Parent-Child", HeritageNavy)
-                    LegendDot("Marriage", RoseCoral)
-                    LegendDot("Custom", VioletPlum)
+                    Row(
+                        modifier = Modifier
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        LegendDot("Alive", LivingAccent)
+                        LegendDot("Deceased", DeceasedAccent)
+                        LegendDot("Parent-Child", HeritageNavy)
+                        LegendDot("Marriage", RoseCoral)
+                        LegendDot("Custom", VioletPlum)
+                    }
+                }
+                Spacer(Modifier.width(8.dp))
+                Button(
+                    onClick = onAddCustomRelation,
+                    modifier = Modifier.testTag("graph_add_custom_relation")
+                ) {
+                    Icon(Icons.Filled.Link, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Custom Link", maxLines = 1, softWrap = false)
                 }
             }
 
-            // Quick add custom relation button on graph
-            Button(
-                onClick = onAddCustomRelation,
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(12.dp)
-                    .testTag("graph_add_custom_relation")
+            // Tap-outside scrim when the top tab is pulled down
+            androidx.compose.animation.AnimatedVisibility(
+                visible = isControlsExpanded,
+                enter = fadeIn(),
+                exit = fadeOut()
             ) {
-                Icon(Icons.Filled.Link, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Custom Link")
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.28f))
+                        .clickable { isControlsExpanded = false }
+                )
+            }
+
+            // Pull-down Controls & Tree Switcher Tab Overlay (keeps canvas size constant!)
+            androidx.compose.animation.AnimatedVisibility(
+                visible = isControlsExpanded,
+                enter = slideInVertically { -it } + expandVertically(expandFrom = Alignment.Top) + fadeIn(),
+                exit = slideOutVertically { -it } + shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut(),
+                modifier = Modifier.align(Alignment.TopCenter)
+            ) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surface,
+                    tonalElevation = 4.dp,
+                    shadowElevation = 8.dp,
+                    shape = RoundedCornerShape(bottomStart = 20.dp, bottomEnd = 20.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("tree_controls_dropdown_panel")
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 460.dp)
+                                .verticalScroll(rememberScrollState())
+                                .padding(horizontal = 16.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            // Tree Actions Row (evenly spaced, no single-letter vertical wrapping)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                OutlinedButton(
+                                    onClick = onOpenCreateTreeDialog,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("trees_new_button"),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                                ) {
+                                    Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("New Tree", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                                }
+                                if (data.activeTree != null) {
+                                    OutlinedButton(
+                                        onClick = { onEditTreeDetails(data.activeTree) },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("tree_edit_info_button"),
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                                    ) {
+                                        Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Edit Info", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    OutlinedButton(
+                                        onClick = { showTreeActionsDialog = true },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("tree_manage_actions_button"),
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                                    ) {
+                                        Text("Manage", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                                    }
+                                }
+                            }
+
+                            // Tree Search + Archived / Connectivity Filter
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    OutlinedTextField(
+                                        value = treeSearch,
+                                        onValueChange = { treeSearch = it },
+                                        placeholder = { Text("Search connected trees or members...") },
+                                        singleLine = true,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("trees_search_input")
+                                    )
+                                    FilterChip(
+                                        selected = showArchived,
+                                        onClick = { showArchived = !showArchived },
+                                        label = { Text("Archived") }
+                                    )
+                                }
+                                if (treeSearch.isNotBlank() && (excludedUnconnectedTreeCount > 0 || includeUnconnectedInTreeSearch)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Text(
+                                            text = if (includeUnconnectedInTreeSearch) {
+                                                "Showing all trees (including unconnected)"
+                                            } else {
+                                                "Searching connected trees ($excludedUnconnectedTreeCount unconnected hidden)"
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        FilterChip(
+                                            selected = includeUnconnectedInTreeSearch,
+                                            onClick = { includeUnconnectedInTreeSearch = !includeUnconnectedInTreeSearch },
+                                            label = { Text(if (includeUnconnectedInTreeSearch) "Connected Only" else "Show Unconnected") }
+                                        )
+                                    }
+                                }
+                            }
+
+                            // Branch Chips
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                items(filteredTrees, key = { it.id }) { tree ->
+                                    FilterChip(
+                                        selected = tree.id == data.activeTree?.id,
+                                        onClick = { onSwitchTree(tree.id) },
+                                        label = {
+                                            Text(
+                                                text = if (tree.archived) "${tree.treeName} (Archived)" else "${tree.treeName} (${tree.personIds.size})",
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    )
+                                }
+                            }
+
+                            if (data.activeTree != null) {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f),
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("active_tree_description_banner")
+                                        .clickable { onEditTreeDetails(data.activeTree) }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = data.activeTree.description.ifBlank {
+                                                "Add a description & details for \"${data.activeTree.treeName}\"..."
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = if (data.activeTree.description.isNotBlank()) {
+                                                MaterialTheme.colorScheme.onSecondaryContainer
+                                            } else {
+                                                MaterialTheme.colorScheme.primary
+                                            },
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Spacer(Modifier.width(8.dp))
+                                        Icon(
+                                            imageVector = Icons.Filled.Edit,
+                                            contentDescription = "Edit tree description",
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                            }
+
+                            // View Scope + Visualization Toggle
+                            Row(
+                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                TreeViewMode.entries.forEach { mode ->
+                                    FilterChip(
+                                        selected = treeViewMode == mode,
+                                        onClick = { onTreeViewModeChange(mode) },
+                                        label = { Text(mode.displayLabel) }
+                                    )
+                                }
+                            }
+
+                            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                                VisualMode.entries.forEachIndexed { index, mode ->
+                                    SegmentedButton(
+                                        selected = visualMode == mode,
+                                        onClick = { onVisualModeChange(mode) },
+                                        shape = SegmentedButtonDefaults.itemShape(index, VisualMode.entries.size),
+                                        icon = {
+                                            Icon(
+                                                imageVector = if (mode == VisualMode.TRADITIONAL_TREE) Icons.Filled.AccountTree else Icons.Filled.Hub,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    ) {
+                                        Text(mode.displayLabel)
+                                    }
+                                }
+                            }
+                        }
+
+                        // Pull-up / Collapse Handle Strip
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { isControlsExpanded = false }
+                                .pointerInput(Unit) {
+                                    var dragDelta = 0f
+                                    detectVerticalDragGestures(
+                                        onDragStart = { dragDelta = 0f },
+                                        onVerticalDrag = { _, dragAmount ->
+                                            dragDelta += dragAmount
+                                            if (dragDelta < -24f) {
+                                                isControlsExpanded = false
+                                            }
+                                        }
+                                    )
+                                }
+                                .padding(vertical = 8.dp)
+                                .testTag("collapse_tree_controls_handle"),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .width(36.dp)
+                                    .height(4.dp)
+                                    .background(
+                                        MaterialTheme.colorScheme.outlineVariant,
+                                        RoundedCornerShape(2.dp)
+                                    )
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = "Pull up or tap to hide",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Icon(
+                                imageVector = Icons.Filled.KeyboardArrowUp,
+                                contentDescription = "Hide tree controls",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -350,6 +788,19 @@ fun FamilyTreesScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    Button(
+                        onClick = {
+                            showTreeActionsDialog = false
+                            onEditTreeDetails(activeTree)
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("manage_edit_tree_info_button")
+                    ) {
+                        Icon(Icons.Filled.Edit, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Edit Tree Info & Description")
+                    }
                     OutlinedButton(
                         onClick = {
                             showTreeActionsDialog = false
@@ -455,7 +906,7 @@ fun FamilyTreesScreen(
                             ) {
                                 AvatarBadge(p, size = 36.dp)
                                 Column {
-                                    Text(p.fullName, fontWeight = FontWeight.SemiBold)
+                                    Text(PersonNameDisambiguator.displayName(p, data.displayNameByPersonId), fontWeight = FontWeight.SemiBold)
                                     Text(
                                         data.relationsByPersonId[p.id]?.firstOrNull()?.displayTitle ?: "Relative",
                                         style = MaterialTheme.typography.bodySmall,
@@ -515,6 +966,9 @@ fun FamilyTreesScreen(
     if (showMarriageBridgeDialog && data.persons.size >= 2) {
         var personA by remember { mutableStateOf(data.persons.first()) }
         var personB by remember { mutableStateOf(data.persons.last()) }
+        var partnershipStatus by remember { mutableStateOf(PartnershipStatus.MARRIED) }
+        var startDate by remember { mutableStateOf("") }
+        var notes by remember { mutableStateOf("") }
         var expA by remember { mutableStateOf(false) }
         var expB by remember { mutableStateOf(false) }
         AlertDialog(
@@ -525,7 +979,7 @@ fun FamilyTreesScreen(
                     Text("Select two people from any branches to create a marriage partnership edge.", style = MaterialTheme.typography.bodySmall)
                     ExposedDropdownMenuBox(expanded = expA, onExpandedChange = { expA = it }) {
                         OutlinedTextField(
-                            value = personA.fullName,
+                            value = PersonNameDisambiguator.displayName(personA, data.displayNameByPersonId),
                             onValueChange = {},
                             readOnly = true,
                             label = { Text("Partner 1") },
@@ -534,13 +988,16 @@ fun FamilyTreesScreen(
                         )
                         ExposedDropdownMenu(expanded = expA, onDismissRequest = { expA = false }) {
                             data.persons.forEach { p ->
-                                DropdownMenuItem(text = { Text(p.fullName) }, onClick = { personA = p; expA = false })
+                                DropdownMenuItem(
+                                    text = { Text(PersonNameDisambiguator.displayName(p, data.displayNameByPersonId)) },
+                                    onClick = { personA = p; expA = false }
+                                )
                             }
                         }
                     }
                     ExposedDropdownMenuBox(expanded = expB, onExpandedChange = { expB = it }) {
                         OutlinedTextField(
-                            value = personB.fullName,
+                            value = PersonNameDisambiguator.displayName(personB, data.displayNameByPersonId),
                             onValueChange = {},
                             readOnly = true,
                             label = { Text("Partner 2") },
@@ -549,17 +1006,47 @@ fun FamilyTreesScreen(
                         )
                         ExposedDropdownMenu(expanded = expB, onDismissRequest = { expB = false }) {
                             data.persons.forEach { p ->
-                                DropdownMenuItem(text = { Text(p.fullName) }, onClick = { personB = p; expB = false })
+                                DropdownMenuItem(
+                                    text = { Text(PersonNameDisambiguator.displayName(p, data.displayNameByPersonId)) },
+                                    onClick = { personB = p; expB = false }
+                                )
                             }
                         }
                     }
+                    Text("Relation Status:", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        PartnershipStatus.entries.filter { it != PartnershipStatus.NONE }.forEach { ps ->
+                            FilterChip(
+                                selected = partnershipStatus == ps,
+                                onClick = { partnershipStatus = ps },
+                                label = { Text(ps.displayLabel) }
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = startDate,
+                        onValueChange = { startDate = it },
+                        label = { Text("Marriage / Start Date (optional)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = notes,
+                        onValueChange = { notes = it },
+                        label = { Text("Details / Notes (optional)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
             },
             confirmButton = {
                 Button(
                     enabled = personA.id != personB.id,
                     onClick = {
-                        onConnectViaMarriage(personA.id, personB.id)
+                        onConnectViaMarriage(personA.id, personB.id, partnershipStatus, startDate, notes)
                         showMarriageBridgeDialog = false
                     }
                 ) { Text("Connect") }
@@ -614,20 +1101,74 @@ private fun LegendDot(label: String, color: Color) {
     }
 }
 
+private object GraphMetrics {
+    val SingleCardW = 178.dp
+    val SingleCardHalfW = 89.dp
+    val SingleCardHalfH = 44.dp
+
+    val BlockCardW = 248.dp
+    val BlockCardHalfW = 124.dp
+    val BlockCardHalfH = 52.dp
+
+    // Crisp ~1.68:1 landscape ratio for every member card in expanded view
+    val SplitCardW = 188.dp
+    val SplitCardH = 112.dp
+    val SplitCardHalfW = 94.dp
+    val SplitCardHalfH = 56.dp
+
+    val SplitColGap = 218.dp
+    val SplitRowGap = 178.dp
+    val MergeAboveRow = 94.dp
+
+    val BoxPadX = 28.dp
+    val BoxHeaderPadTop = 64.dp
+    val BoxPadBottom = 28.dp
+}
+
+private data class BlockLinkSelection(
+    val unit: FamilyDisplayUnit,
+    val preferredPersonId: String? = null,
+)
+
 @Composable
 private fun InteractiveGraphCanvas(
     persons: List<Person>,
     relationships: List<Relationship>,
+    allPersons: List<Person> = persons,
     referencePersonId: String?,
     highlightedPersonId: String?,
     relationsByPersonId: Map<String, List<ResolvedRelation>>,
+    displayNameByPersonId: Map<String, String> = emptyMap(),
     visualMode: VisualMode,
     onNodeClick: (Person) -> Unit,
+    onCreateBlockRelationship: (
+        personAId: String,
+        personBId: String,
+        type: RelationshipType,
+        biologicalStatus: BiologicalStatus,
+        partnershipStatus: PartnershipStatus,
+        startDate: String,
+        customForwardLabel: String,
+        customInverseLabel: String,
+        symmetric: Boolean,
+        colorToken: EdgeColorToken,
+        lineStyle: EdgeLineStyle,
+        notes: String,
+    ) -> Unit = { _, _, _, _, _, _, _, _, _, _, _, _ -> },
 ) {
     var zoom by remember { mutableFloatStateOf(1f) }
     var panOffset by remember { mutableStateOf(Offset.Zero) }
     val unitPositions = remember { mutableStateMapOf<String, Offset>() }
+    val renderedPositions = remember { mutableStateMapOf<String, Offset>() }
+    val preSplitPositions = remember { mutableStateMapOf<String, Offset>() }
+    var didManualDragWhileSplit by remember { mutableStateOf(false) }
+    var draggingUnitId by remember { mutableStateOf<String?>(null) }
     var splitUnitIds by remember { mutableStateOf(setOf<String>()) }
+    var linkingSource by remember { mutableStateOf<BlockLinkSelection?>(null) }
+    var linkPairPending by remember { mutableStateOf<Pair<BlockLinkSelection, BlockLinkSelection?>?>(null) }
+    var canvasCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    val coroutineScope = rememberCoroutineScope()
+    var viewportAnimJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
 
     val displayUnits = remember(persons, relationships, referencePersonId) {
         CoupleGroupingHelper.buildDisplayUnits(
@@ -649,9 +1190,17 @@ private fun InteractiveGraphCanvas(
         val density = LocalDensity.current
         val widthPx = with(density) { maxWidth.toPx() }
         val heightPx = with(density) { maxHeight.toPx() }
-        val splitColGapPx = with(density) { 176.dp.toPx() }
-        val splitRowGapPx = with(density) { 128.dp.toPx() }
-        val mergeAboveRowPx = with(density) { 80.dp.toPx() }
+        val splitColGapPx = with(density) { GraphMetrics.SplitColGap.toPx() }
+        val splitRowGapPx = with(density) { GraphMetrics.SplitRowGap.toPx() }
+        val mergeAboveRowPx = with(density) { GraphMetrics.MergeAboveRow.toPx() }
+        val minZoom = 0.25f
+        val maxZoom = 2.5f
+
+        val splitCardHalfW = with(density) { GraphMetrics.SplitCardHalfW.toPx() }
+        val splitCardHalfH = with(density) { GraphMetrics.SplitCardHalfH.toPx() }
+        val boxPadX = with(density) { GraphMetrics.BoxPadX.toPx() }
+        val boxHeaderPadTop = with(density) { GraphMetrics.BoxHeaderPadTop.toPx() }
+        val boxPadBottom = with(density) { GraphMetrics.BoxPadBottom.toPx() }
 
         val splitLayoutsByUnitId = remember(displayUnits, splitColGapPx, splitRowGapPx, mergeAboveRowPx) {
             displayUnits.filterIsInstance<FamilyDisplayUnit.FamilyBlock>().associate { block ->
@@ -664,27 +1213,202 @@ private fun InteractiveGraphCanvas(
             }
         }
 
-        // Compute deterministic unit layout whenever units/mode/size change
-        LaunchedEffect(displayUnits.map { it.unitId }, relationships.size, referencePersonId, visualMode, widthPx, heightPx) {
-            unitPositions.clear()
-            if (visualMode == VisualMode.TRADITIONAL_TREE) {
-                val levels = computeGenerationLevels(persons, relationships, referencePersonId)
-                val byLevel = displayUnits.groupBy { unit ->
-                    when (unit) {
-                        is FamilyDisplayUnit.Single -> levels[unit.person.id] ?: 0
-                        is FamilyDisplayUnit.FamilyBlock -> {
-                            val bLevel = unit.headPartnerB?.let { levels[it.id] }
-                            val aLevel = levels[unit.headPartnerA.id] ?: 0
-                            if (bLevel != null) minOf(aLevel, bLevel) else aLevel
+        fun buildWorldBoundsList(splitSet: Set<String>): List<UnitWorldBounds> {
+            val singleHalfW = with(density) { GraphMetrics.SingleCardHalfW.toPx() }
+            val singleHalfH = with(density) { GraphMetrics.SingleCardHalfH.toPx() }
+            val blockHalfW = with(density) { GraphMetrics.BlockCardHalfW.toPx() }
+            val blockHalfH = with(density) { GraphMetrics.BlockCardHalfH.toPx() }
+
+            return displayUnits.mapNotNull { unit ->
+                val pos = unitPositions[unit.unitId] ?: return@mapNotNull null
+                when (unit) {
+                    is FamilyDisplayUnit.Single -> UnitWorldBounds(
+                        unitId = unit.unitId,
+                        centerX = pos.x,
+                        centerY = pos.y,
+                        relMinX = -singleHalfW,
+                        relMaxX = singleHalfW,
+                        relMinY = -singleHalfH,
+                        relMaxY = singleHalfH
+                    )
+                    is FamilyDisplayUnit.FamilyBlock -> {
+                        val splitLayout = if (unit.unitId in splitSet) splitLayoutsByUnitId[unit.unitId] else null
+                        if (splitLayout != null && splitLayout.memberOffsets.isNotEmpty()) {
+                            UnitWorldBounds(
+                                unitId = unit.unitId,
+                                centerX = pos.x,
+                                centerY = pos.y,
+                                relMinX = splitLayout.memberOffsets.values.minOf { it.x } - splitCardHalfW - boxPadX,
+                                relMaxX = splitLayout.memberOffsets.values.maxOf { it.x } + splitCardHalfW + boxPadX,
+                                relMinY = splitLayout.memberOffsets.values.minOf { it.y } - splitCardHalfH - boxHeaderPadTop,
+                                relMaxY = splitLayout.memberOffsets.values.maxOf { it.y } + splitCardHalfH + boxPadBottom
+                            )
+                        } else {
+                            UnitWorldBounds(
+                                unitId = unit.unitId,
+                                centerX = pos.x,
+                                centerY = pos.y,
+                                relMinX = -blockHalfW,
+                                relMaxX = blockHalfW,
+                                relMinY = -blockHalfH,
+                                relMaxY = blockHalfH
+                            )
                         }
                     }
-                }.toSortedMap()
-                val levelKeys = byLevel.keys.toList()
-                val vGap = 240f
-                val hGap = 360f
-                val startY = 120f
-                levelKeys.forEachIndexed { lvlIdx, lvl ->
-                    val row = byLevel[lvl].orEmpty()
+                }
+            }
+        }
+
+        fun applyOverlapResolution(splitSet: Set<String>, pinnedUnitId: String? = null) {
+            val bounds = buildWorldBoundsList(splitSet)
+            if (bounds.size <= 1) return
+            val resolved = GraphOverlapHelper.resolveOverlaps(
+                units = bounds,
+                pinnedUnitId = pinnedUnitId,
+                minGapPx = with(density) { 26.dp.toPx() }
+            )
+            resolved.forEach { (id, coords) ->
+                if (id != pinnedUnitId || id != draggingUnitId) {
+                    unitPositions[id] = Offset(coords.first, coords.second)
+                }
+            }
+        }
+
+        fun animateViewportTo(targetZoom: Float, targetPan: Offset) {
+            viewportAnimJob?.cancel()
+            val clampedZoom = targetZoom.coerceIn(minZoom, maxZoom)
+            val startZoom = zoom.coerceAtLeast(0.01f)
+            val startPan = panOffset
+            val screenMid = Offset(widthPx / 2f, heightPx / 2f)
+            val startWorldMid = (screenMid - startPan) / startZoom
+            val endWorldMid = (screenMid - targetPan) / clampedZoom
+
+            viewportAnimJob = coroutineScope.launch {
+                val progress = Animatable(0f)
+                progress.animateTo(
+                    targetValue = 1f,
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = Spring.StiffnessMediumLow
+                    )
+                ) {
+                    val t = value
+                    val curZoom = startZoom + (clampedZoom - startZoom) * t
+                    val curWorldMid = Offset(
+                        x = startWorldMid.x + (endWorldMid.x - startWorldMid.x) * t,
+                        y = startWorldMid.y + (endWorldMid.y - startWorldMid.y) * t
+                    )
+                    zoom = curZoom
+                    panOffset = screenMid - curWorldMid * curZoom
+                }
+            }
+        }
+
+        fun zoomAt(targetZoom: Float, pivot: Offset, panDelta: Offset = Offset.Zero, animate: Boolean = false) {
+            val oldZoom = zoom.coerceAtLeast(0.01f)
+            val newZoom = targetZoom.coerceIn(minZoom, maxZoom)
+            val ratio = newZoom / oldZoom
+            val newPan = pivot + panDelta - (pivot - panOffset) * ratio
+            if (animate) {
+                animateViewportTo(newZoom, newPan)
+            } else {
+                viewportAnimJob?.cancel()
+                panOffset = newPan
+                zoom = newZoom
+            }
+        }
+
+        fun resetToFit(animate: Boolean = false) {
+            val (fitZoom, fitPan) = computeFitTransform(
+                displayUnits = displayUnits,
+                unitPositions = unitPositions,
+                splitUnitIds = splitUnitIds,
+                splitLayoutsByUnitId = splitLayoutsByUnitId,
+                widthPx = widthPx,
+                heightPx = heightPx,
+                density = density,
+                minZoom = minZoom,
+                maxZoom = maxZoom
+            )
+            if (animate) {
+                animateViewportTo(fitZoom, fitPan)
+            } else {
+                viewportAnimJob?.cancel()
+                zoom = fitZoom
+                panOffset = fitPan
+            }
+        }
+
+        fun frameExpandedUnitIfNeeded(unitId: String) {
+            val pos = unitPositions[unitId] ?: return
+            val layout = splitLayoutsByUnitId[unitId] ?: return
+            if (layout.memberOffsets.isEmpty() || widthPx <= 0f || heightPx <= 0f) return
+            val minWorldX = pos.x + layout.memberOffsets.values.minOf { it.x } - splitCardHalfW - boxPadX
+            val maxWorldX = pos.x + layout.memberOffsets.values.maxOf { it.x } + splitCardHalfW + boxPadX
+            val minWorldY = pos.y + layout.memberOffsets.values.minOf { it.y } - splitCardHalfH - boxHeaderPadTop
+            val maxWorldY = pos.y + layout.memberOffsets.values.maxOf { it.y } + splitCardHalfH + boxPadBottom
+
+            val sideMargin = with(density) { 20.dp.toPx() }
+            val topMargin = with(density) { 64.dp.toPx() }
+            val bottomMargin = with(density) { 24.dp.toPx() }
+
+            val curLeft = minWorldX * zoom + panOffset.x
+            val curRight = maxWorldX * zoom + panOffset.x
+            val curTop = minWorldY * zoom + panOffset.y
+            val curBottom = maxWorldY * zoom + panOffset.y
+
+            val isAlreadyFramed = curLeft >= sideMargin && curRight <= widthPx - sideMargin &&
+                curTop >= topMargin && curBottom <= heightPx - bottomMargin
+            if (isAlreadyFramed) return
+
+            val boxW = (maxWorldX - minWorldX).coerceAtLeast(1f)
+            val boxH = (maxWorldY - minWorldY).coerceAtLeast(1f)
+            val availW = (widthPx - sideMargin * 2f).coerceAtLeast(100f)
+            val availH = (heightPx - topMargin - bottomMargin).coerceAtLeast(100f)
+
+            val targetZoom = minOf(zoom, availW / boxW, availH / boxH).coerceIn(minZoom, maxZoom)
+            val boxCenterX = (minWorldX + maxWorldX) / 2f
+            val boxCenterY = (minWorldY + maxWorldY) / 2f
+            val screenCenterX = widthPx / 2f
+            val screenCenterY = topMargin + availH / 2f
+            val targetPan = Offset(
+                x = screenCenterX - boxCenterX * targetZoom,
+                y = screenCenterY - boxCenterY * targetZoom
+            )
+            animateViewportTo(targetZoom, targetPan)
+        }
+
+        val unitSignature = remember(displayUnits) {
+            displayUnits.map { u -> u.unitId to u.members.map { it.id } }
+        }
+        val relSignature = remember(relationships) {
+            relationships.map { r ->
+                listOf(r.id, r.personAId, r.personBId, r.relationshipType, r.partnershipStatus, r.biologicalStatus)
+            }
+        }
+
+        // Compute deterministic, density-scaled unit layout whenever units/rels/mode/size change
+        LaunchedEffect(unitSignature, relSignature, referencePersonId, visualMode, widthPx, heightPx) {
+            unitPositions.clear()
+            renderedPositions.clear()
+            preSplitPositions.clear()
+            didManualDragWhileSplit = false
+            draggingUnitId = null
+            val validUnitIds = displayUnits.map { it.unitId }.toSet()
+            splitUnitIds = splitUnitIds.filter { it in validUnitIds }.toSet()
+            var anchorUnitId: String? = null
+
+            if (visualMode == VisualMode.TRADITIONAL_TREE) {
+                val levels = FamilyGraphLayoutHelper.computeGenerationLevels(persons, relationships, referencePersonId)
+                val orderedRows = FamilyGraphLayoutHelper.buildOrderedGenerationRows(
+                    displayUnits = displayUnits,
+                    relationships = relationships,
+                    levels = levels
+                )
+                val vGap = with(density) { 185.dp.toPx() }
+                val hGap = with(density) { 286.dp.toPx() }
+                val startY = with(density) { 100.dp.toPx() }
+                orderedRows.forEachIndexed { lvlIdx, (_, row) ->
                     val rowWidth = (row.size - 1) * hGap
                     val startX = (widthPx / 2f) - (rowWidth / 2f)
                     row.forEachIndexed { colIdx, unit ->
@@ -695,22 +1419,42 @@ private fun InteractiveGraphCanvas(
                     }
                 }
             } else {
-                // Network Graph: reference unit at center, others distributed across concentric rings
+                // Network Graph: reference unit at center, others distributed across density-scaled concentric rings
                 val cx = widthPx / 2f
                 val cy = heightPx / 2f
+                val ring1Radius = with(density) { 270.dp.toPx() }
+                val ring2Radius = with(density) { 500.dp.toPx() }
+                val ring3Radius = with(density) { 730.dp.toPx() }
                 val centerUnit = displayUnits.firstOrNull { unit ->
                     when (unit) {
                         is FamilyDisplayUnit.Single -> unit.person.id == referencePersonId
                         is FamilyDisplayUnit.FamilyBlock -> unit.contains(referencePersonId ?: "")
                     }
                 } ?: displayUnits.firstOrNull()
+                anchorUnitId = centerUnit?.unitId
                 val others = displayUnits.filter { it.unitId != centerUnit?.unitId }
                 if (centerUnit != null) unitPositions[centerUnit.unitId] = Offset(cx, cy)
                 others.forEachIndexed { idx, unit ->
-                    val ring = if (idx < 6) 1 else 2
-                    val countInRing = if (ring == 1) minOf(6, others.size) else maxOf(1, others.size - 6)
-                    val idxInRing = if (ring == 1) idx else idx - 6
-                    val radius = if (ring == 1) 290f else 490f
+                    val countInRing: Int
+                    val idxInRing: Int
+                    val radius: Float
+                    when {
+                        idx < 6 -> {
+                            countInRing = minOf(6, others.size)
+                            idxInRing = idx
+                            radius = ring1Radius
+                        }
+                        idx < 18 -> {
+                            countInRing = minOf(12, others.size - 6)
+                            idxInRing = idx - 6
+                            radius = ring2Radius
+                        }
+                        else -> {
+                            countInRing = maxOf(1, others.size - 18)
+                            idxInRing = idx - 18
+                            radius = ring3Radius
+                        }
+                    }
                     val angle = (2.0 * PI * idxInRing / countInRing) - (PI / 2.0)
                     unitPositions[unit.unitId] = Offset(
                         x = cx + (radius * cos(angle)).toFloat(),
@@ -718,8 +1462,42 @@ private fun InteractiveGraphCanvas(
                     )
                 }
             }
-            panOffset = Offset.Zero
-            zoom = 0.85f
+            applyOverlapResolution(splitSet = splitUnitIds, pinnedUnitId = anchorUnitId)
+            renderedPositions.putAll(unitPositions)
+            resetToFit(animate = false)
+        }
+
+        // Smooth spring position followers per display unit (neighbors glide while dragged unit stays 1:1 with finger)
+        displayUnits.forEach { unit ->
+            key("anim_${unit.unitId}") {
+                val posAnim = remember { Animatable(unitPositions[unit.unitId] ?: Offset.Zero, Offset.VectorConverter) }
+                LaunchedEffect(unit.unitId) {
+                    snapshotFlow { unitPositions[unit.unitId] }
+                        .collectLatest { target ->
+                            if (target == null) return@collectLatest
+                            if (draggingUnitId == unit.unitId || unit.unitId !in renderedPositions) {
+                                posAnim.snapTo(target)
+                                renderedPositions[unit.unitId] = target
+                            } else {
+                                val distSq = (posAnim.value - target).getDistanceSquared()
+                                if (distSq > 0.25f) {
+                                    posAnim.animateTo(
+                                        targetValue = target,
+                                        animationSpec = spring(
+                                            dampingRatio = Spring.DampingRatioNoBouncy,
+                                            stiffness = Spring.StiffnessMediumLow
+                                        )
+                                    ) {
+                                        renderedPositions[unit.unitId] = value
+                                    }
+                                } else {
+                                    posAnim.snapTo(target)
+                                    renderedPositions[unit.unitId] = target
+                                }
+                            }
+                        }
+                }
+            }
         }
 
         val highlightedEdgeIds = remember(highlightedPersonId, relationsByPersonId) {
@@ -729,127 +1507,130 @@ private fun InteractiveGraphCanvas(
         fun screenPosForPerson(personId: String): Offset? {
             val block = familyBlockByPersonId[personId]
             return if (block != null) {
-                val base = unitPositions[block.unitId] ?: return null
+                val base = renderedPositions[block.unitId] ?: unitPositions[block.unitId] ?: return null
                 val screenBase = Offset(base.x * zoom + panOffset.x, base.y * zoom + panOffset.y)
                 if (block.unitId in splitUnitIds) {
                     val delta = splitLayoutsByUnitId[block.unitId]?.memberOffsets?.get(personId) ?: Offset.Zero
-                    Offset(screenBase.x + delta.x, screenBase.y + delta.y)
+                    Offset(screenBase.x + delta.x * zoom, screenBase.y + delta.y * zoom)
                 } else {
                     screenBase
                 }
             } else {
-                val base = unitPositions[personId] ?: return null
+                val base = renderedPositions[personId] ?: unitPositions[personId] ?: return null
                 Offset(base.x * zoom + panOffset.x, base.y * zoom + panOffset.y)
             }
         }
 
+        fun handleUnitDragDelta(unitId: String, worldDelta: Offset) {
+            if (splitUnitIds.isNotEmpty()) didManualDragWhileSplit = true
+            val current = unitPositions[unitId] ?: Offset.Zero
+            val next = current + worldDelta
+            unitPositions[unitId] = next
+            renderedPositions[unitId] = next
+            applyOverlapResolution(splitSet = splitUnitIds, pinnedUnitId = unitId)
+        }
+
         Box(
+            contentAlignment = androidx.compose.ui.AbsoluteAlignment.TopLeft,
             modifier = Modifier
                 .fillMaxSize()
+                .clipToBounds()
+                .onGloballyPositioned { canvasCoords = it }
                 .pointerInput(Unit) {
-                    detectTransformGestures { _, pan, gestureZoom, _ ->
-                        zoom = (zoom * gestureZoom).coerceIn(0.45f, 2.2f)
-                        panOffset += pan
+                    detectTransformGestures { centroid, pan, gestureZoom, _ ->
+                        zoomAt(
+                            targetZoom = zoom * gestureZoom,
+                            pivot = centroid,
+                            panDelta = pan,
+                            animate = false
+                        )
                     }
                 }
         ) {
-            // Layer 1: Framed Family Enclosure Containers for any expanded (Split) FamilyBlocks
+            // Layer 1: Unbounded drag hit-target for expanded Family Enclosure Containers (never clamped to viewport width)
             displayUnits.filterIsInstance<FamilyDisplayUnit.FamilyBlock>().forEach { unit ->
                 if (unit.unitId !in splitUnitIds) return@forEach
-                val rawPos = unitPositions[unit.unitId] ?: Offset.Zero
-                val sx = rawPos.x * zoom + panOffset.x
-                val sy = rawPos.y * zoom + panOffset.y
                 val splitLayout = splitLayoutsByUnitId[unit.unitId] ?: return@forEach
-                val accentColor = if (unit.isMarriedUnit) RoseCoral else HeritageNavy
-                val halfCardW = with(density) { 81.dp.toPx() }
-                val halfCardH = with(density) { 56.dp.toPx() }
-                val padX = with(density) { 18.dp.toPx() }
-                val headerPadTop = with(density) { 46.dp.toPx() }
-                val padBottom = with(density) { 18.dp.toPx() }
+                key("enclosure_${unit.unitId}") {
+                    val minX = (splitLayout.memberOffsets.values.minOfOrNull { it.x } ?: 0f) - splitCardHalfW - boxPadX
+                    val maxX = (splitLayout.memberOffsets.values.maxOfOrNull { it.x } ?: 0f) + splitCardHalfW + boxPadX
+                    val minY = (splitLayout.memberOffsets.values.minOfOrNull { it.y } ?: 0f) - splitCardHalfH - boxHeaderPadTop
+                    val maxY = (splitLayout.memberOffsets.values.maxOfOrNull { it.y } ?: 0f) + splitCardHalfH + boxPadBottom
 
-                val minX = (splitLayout.memberOffsets.values.minOfOrNull { it.x } ?: 0f) - halfCardW - padX
-                val maxX = (splitLayout.memberOffsets.values.maxOfOrNull { it.x } ?: 0f) + halfCardW + padX
-                val minY = (splitLayout.memberOffsets.values.minOfOrNull { it.y } ?: 0f) - halfCardH - headerPadTop
-                val maxY = (splitLayout.memberOffsets.values.maxOfOrNull { it.y } ?: 0f) + halfCardH + padBottom
+                    val boxWpx = maxX - minX
+                    val boxHpx = maxY - minY
+                    val midX = (minX + maxX) / 2f
+                    val midY = (minY + maxY) / 2f
+                    val boxW = with(density) { boxWpx.toDp() }
+                    val boxH = with(density) { boxHpx.toDp() }
 
-                val boxW = with(density) { (maxX - minX).toDp() }
-                val boxH = with(density) { (maxY - minY).toDp() }
-                val boxTitle = when (unit.blockKind) {
-                    FamilyBlockKind.MARRIED_COUPLE -> "${unit.headPartnerA.fullName} & ${unit.headPartnerB?.fullName}"
-                    FamilyBlockKind.MARRIED_NUCLEAR_FAMILY -> "${unit.headPartnerA.fullName} & ${unit.headPartnerB?.fullName} • Children (${unit.unmarriedDependents.size})"
-                    FamilyBlockKind.SINGLE_PARENT_FAMILY -> "${unit.headPartnerA.fullName}'s Family • Children (${unit.unmarriedDependents.size})"
-                    FamilyBlockKind.SIBLING_HOUSEHOLD -> "Siblings (${unit.members.size})"
-                }
-
-                Surface(
-                    color = accentColor.copy(alpha = 0.06f),
-                    shape = RoundedCornerShape(24.dp),
-                    border = BorderStroke(1.5.dp, accentColor.copy(alpha = 0.35f)),
-                    modifier = Modifier
-                        .offset {
-                            IntOffset(
-                                (sx + minX).roundToInt(),
-                                (sy + minY).roundToInt()
-                            )
-                        }
-                        .width(boxW)
-                        .height(boxH)
-                ) {
-                    Row(
+                    Box(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = boxTitle,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = accentColor,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f).padding(end = 8.dp)
-                        )
-                        Surface(
-                            color = MaterialTheme.colorScheme.surface,
-                            shape = RoundedCornerShape(14.dp),
-                            border = BorderStroke(1.dp, accentColor.copy(alpha = 0.65f)),
-                            shadowElevation = 2.dp,
-                            modifier = Modifier
-                                .testTag("graph_merge_family_${unit.unitId}")
-                                .clickable { splitUnitIds = splitUnitIds - unit.unitId }
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.CallMerge,
-                                    contentDescription = "Merge family block",
-                                    tint = accentColor,
-                                    modifier = Modifier.size(13.dp)
-                                )
-                                Text(
-                                    text = "Merge",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = accentColor,
-                                    fontWeight = FontWeight.Bold
-                                )
+                            .unboundedRequiredSize(boxW, boxH)
+                            .graphicsLayer {
+                                val rawPos = renderedPositions[unit.unitId] ?: unitPositions[unit.unitId] ?: Offset.Zero
+                                val sx = rawPos.x * zoom + panOffset.x
+                                val sy = rawPos.y * zoom + panOffset.y
+                                transformOrigin = TransformOrigin(0f, 0f)
+                                scaleX = zoom
+                                scaleY = zoom
+                                translationX = sx + midX * zoom - (size.width * zoom) / 2f
+                                translationY = sy + midY * zoom - (size.height * zoom) / 2f
                             }
-                        }
-                    }
+                            .worldDraggable(
+                                unitId = unit.unitId,
+                                zoomProvider = { zoom },
+                                canvasCoordsProvider = { canvasCoords },
+                                onDragStart = { draggingUnitId = unit.unitId },
+                                onDragDelta = { worldDelta -> handleUnitDragDelta(unit.unitId, worldDelta) },
+                                onDragFinished = {
+                                    draggingUnitId = null
+                                    applyOverlapResolution(splitSet = splitUnitIds, pinnedUnitId = unit.unitId)
+                                }
+                            )
+                    )
                 }
             }
 
-            // Layer 2: Designer Genealogy Connectors (Split-Family Pedigree Rails + Smooth Cubic Bezier External Curves)
+            // Layer 2: Enclosure Boxes + Designer Genealogy Connectors (Exact Float coordinates, zero layout clamping)
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val railStroke = Stroke(
-                    width = 5f,
+                    width = (4.8f * zoom).coerceAtLeast(1.8f),
                     cap = StrokeCap.Round,
                     join = StrokeJoin.Round
                 )
+
+                // 2.0. Draw exact symmetric enclosure boxes around every expanded FamilyBlock
+                displayUnits.filterIsInstance<FamilyDisplayUnit.FamilyBlock>().forEach { unit ->
+                    if (unit.unitId !in splitUnitIds) return@forEach
+                    val splitLayout = splitLayoutsByUnitId[unit.unitId] ?: return@forEach
+                    if (splitLayout.memberOffsets.isEmpty()) return@forEach
+                    val base = renderedPositions[unit.unitId] ?: unitPositions[unit.unitId] ?: return@forEach
+                    val minX = splitLayout.memberOffsets.values.minOf { it.x } - splitCardHalfW - boxPadX
+                    val maxX = splitLayout.memberOffsets.values.maxOf { it.x } + splitCardHalfW + boxPadX
+                    val minY = splitLayout.memberOffsets.values.minOf { it.y } - splitCardHalfH - boxHeaderPadTop
+                    val maxY = splitLayout.memberOffsets.values.maxOf { it.y } + splitCardHalfH + boxPadBottom
+
+                    val left = (base.x + minX) * zoom + panOffset.x
+                    val top = (base.y + minY) * zoom + panOffset.y
+                    val right = (base.x + maxX) * zoom + panOffset.x
+                    val bottom = (base.y + maxY) * zoom + panOffset.y
+                    val cornerPx = with(density) { 24.dp.toPx() } * zoom
+
+                    drawRoundRect(
+                        color = HeritageNavy.copy(alpha = 0.045f),
+                        topLeft = Offset(left, top),
+                        size = Size(right - left, bottom - top),
+                        cornerRadius = CornerRadius(cornerPx, cornerPx)
+                    )
+                    drawRoundRect(
+                        color = HeritageNavy.copy(alpha = 0.42f),
+                        topLeft = Offset(left, top),
+                        size = Size(right - left, bottom - top),
+                        cornerRadius = CornerRadius(cornerPx, cornerPx),
+                        style = Stroke(width = (1.6f * density.density * zoom).coerceAtLeast(1.4f))
+                    )
+                }
 
                 // 2A. Draw clean internal pedigree T-connectors inside every expanded (Split) FamilyBlock
                 displayUnits.filterIsInstance<FamilyDisplayUnit.FamilyBlock>().forEach { block ->
@@ -858,19 +1639,23 @@ private fun InteractiveGraphCanvas(
                     val posHeadA = screenPosForPerson(block.headPartnerA.id) ?: return@forEach
                     val posHeadB = block.headPartnerB?.let { screenPosForPerson(it.id) }
 
-                    // Marriage bridge + central heart hub between spouses
+                    // Marriage bridge + central heart hub cleanly spanning the gap between spouse card edges
                     if (block.isMarriedUnit && posHeadB != null) {
+                        val leftX = minOf(posHeadA.x, posHeadB.x) + splitCardHalfW * zoom
+                        val rightX = maxOf(posHeadA.x, posHeadB.x) - splitCardHalfW * zoom
+                        val startPt = if (rightX > leftX) Offset(leftX, posHeadA.y) else posHeadA
+                        val endPt = if (rightX > leftX) Offset(rightX, posHeadB.y) else posHeadB
                         drawLine(
                             color = RoseCoral.copy(alpha = 0.85f),
-                            start = posHeadA,
-                            end = posHeadB,
-                            strokeWidth = 6f,
+                            start = startPt,
+                            end = endPt,
+                            strokeWidth = (5.4f * zoom).coerceAtLeast(2f),
                             cap = StrokeCap.Round
                         )
                         val mid = Offset((posHeadA.x + posHeadB.x) / 2f, (posHeadA.y + posHeadB.y) / 2f)
-                        drawCircle(color = Color.White, radius = 12f, center = mid)
-                        drawCircle(color = RoseCoral, radius = 9f, center = mid)
-                        drawCircle(color = Color.White, radius = 3.5f, center = mid)
+                        drawCircle(color = Color.White, radius = (11.5f * zoom).coerceAtLeast(4f), center = mid)
+                        drawCircle(color = RoseCoral, radius = (8.5f * zoom).coerceAtLeast(3f), center = mid)
+                        drawCircle(color = Color.White, radius = (3.2f * zoom).coerceAtLeast(1.2f), center = mid)
                     }
 
                     val deps = block.unmarriedDependents
@@ -881,11 +1666,11 @@ private fun InteractiveGraphCanvas(
                             val allPos = listOf(posHeadA) + depPositions
                             val minX = allPos.minOf { it.x }
                             val maxX = allPos.maxOf { it.x }
-                            val railY = allPos.minOf { it.y } - 42f
+                            val railY = allPos.minOf { it.y } - (splitCardHalfH + 22f) * zoom
                             if (maxX > minX) {
                                 val sibPath = Path().apply {
                                     allPos.forEach { pt ->
-                                        moveTo(pt.x, pt.y)
+                                        moveTo(pt.x, pt.y - splitCardHalfH * zoom)
                                         lineTo(pt.x, railY)
                                     }
                                     moveTo(minX, railY)
@@ -897,39 +1682,51 @@ private fun InteractiveGraphCanvas(
                                     style = railStroke
                                 )
                                 allPos.forEach { pt ->
-                                    drawCircle(color = WarmGold, radius = 5f, center = Offset(pt.x, railY))
+                                    drawCircle(
+                                        color = WarmGold,
+                                        radius = (4.8f * zoom).coerceAtLeast(2f),
+                                        center = Offset(pt.x, railY)
+                                    )
+                                    drawCircle(
+                                        color = WarmGold,
+                                        radius = (3.8f * zoom).coerceAtLeast(1.8f),
+                                        center = Offset(pt.x, pt.y - splitCardHalfH * zoom)
+                                    )
                                 }
                             }
                         } else if (depPositions.isNotEmpty()) {
-                            // Crisp Pedigree T-Rail from parent stem (marriage midpoint or single parent) to children
+                            // Crisp Pedigree T-Rail centered in the corridor between parent bottom edge and child top edge
                             val stemX = if (posHeadB != null) (posHeadA.x + posHeadB.x) / 2f else posHeadA.x
-                            val stemY = if (posHeadB != null) (posHeadA.y + posHeadB.y) / 2f else posHeadA.y
+                            val stemStartY = if (posHeadB != null) {
+                                (posHeadA.y + posHeadB.y) / 2f
+                            } else {
+                                posHeadA.y + splitCardHalfH * zoom
+                            }
                             val firstChildRowY = depPositions.minOf { it.y }
-                            val railY = (stemY + firstChildRowY) / 2f
+                            val parentGapBottom = ((posHeadA.y + (posHeadB?.y ?: posHeadA.y)) / 2f) + splitCardHalfH * zoom
+                            val firstChildTop = firstChildRowY - splitCardHalfH * zoom
+                            val railY = (parentGapBottom + firstChildTop) / 2f
 
                             val railMinX = minOf(stemX, depPositions.minOf { it.x })
                             val railMaxX = maxOf(stemX, depPositions.maxOf { it.x })
 
                             val treePath = Path().apply {
-                                // Stem down from parents
-                                moveTo(stemX, stemY)
+                                moveTo(stemX, stemStartY)
                                 lineTo(stemX, railY)
-                                // Horizontal distribution rail
                                 moveTo(railMinX, railY)
                                 lineTo(railMaxX, railY)
-                                // Smooth vertical drop to each child (supports 1 or 2 child rows cleanly)
                                 depPositions.forEach { childPt ->
-                                    if (kotlin.math.abs(childPt.y - firstChildRowY) < 20f) {
+                                    val childTopY = childPt.y - splitCardHalfH * zoom
+                                    if (kotlin.math.abs(childPt.y - firstChildRowY) < 20f * zoom) {
                                         moveTo(childPt.x, railY)
-                                        lineTo(childPt.x, childPt.y)
+                                        lineTo(childPt.x, childTopY)
                                     } else {
-                                        // 2nd row child: curved elbow around the first row gap
-                                        val midDropY = railY + (childPt.y - railY) * 0.55f
+                                        val midDropY = railY + (childTopY - railY) * 0.55f
                                         moveTo(childPt.x, railY)
                                         cubicTo(
                                             childPt.x, midDropY,
                                             childPt.x, midDropY,
-                                            childPt.x, childPt.y
+                                            childPt.x, childTopY
                                         )
                                     }
                                 }
@@ -939,15 +1736,21 @@ private fun InteractiveGraphCanvas(
                                 color = HeritageNavy.copy(alpha = 0.85f),
                                 style = railStroke
                             )
-                            drawCircle(color = HeritageNavy, radius = 6f, center = Offset(stemX, railY))
+                            drawCircle(color = HeritageNavy, radius = (5.8f * zoom).coerceAtLeast(2.2f), center = Offset(stemX, railY))
                             depPositions.forEach { childPt ->
-                                drawCircle(color = HeritageNavy, radius = 4.5f, center = Offset(childPt.x, railY))
+                                drawCircle(color = HeritageNavy, radius = (4.2f * zoom).coerceAtLeast(1.8f), center = Offset(childPt.x, railY))
+                                drawCircle(color = HeritageNavy, radius = (3.8f * zoom).coerceAtLeast(1.6f), center = Offset(childPt.x, childPt.y - splitCardHalfH * zoom))
                             }
                         }
                     }
                 }
 
-                // 2B. Draw external / inter-block connections (deduplicated per visual endpoint pair so parents don't stack)
+                // 2B. Draw external / inter-block connections (deduplicated per visual endpoint pair; married couple children originate from midpoint between husband and wife)
+                val nonStepParentsByChild = relationships
+                    .filter { it.typeEnum == RelationshipType.PARENT_CHILD && it.bioEnum != BiologicalStatus.STEP }
+                    .groupBy { it.personBId }
+                    .mapValues { (_, rels) -> rels.map { it.personAId }.toSet() }
+
                 val drawnVisualPairs = mutableSetOf<String>()
                 relationships.forEach { rel ->
                     val blockA = familyBlockByPersonId[rel.personAId]
@@ -957,11 +1760,55 @@ private fun InteractiveGraphCanvas(
                         if (rel.typeEnum != RelationshipType.CUSTOM) return@forEach
                     }
 
-                    val sA = screenPosForPerson(rel.personAId) ?: return@forEach
+                    val sARaw = screenPosForPerson(rel.personAId) ?: return@forEach
                     val sB = screenPosForPerson(rel.personBId) ?: return@forEach
-                    if (sA == sB) return@forEach
+                    if (sARaw == sB) return@forEach
 
-                    val unitKeyA = CoupleGroupingHelper.unitIdForPerson(rel.personAId, displayUnits, splitUnitIds)
+                    val belongsSolelyToBlockA = if (blockA != null && blockA.isMarriedUnit) {
+                        val coupleIds = setOfNotNull(blockA.headPartnerA.id, blockA.headPartnerB?.id)
+                        val nonStepParents = nonStepParentsByChild[rel.personBId].orEmpty()
+                        nonStepParents.isEmpty() || nonStepParents.all { it in coupleIds }
+                    } else false
+
+                    // If parent is in a split married couple and child belongs to that couple, root from midpoint BETWEEN husband & wife
+                    val sA = if (
+                        rel.typeEnum == RelationshipType.PARENT_CHILD &&
+                        blockA != null &&
+                        blockA.isMarriedUnit &&
+                        blockA.unitId in splitUnitIds &&
+                        belongsSolelyToBlockA &&
+                        (rel.personAId == blockA.headPartnerA.id || rel.personAId == blockA.headPartnerB?.id)
+                    ) {
+                        val posA = screenPosForPerson(blockA.headPartnerA.id)
+                        val posB = blockA.headPartnerB?.let { screenPosForPerson(it.id) }
+                        if (posA != null && posB != null) {
+                            val midX = (posA.x + posB.x) / 2f
+                            val midY = (posA.y + posB.y) / 2f
+                            if (blockA.unmarriedDependents.isNotEmpty() && blockA.blockKind != FamilyBlockKind.SIBLING_HOUSEHOLD) {
+                                val firstChildY = blockA.unmarriedDependents.mapNotNull { screenPosForPerson(it.id)?.y }.minOrNull()
+                                val railY = if (firstChildY != null) (midY + firstChildY) / 2f else midY
+                                Offset(midX, railY)
+                            } else {
+                                Offset(midX, midY)
+                            }
+                        } else {
+                            sARaw
+                        }
+                    } else {
+                        sARaw
+                    }
+
+                    val unitKeyA = if (
+                        rel.typeEnum == RelationshipType.PARENT_CHILD &&
+                        blockA != null &&
+                        blockA.isMarriedUnit &&
+                        belongsSolelyToBlockA &&
+                        (rel.personAId == blockA.headPartnerA.id || rel.personAId == blockA.headPartnerB?.id)
+                    ) {
+                        blockA.unitId
+                    } else {
+                        CoupleGroupingHelper.unitIdForPerson(rel.personAId, displayUnits, splitUnitIds)
+                    }
                     val unitKeyB = CoupleGroupingHelper.unitIdForPerson(rel.personBId, displayUnits, splitUnitIds)
                     val pairKey = if (rel.typeEnum == RelationshipType.CUSTOM) {
                         "custom_${rel.id}"
@@ -978,8 +1825,8 @@ private fun InteractiveGraphCanvas(
                         RelationshipType.SIBLING_FALLBACK -> WarmGold
                         RelationshipType.CUSTOM -> Color(EdgeColorToken.safeValueOf(rel.customColorToken).hex)
                     }
-                    val strokeColor = if (isHighlighted) baseColor else baseColor.copy(alpha = 0.68f)
-                    val strokeWidth = if (isHighlighted) 6.5f else 4.2f
+                    val strokeColor = if (isHighlighted) baseColor else baseColor.copy(alpha = 0.76f)
+                    val strokeWidth = ((if (isHighlighted) 6.2f else 4.2f) * zoom).coerceAtLeast(1.8f)
                     val lineStyle = if (rel.typeEnum == RelationshipType.CUSTOM) {
                         EdgeLineStyle.safeValueOf(rel.customLineStyle)
                     } else if (rel.bioEnum != BiologicalStatus.BIOLOGICAL || rel.partnershipEnum == PartnershipStatus.DIVORCED) {
@@ -988,16 +1835,29 @@ private fun InteractiveGraphCanvas(
                         EdgeLineStyle.SOLID
                     }
                     val pathEffect = when (lineStyle) {
-                        EdgeLineStyle.DASHED -> PathEffect.dashPathEffect(floatArrayOf(18f, 12f), 0f)
-                        EdgeLineStyle.DOTTED -> PathEffect.dashPathEffect(floatArrayOf(6f, 10f), 0f)
+                        EdgeLineStyle.DASHED -> PathEffect.dashPathEffect(
+                            floatArrayOf((18f * zoom).coerceAtLeast(6f), (12f * zoom).coerceAtLeast(4f)),
+                            0f
+                        )
+                        EdgeLineStyle.DOTTED -> PathEffect.dashPathEffect(
+                            floatArrayOf((6f * zoom).coerceAtLeast(2.5f), (10f * zoom).coerceAtLeast(4f)),
+                            0f
+                        )
                         EdgeLineStyle.SOLID -> null
                     }
 
                     val curvePath = Path().apply {
                         moveTo(sA.x, sA.y)
                         if (visualMode == VisualMode.TRADITIONAL_TREE) {
-                            val midY = (sA.y + sB.y) / 2f
-                            cubicTo(sA.x, midY, sB.x, midY, sB.x, sB.y)
+                            if (kotlin.math.abs(sA.y - sB.y) < 16f * zoom) {
+                                // Arch cleanly above same-row cards instead of slicing straight across them
+                                val archLift = maxOf(56f * zoom, kotlin.math.abs(sB.x - sA.x) * 0.18f)
+                                val ctrlY = minOf(sA.y, sB.y) - archLift
+                                quadraticTo((sA.x + sB.x) / 2f, ctrlY, sB.x, sB.y)
+                            } else {
+                                val midY = (sA.y + sB.y) / 2f
+                                cubicTo(sA.x, midY, sB.x, midY, sB.x, sB.y)
+                            }
                         } else {
                             val midX = (sA.x + sB.x) / 2f
                             val midY = (sA.y + sB.y) / 2f
@@ -1016,275 +1876,913 @@ private fun InteractiveGraphCanvas(
                             pathEffect = pathEffect
                         )
                     )
+                    drawCircle(
+                        color = baseColor,
+                        radius = ((if (isHighlighted) 5.5f else 4.0f) * zoom).coerceAtLeast(2f),
+                        center = sA
+                    )
+                    drawCircle(
+                        color = baseColor,
+                        radius = ((if (isHighlighted) 5.5f else 4.0f) * zoom).coerceAtLeast(2f),
+                        center = sB
+                    )
                 }
             }
 
-            // Render Interactive Node Cards (Single Unconnected Persons + Unified/Split Family Blocks)
+            // Render Interactive Node Cards without reading zoom/panOffset in composition scope (60fps smooth)
             displayUnits.forEach { unit ->
-                val rawPos = unitPositions[unit.unitId] ?: Offset.Zero
-                val sx = rawPos.x * zoom + panOffset.x
-                val sy = rawPos.y * zoom + panOffset.y
+                key(unit.unitId) {
+                    when (unit) {
+                        is FamilyDisplayUnit.Single -> {
+                            val person = unit.person
+                            val cardW = GraphMetrics.SingleCardW
 
-                when (unit) {
-                    is FamilyDisplayUnit.Single -> {
-                        val person = unit.person
-                        val cardW = 156.dp
-                        val cardHalfW = with(density) { (cardW / 2).toPx() }
-                        val cardHalfH = with(density) { 42.dp.toPx() }
+                            val rels = relationsByPersonId[person.id].orEmpty()
+                            val primaryTitle = if (person.id == referencePersonId) "Self (Reference)"
+                            else if (rels.size > 1) "${rels.first().displayTitle} (+${rels.size - 1})"
+                            else rels.firstOrNull()?.displayTitle ?: "Relative"
 
-                        val rels = relationsByPersonId[person.id].orEmpty()
-                        val primaryTitle = if (person.id == referencePersonId) "Self (Reference)"
-                        else if (rels.size > 1) "${rels.first().displayTitle} (+${rels.size - 1})"
-                        else rels.firstOrNull()?.displayTitle ?: "Relative"
-
-                        val isRef = person.id == referencePersonId
-                        val isHighlighted = person.id == highlightedPersonId
-
-                        Card(
-                            shape = RoundedCornerShape(14.dp),
-                            colors = CardDefaults.cardColors(
-                                containerColor = if (isRef) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface
-                            ),
-                            border = BorderStroke(
-                                width = if (isRef || isHighlighted) 2.dp else 1.dp,
-                                color = if (isRef) MaterialTheme.colorScheme.primary else if (isHighlighted) WarmGold else MaterialTheme.colorScheme.outline
-                            ),
-                            modifier = Modifier
-                                .offset { IntOffset((sx - cardHalfW).roundToInt(), (sy - cardHalfH).roundToInt()) }
-                                .width(cardW)
-                                .testTag("graph_node_${person.id}")
-                                .pointerInput(unit.unitId, visualMode) {
-                                    detectDragGestures { change, dragAmount ->
-                                        change.consume()
-                                        val current = unitPositions[unit.unitId] ?: Offset.Zero
-                                        unitPositions[unit.unitId] = current + (dragAmount / zoom)
-                                    }
-                                }
-                                .clickable { onNodeClick(person) }
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                AvatarBadge(person = person, size = 34.dp)
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = person.fullName,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = primaryTitle,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (rels.size > 1) WarmGold else MaterialTheme.colorScheme.primary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    is FamilyDisplayUnit.FamilyBlock -> {
-                        val unitId = unit.unitId
-                        val isSplit = unitId in splitUnitIds
-                        val containsRef = unit.contains(referencePersonId ?: "")
-                        val containsHighlighted = unit.contains(highlightedPersonId ?: "")
-                        val accentColor = if (unit.isMarriedUnit) RoseCoral else HeritageNavy
-
-                        if (!isSplit) {
-                            // ONE SINGLE UNIFIED FAMILY BLOCK
-                            val blockW = 240.dp
-                            val blockHalfW = with(density) { (blockW / 2).toPx() }
-                            val blockHalfH = with(density) { 48.dp.toPx() }
-                            val headA = unit.headPartnerA
-                            val headB = unit.headPartnerB
-                            val deps = unit.unmarriedDependents
-                            val visibleAvatars = unit.members.take(3)
-                            val extraCount = (unit.members.size - visibleAvatars.size).coerceAtLeast(0)
-
-                            val headerText = if (headB != null) {
-                                val base = "${headA.fullName} & ${headB.fullName}"
-                                if (deps.isNotEmpty()) "$base (+${deps.size})" else base
-                            } else {
-                                "${headA.fullName}'s Family"
-                            }
-
-                            val subLabel = if (headB != null) {
-                                val labelA = if (headA.id == referencePersonId) "Self"
-                                else relationsByPersonId[headA.id]?.firstOrNull()?.displayTitle ?: "Partner"
-                                val labelB = if (headB.id == referencePersonId) "Self"
-                                else relationsByPersonId[headB.id]?.firstOrNull()?.displayTitle ?: "Spouse"
-                                if (deps.isNotEmpty()) "$labelA & $labelB • ${deps.size} unmarried"
-                                else "$labelA & $labelB"
-                            } else {
-                                "Family • ${unit.members.size} unmarried"
+                            val isRef = person.id == referencePersonId
+                            val isHighlighted = person.id == highlightedPersonId
+                            val isLinkSource = linkingSource?.unit?.unitId == unit.unitId
+                            val isLinkTargetCandidate = linkingSource != null && !isLinkSource
+                            val vitalAccent = if (person.living) LivingAccent else DeceasedAccent
+                            val vitalSurface = if (person.living) LivingSurface else DeceasedSurface
+                            val cardBorderColor = when {
+                                isLinkSource -> VioletPlum
+                                isLinkTargetCandidate -> HeritageNavy
+                                else -> vitalAccent
                             }
 
                             Card(
-                                shape = RoundedCornerShape(16.dp),
-                                colors = CardDefaults.cardColors(
-                                    containerColor = if (containsRef) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface
-                                ),
+                                shape = RoundedCornerShape(14.dp),
+                                colors = CardDefaults.cardColors(containerColor = vitalSurface),
                                 border = BorderStroke(
-                                    width = if (containsRef || containsHighlighted) 2.dp else 1.5.dp,
-                                    color = if (containsRef) MaterialTheme.colorScheme.primary else accentColor
+                                    width = if (isLinkSource || isLinkTargetCandidate || isRef || isHighlighted) 2.5.dp else 1.5.dp,
+                                    color = cardBorderColor
                                 ),
                                 modifier = Modifier
-                                    .offset { IntOffset((sx - blockHalfW).roundToInt(), (sy - blockHalfH).roundToInt()) }
-                                    .width(blockW)
-                                    .testTag("graph_family_node_$unitId")
-                                    .pointerInput(unitId, visualMode) {
-                                        detectDragGestures { change, dragAmount ->
-                                            change.consume()
-                                            val current = unitPositions[unitId] ?: Offset.Zero
-                                            unitPositions[unitId] = current + (dragAmount / zoom)
-                                        }
+                                    .unboundedRequiredWidth(cardW)
+                                    .graphicsLayer {
+                                        val rawPos = renderedPositions[unit.unitId] ?: unitPositions[unit.unitId] ?: Offset.Zero
+                                        val sx = rawPos.x * zoom + panOffset.x
+                                        val sy = rawPos.y * zoom + panOffset.y
+                                        transformOrigin = TransformOrigin(0f, 0f)
+                                        scaleX = zoom
+                                        scaleY = zoom
+                                        translationX = sx - (size.width * zoom) / 2f
+                                        translationY = sy - (size.height * zoom) / 2f
                                     }
+                                    .testTag("graph_node_${person.id}")
+                                    .worldDraggable(
+                                        unitId = unit.unitId,
+                                        zoomProvider = { zoom },
+                                        canvasCoordsProvider = { canvasCoords },
+                                        onDragStart = { draggingUnitId = unit.unitId },
+                                        onDragDelta = { worldDelta -> handleUnitDragDelta(unit.unitId, worldDelta) },
+                                        onDragFinished = {
+                                            draggingUnitId = null
+                                            applyOverlapResolution(splitSet = splitUnitIds, pinnedUnitId = unit.unitId)
+                                        }
+                                    )
                                     .clickable {
-                                        splitUnitIds = splitUnitIds + unitId
+                                        val activeSource = linkingSource
+                                        if (activeSource != null) {
+                                            if (activeSource.unit.unitId == unit.unitId) {
+                                                linkingSource = null
+                                            } else {
+                                                linkPairPending = activeSource to BlockLinkSelection(unit, person.id)
+                                            }
+                                        } else {
+                                            onNodeClick(person)
+                                        }
                                     }
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
+                                    verticalArrangement = Arrangement.spacedBy(5.dp)
                                 ) {
-                                    val avatarStripW = when (visibleAvatars.size) {
-                                        1 -> 34.dp
-                                        2 -> 52.dp
-                                        else -> if (extraCount > 0) 80.dp else 68.dp
-                                    }
-                                    Box(modifier = Modifier.width(avatarStripW), contentAlignment = Alignment.CenterStart) {
-                                        visibleAvatars.forEachIndexed { idx, member ->
-                                            AvatarBadge(
-                                                person = member,
-                                                size = 30.dp,
-                                                modifier = Modifier
-                                                    .offset(x = (idx * 17).dp)
-                                                    .border(1.5.dp, MaterialTheme.colorScheme.surface, CircleShape)
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        AvatarBadge(person = person, size = 32.dp)
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Text(
+                                                    text = PersonNameDisambiguator.displayName(person, displayNameByPersonId),
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = FontWeight.Bold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f, fill = false)
+                                                )
+                                                if (person.birthOrderRank > 0L) {
+                                                    Surface(
+                                                        color = vitalAccent.copy(alpha = 0.16f),
+                                                        shape = RoundedCornerShape(6.dp)
+                                                    ) {
+                                                        Text(
+                                                            text = "#${person.birthOrderRank}",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = vitalAccent,
+                                                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            Text(
+                                                text = primaryTitle,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                lineHeight = 13.sp,
+                                                color = if (rels.size > 1) WarmGold else vitalAccent,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
                                             )
                                         }
-                                        if (extraCount > 0) {
-                                            Surface(
-                                                color = accentColor,
-                                                shape = CircleShape,
-                                                modifier = Modifier
-                                                    .offset(x = (visibleAvatars.size * 17).dp)
-                                                    .size(22.dp)
-                                                    .border(1.5.dp, MaterialTheme.colorScheme.surface, CircleShape)
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = when {
+                                                isLinkSource -> "Selected source"
+                                                isLinkTargetCandidate -> "Tap to link →"
+                                                else -> "Profile →"
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (isLinkSource || isLinkTargetCandidate) cardBorderColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            fontWeight = if (isLinkSource || isLinkTargetCandidate) FontWeight.Bold else FontWeight.Normal,
+                                            maxLines = 1
+                                        )
+                                        Surface(
+                                            color = if (isLinkSource) VioletPlum else HeritageNavy.copy(alpha = 0.10f),
+                                            shape = RoundedCornerShape(8.dp),
+                                            modifier = Modifier
+                                                .testTag("graph_link_from_${unit.unitId}")
+                                                .clickable {
+                                                    val activeSource = linkingSource
+                                                    linkingSource = if (activeSource?.unit?.unitId == unit.unitId) null
+                                                    else BlockLinkSelection(unit, person.id)
+                                                }
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(3.dp)
                                             ) {
-                                                Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.Link,
+                                                    contentDescription = "Link block",
+                                                    tint = if (isLinkSource) Color.White else HeritageNavy,
+                                                    modifier = Modifier.size(11.dp)
+                                                )
+                                                Text(
+                                                    text = if (isLinkSource) "Cancel" else "Link",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = if (isLinkSource) Color.White else HeritageNavy,
+                                                    maxLines = 1
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        is FamilyDisplayUnit.FamilyBlock -> {
+                            val unitId = unit.unitId
+                            val isSplit = unitId in splitUnitIds
+                            val containsRef = unit.contains(referencePersonId ?: "")
+                            val containsHighlighted = unit.contains(highlightedPersonId ?: "")
+                            val allDeceased = unit.members.all { !it.living }
+                            val vitalBlockAccent = if (allDeceased) DeceasedAccent else LivingAccent
+                            val vitalBlockSurface = if (allDeceased) DeceasedSurface else LivingSurface
+
+                            if (!isSplit) {
+                                val blockW = GraphMetrics.BlockCardW
+                                val headA = unit.headPartnerA
+                                val headB = unit.headPartnerB
+                                val deps = unit.unmarriedDependents
+                                val visibleAvatars = unit.members.take(3)
+                                val extraCount = (unit.members.size - visibleAvatars.size).coerceAtLeast(0)
+
+                                val headerText = if (headB != null) {
+                                    val base = PersonNameDisambiguator.formatCoupleTitle(headA, headB, displayNameByPersonId)
+                                    if (deps.isNotEmpty()) "$base (+${deps.size})" else base
+                                } else {
+                                    "${PersonNameDisambiguator.displayName(headA, displayNameByPersonId)}'s Family"
+                                }
+
+                                val subLabel = if (headB != null) {
+                                    val labelA = if (headA.id == referencePersonId) "Self"
+                                    else relationsByPersonId[headA.id]?.firstOrNull()?.displayTitle ?: "Partner"
+                                    val labelB = if (headB.id == referencePersonId) "Self"
+                                    else relationsByPersonId[headB.id]?.firstOrNull()?.displayTitle ?: "Spouse"
+                                    if (deps.isNotEmpty()) "$labelA & $labelB • ${deps.size} unmarried"
+                                    else "$labelA & $labelB"
+                                } else {
+                                    val headLabel = if (headA.id == referencePersonId) "Self"
+                                    else relationsByPersonId[headA.id]?.firstOrNull()?.displayTitle ?: "Family"
+                                    "$headLabel • ${unit.members.size} members"
+                                }
+
+                                val isLinkSource = linkingSource?.unit?.unitId == unitId
+                                val isLinkTargetCandidate = linkingSource != null && !isLinkSource
+                                val blockBorderColor = when {
+                                    isLinkSource -> VioletPlum
+                                    isLinkTargetCandidate -> HeritageNavy
+                                    else -> vitalBlockAccent
+                                }
+                                Card(
+                                    shape = RoundedCornerShape(16.dp),
+                                    colors = CardDefaults.cardColors(containerColor = vitalBlockSurface),
+                                    border = BorderStroke(
+                                        width = if (isLinkSource || isLinkTargetCandidate || containsRef || containsHighlighted) 2.5.dp else 1.5.dp,
+                                        color = blockBorderColor
+                                    ),
+                                    modifier = Modifier
+                                        .unboundedRequiredWidth(blockW)
+                                        .graphicsLayer {
+                                            val rawPos = renderedPositions[unitId] ?: unitPositions[unitId] ?: Offset.Zero
+                                            val sx = rawPos.x * zoom + panOffset.x
+                                            val sy = rawPos.y * zoom + panOffset.y
+                                            transformOrigin = TransformOrigin(0f, 0f)
+                                            scaleX = zoom
+                                            scaleY = zoom
+                                            translationX = sx - (size.width * zoom) / 2f
+                                            translationY = sy - (size.height * zoom) / 2f
+                                        }
+                                        .testTag("graph_family_node_$unitId")
+                                        .worldDraggable(
+                                            unitId = unitId,
+                                            zoomProvider = { zoom },
+                                            canvasCoordsProvider = { canvasCoords },
+                                            onDragStart = { draggingUnitId = unitId },
+                                            onDragDelta = { worldDelta -> handleUnitDragDelta(unitId, worldDelta) },
+                                            onDragFinished = {
+                                                draggingUnitId = null
+                                                applyOverlapResolution(splitSet = splitUnitIds, pinnedUnitId = unitId)
+                                            }
+                                        )
+                                        .clickable {
+                                            val activeSource = linkingSource
+                                            if (activeSource != null) {
+                                                if (activeSource.unit.unitId == unitId) {
+                                                    linkingSource = null
+                                                } else {
+                                                    linkPairPending = activeSource to BlockLinkSelection(unit, headA.id)
+                                                }
+                                            } else {
+                                                if (splitUnitIds.isEmpty()) {
+                                                    preSplitPositions.clear()
+                                                    preSplitPositions.putAll(unitPositions)
+                                                    didManualDragWhileSplit = false
+                                                }
+                                                val nextSplit = splitUnitIds + unitId
+                                                splitUnitIds = nextSplit
+                                                applyOverlapResolution(splitSet = nextSplit, pinnedUnitId = unitId)
+                                                frameExpandedUnitIfNeeded(unitId)
+                                            }
+                                        }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        val avatarStripW = when (visibleAvatars.size) {
+                                            1 -> 34.dp
+                                            2 -> 52.dp
+                                            else -> if (extraCount > 0) 80.dp else 68.dp
+                                        }
+                                        Box(modifier = Modifier.width(avatarStripW), contentAlignment = Alignment.CenterStart) {
+                                            visibleAvatars.forEachIndexed { idx, member ->
+                                                AvatarBadge(
+                                                    person = member,
+                                                    size = 30.dp,
+                                                    modifier = Modifier
+                                                        .offset(x = (idx * 17).dp)
+                                                        .border(1.5.dp, MaterialTheme.colorScheme.surface, CircleShape)
+                                                )
+                                            }
+                                            if (extraCount > 0) {
+                                                Surface(
+                                                    color = vitalBlockAccent,
+                                                    shape = CircleShape,
+                                                    modifier = Modifier
+                                                        .offset(x = (visibleAvatars.size * 17).dp)
+                                                        .size(22.dp)
+                                                        .border(1.5.dp, MaterialTheme.colorScheme.surface, CircleShape)
+                                                ) {
+                                                    Box(contentAlignment = Alignment.Center) {
+                                                        Text(
+                                                            text = "+$extraCount",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = MaterialTheme.colorScheme.onPrimary,
+                                                            fontWeight = FontWeight.Bold
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                            Text(
+                                                text = headerText,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = subLabel,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                lineHeight = 13.sp,
+                                                color = vitalBlockAccent,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                                    modifier = Modifier.weight(1f, fill = false)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Filled.OpenInFull,
+                                                        contentDescription = null,
+                                                        tint = if (isLinkTargetCandidate) HeritageNavy else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        modifier = Modifier.size(11.dp)
+                                                    )
                                                     Text(
-                                                        text = "+$extraCount",
+                                                        text = when {
+                                                            isLinkSource -> "Source block"
+                                                            isLinkTargetCandidate -> "Tap to link"
+                                                            else -> "Split (${unit.members.size})"
+                                                        },
                                                         style = MaterialTheme.typography.labelSmall,
-                                                        color = MaterialTheme.colorScheme.onPrimary,
+                                                        color = if (isLinkTargetCandidate || isLinkSource) blockBorderColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        fontWeight = if (isLinkTargetCandidate || isLinkSource) FontWeight.Bold else FontWeight.Normal,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                                Surface(
+                                                    color = if (isLinkSource) VioletPlum else HeritageNavy.copy(alpha = 0.10f),
+                                                    shape = RoundedCornerShape(8.dp),
+                                                    modifier = Modifier
+                                                        .testTag("graph_link_from_$unitId")
+                                                        .clickable {
+                                                            val activeSource = linkingSource
+                                                            linkingSource = if (activeSource?.unit?.unitId == unitId) null
+                                                            else BlockLinkSelection(unit, headA.id)
+                                                        }
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Filled.Link,
+                                                            contentDescription = "Link family block",
+                                                            tint = if (isLinkSource) Color.White else HeritageNavy,
+                                                            modifier = Modifier.size(11.dp)
+                                                        )
+                                                        Text(
+                                                            text = if (isLinkSource) "Cancel" else "Link",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = if (isLinkSource) Color.White else HeritageNavy,
+                                                            maxLines = 1
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            } else {
+                                // SPLIT VIEW: Expand ALL members with uniform 1.68:1 card ratio inside exact Layer-1 enclosure
+                                val splitLayout = splitLayoutsByUnitId[unitId]
+                                val splitCardW = GraphMetrics.SplitCardW
+                                val splitCardH = GraphMetrics.SplitCardH
+
+                                unit.members.forEach { member ->
+                                    key(member.id) {
+                                        val relOffset = splitLayout?.memberOffsets?.get(member.id) ?: Offset.Zero
+                                        SplitGraphPersonCard(
+                                            person = member,
+                                            isReference = member.id == referencePersonId,
+                                            relations = relationsByPersonId[member.id].orEmpty(),
+                                            displayName = PersonNameDisambiguator.displayName(member, displayNameByPersonId),
+                                            modifier = Modifier
+                                                .unboundedRequiredSize(width = splitCardW, height = splitCardH)
+                                                .graphicsLayer {
+                                                    val rawPos = renderedPositions[unitId] ?: unitPositions[unitId] ?: Offset.Zero
+                                                    val sx = rawPos.x * zoom + panOffset.x
+                                                    val sy = rawPos.y * zoom + panOffset.y
+                                                    transformOrigin = TransformOrigin(0f, 0f)
+                                                    scaleX = zoom
+                                                    scaleY = zoom
+                                                    translationX = sx + relOffset.x * zoom - (size.width * zoom) / 2f
+                                                    translationY = sy + relOffset.y * zoom - (size.height * zoom) / 2f
+                                                }
+                                                .testTag("graph_split_member_${unitId}_${member.id}")
+                                                .worldDraggable(
+                                                    unitId = unitId,
+                                                    zoomProvider = { zoom },
+                                                    canvasCoordsProvider = { canvasCoords },
+                                                    onDragStart = { draggingUnitId = unitId },
+                                                    onDragDelta = { worldDelta -> handleUnitDragDelta(unitId, worldDelta) },
+                                                    onDragFinished = {
+                                                        draggingUnitId = null
+                                                        applyOverlapResolution(splitSet = splitUnitIds, pinnedUnitId = unitId)
+                                                    }
+                                                )
+                                                .clickable {
+                                                    val activeSource = linkingSource
+                                                    if (activeSource != null) {
+                                                        if (activeSource.unit.unitId == unitId && activeSource.preferredPersonId == member.id) {
+                                                            linkingSource = null
+                                                        } else {
+                                                            linkPairPending = activeSource to BlockLinkSelection(unit, member.id)
+                                                        }
+                                                    } else {
+                                                        onNodeClick(member)
+                                                    }
+                                                }
+                                        )
+                                    }
+                                }
+
+                                // Top Enclosure Header + Merge Button rendered cleanly inside the top header band of the box
+                                if (splitLayout != null) {
+                                    val minX = (splitLayout.memberOffsets.values.minOfOrNull { it.x } ?: 0f) - splitCardHalfW - boxPadX
+                                    val maxX = (splitLayout.memberOffsets.values.maxOfOrNull { it.x } ?: 0f) + splitCardHalfW + boxPadX
+                                    val minY = (splitLayout.memberOffsets.values.minOfOrNull { it.y } ?: 0f) - splitCardHalfH - boxHeaderPadTop
+                                    val headerWpx = maxX - minX
+                                    val midX = (minX + maxX) / 2f
+                                    val headerTopY = minY + with(density) { 12.dp.toPx() }
+                                    val headerW = with(density) { headerWpx.toDp() }
+                                    val headB = unit.headPartnerB
+                                    val headADisplay = PersonNameDisambiguator.displayName(unit.headPartnerA, displayNameByPersonId)
+                                    val coupleHeader = if (headB != null) {
+                                        PersonNameDisambiguator.formatCoupleTitle(unit.headPartnerA, headB, displayNameByPersonId)
+                                    } else headADisplay
+                                    val boxTitle = when (unit.blockKind) {
+                                        FamilyBlockKind.MARRIED_COUPLE -> coupleHeader
+                                        FamilyBlockKind.MARRIED_NUCLEAR_FAMILY -> "$coupleHeader • Children (${unit.unmarriedDependents.size})"
+                                        FamilyBlockKind.SINGLE_PARENT_FAMILY -> "$headADisplay's Family • Children (${unit.unmarriedDependents.size})"
+                                        FamilyBlockKind.SIBLING_HOUSEHOLD -> "Siblings (${unit.members.size})"
+                                    }
+
+                                    Row(
+                                        modifier = Modifier
+                                            .unboundedRequiredWidth(headerW)
+                                            .graphicsLayer {
+                                                val rawPos = renderedPositions[unitId] ?: unitPositions[unitId] ?: Offset.Zero
+                                                val sx = rawPos.x * zoom + panOffset.x
+                                                val sy = rawPos.y * zoom + panOffset.y
+                                                transformOrigin = TransformOrigin(0f, 0f)
+                                                scaleX = zoom
+                                                scaleY = zoom
+                                                translationX = sx + midX * zoom - (size.width * zoom) / 2f
+                                                translationY = sy + headerTopY * zoom
+                                            }
+                                            .padding(horizontal = 18.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Surface(
+                                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                                            shape = RoundedCornerShape(10.dp),
+                                            border = BorderStroke(1.dp, HeritageNavy.copy(alpha = 0.22f)),
+                                            modifier = Modifier.weight(1f, fill = false).padding(end = 8.dp)
+                                        ) {
+                                            Text(
+                                                text = boxTitle,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                color = HeritageNavy,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                            )
+                                        }
+                                        val isSplitLinkSource = linkingSource?.unit?.unitId == unitId
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Surface(
+                                                color = if (isSplitLinkSource) VioletPlum else MaterialTheme.colorScheme.surface,
+                                                shape = RoundedCornerShape(16.dp),
+                                                border = BorderStroke(1.5.dp, if (isSplitLinkSource) VioletPlum else HeritageNavy),
+                                                modifier = Modifier
+                                                    .testTag("graph_link_from_$unitId")
+                                                    .clickable {
+                                                        val activeSource = linkingSource
+                                                        linkingSource = if (activeSource?.unit?.unitId == unitId) null
+                                                        else BlockLinkSelection(unit, unit.headPartnerA.id)
+                                                    }
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Filled.Link,
+                                                        contentDescription = "Link this family block",
+                                                        tint = if (isSplitLinkSource) Color.White else HeritageNavy,
+                                                        modifier = Modifier.size(14.dp)
+                                                    )
+                                                    Text(
+                                                        text = if (isSplitLinkSource) "Cancel" else "Link",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = if (isSplitLinkSource) Color.White else HeritageNavy,
+                                                        fontWeight = FontWeight.Bold
+                                                    )
+                                                }
+                                            }
+                                            Surface(
+                                                color = MaterialTheme.colorScheme.surface,
+                                                shape = RoundedCornerShape(16.dp),
+                                                border = BorderStroke(1.5.dp, HeritageNavy),
+                                                modifier = Modifier
+                                                    .testTag("graph_merge_family_$unitId")
+                                                    .clickable {
+                                                        val nextSplit = splitUnitIds - unitId
+                                                        splitUnitIds = nextSplit
+                                                        if (nextSplit.isEmpty() && !didManualDragWhileSplit && preSplitPositions.isNotEmpty()) {
+                                                            unitPositions.putAll(preSplitPositions)
+                                                            preSplitPositions.clear()
+                                                            resetToFit(animate = true)
+                                                        } else {
+                                                            applyOverlapResolution(splitSet = nextSplit, pinnedUnitId = nextSplit.firstOrNull())
+                                                        }
+                                                    }
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Filled.CallMerge,
+                                                        contentDescription = "Merge family block",
+                                                        tint = HeritageNavy,
+                                                        modifier = Modifier.size(14.dp)
+                                                    )
+                                                    Text(
+                                                        text = "Merge",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = HeritageNavy,
                                                         fontWeight = FontWeight.Bold
                                                     )
                                                 }
                                             }
                                         }
                                     }
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = headerText,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = FontWeight.Bold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            text = subLabel,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = accentColor,
-                                            fontWeight = FontWeight.SemiBold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Filled.OpenInFull,
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                modifier = Modifier.size(11.dp)
-                                            )
-                                            Text(
-                                                text = "Tap to split (${unit.members.size})",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 1
-                                            )
-                                        }
-                                    }
                                 }
-                            }
-                        } else {
-                            // SPLIT VIEW: Expand ALL members of this FamilyBlock inside the Layer-1 enclosure
-                            val splitLayout = splitLayoutsByUnitId[unitId]
-                            val splitCardW = 162.dp
-                            val splitHalfW = with(density) { (splitCardW / 2).toPx() }
-                            val splitHalfH = with(density) { 56.dp.toPx() }
-
-                            unit.members.forEach { member ->
-                                val relOffset = splitLayout?.memberOffsets?.get(member.id) ?: Offset.Zero
-                                SplitGraphPersonCard(
-                                    person = member,
-                                    isReference = member.id == referencePersonId,
-                                    accentColor = accentColor,
-                                    relations = relationsByPersonId[member.id].orEmpty(),
-                                    modifier = Modifier
-                                        .offset {
-                                            IntOffset(
-                                                (sx + relOffset.x - splitHalfW).roundToInt(),
-                                                (sy + relOffset.y - splitHalfH).roundToInt()
-                                            )
-                                        }
-                                        .width(splitCardW)
-                                        .testTag("graph_split_member_${unitId}_${member.id}")
-                                        .pointerInput(unitId, visualMode) {
-                                            detectDragGestures { change, dragAmount ->
-                                                change.consume()
-                                                val current = unitPositions[unitId] ?: Offset.Zero
-                                                unitPositions[unitId] = current + (dragAmount / zoom)
-                                            }
-                                        }
-                                        .clickable { onNodeClick(member) }
-                                )
                             }
                         }
                     }
                 }
             }
 
-            // Zoom Controls
-            Surface(
-                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
-                shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+            GraphZoomControlsBar(
+                zoomProvider = { zoom },
+                minZoom = minZoom,
+                maxZoom = maxZoom,
+                onZoomOut = {
+                    zoomAt(
+                        targetZoom = zoom / 1.25f,
+                        pivot = Offset(widthPx / 2f, heightPx / 2f),
+                        animate = true
+                    )
+                },
+                onZoomIn = {
+                    zoomAt(
+                        targetZoom = zoom * 1.25f,
+                        pivot = Offset(widthPx / 2f, heightPx / 2f),
+                        animate = true
+                    )
+                },
+                onResetFit = { resetToFit(animate = true) },
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .padding(12.dp)
-            ) {
-                Row {
-                    IconButton(onClick = { zoom = (zoom + 0.15f).coerceAtMost(2.2f) }) {
-                        Icon(Icons.Filled.ZoomIn, contentDescription = "Zoom in")
-                    }
-                    IconButton(onClick = { zoom = (zoom - 0.15f).coerceAtLeast(0.45f) }) {
-                        Icon(Icons.Filled.ZoomOut, contentDescription = "Zoom out")
-                    }
-                    IconButton(onClick = { zoom = 0.9f; panOffset = Offset.Zero }) {
-                        Icon(Icons.Filled.CenterFocusStrong, contentDescription = "Reset graph view")
+            )
+
+            // Active Two-Block Linking Mode Banner
+            val activeLinkSrc = linkingSource
+            if (activeLinkSrc != null) {
+                val srcLabel = formatBlockSelectionLabel(activeLinkSrc, displayNameByPersonId)
+                Surface(
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.97f),
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.5.dp, VioletPlum),
+                    shadowElevation = 6.dp,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 68.dp, start = 12.dp, end = 12.dp)
+                        .fillMaxWidth()
+                        .testTag("link_blocks_banner")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Link,
+                            contentDescription = null,
+                            tint = VioletPlum,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Linking from: $srcLabel",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "Tap any second block on the graph, or choose from list",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = { linkPairPending = activeLinkSrc to null },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            modifier = Modifier.testTag("link_mode_choose_list_button")
+                        ) {
+                            Text("Choose", style = MaterialTheme.typography.labelSmall)
+                        }
+                        IconButton(
+                            onClick = { linkingSource = null },
+                            modifier = Modifier
+                                .size(32.dp)
+                                .testTag("cancel_link_mode_button")
+                        ) {
+                            Icon(Icons.Filled.Close, contentDescription = "Cancel block linking")
+                        }
                     }
                 }
             }
         }
     }
+
+    val pendingLink = linkPairPending
+    if (pendingLink != null) {
+        LinkTwoBlocksDialog(
+            sourceSelection = pendingLink.first,
+            targetSelection = pendingLink.second,
+            displayUnits = displayUnits,
+            allPersons = allPersons,
+            displayNameByPersonId = displayNameByPersonId,
+            onDismiss = {
+                linkPairPending = null
+            },
+            onConfirmLink = { aId, bId, type, bio, partnership, startDate, fwd, inv, sym, color, style, notes ->
+                onCreateBlockRelationship(aId, bId, type, bio, partnership, startDate, fwd, inv, sym, color, style, notes)
+                linkPairPending = null
+                linkingSource = null
+            }
+        )
+    }
+}
+
+private fun Modifier.unboundedRequiredSize(width: Dp, height: Dp): Modifier = layout { measurable, constraints ->
+    val w = width.roundToPx().coerceAtLeast(1)
+    val h = height.roundToPx().coerceAtLeast(1)
+    val placeable = measurable.measure(Constraints.fixed(w, h))
+    val reportedW = w.coerceIn(constraints.minWidth, constraints.maxWidth)
+    val reportedH = h.coerceIn(constraints.minHeight, constraints.maxHeight)
+    layout(reportedW, reportedH) {
+        placeable.place(0, 0)
+    }
+}
+
+private fun Modifier.unboundedRequiredWidth(width: Dp): Modifier = layout { measurable, constraints ->
+    val w = width.roundToPx().coerceAtLeast(1)
+    val placeable = measurable.measure(constraints.copy(minWidth = w, maxWidth = w))
+    val reportedW = w.coerceIn(constraints.minWidth, constraints.maxWidth)
+    val reportedH = placeable.height.coerceIn(constraints.minHeight, constraints.maxHeight)
+    layout(reportedW, reportedH) {
+        placeable.place(0, 0)
+    }
+}
+
+private fun Modifier.worldDraggable(
+    unitId: String,
+    zoomProvider: () -> Float,
+    canvasCoordsProvider: () -> LayoutCoordinates?,
+    onDragStart: () -> Unit,
+    onDragDelta: (Offset) -> Unit,
+    onDragFinished: () -> Unit,
+): Modifier = composed {
+    var itemCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    val currentOnStart by rememberUpdatedState(onDragStart)
+    val currentOnDelta by rememberUpdatedState(onDragDelta)
+    val currentOnFinished by rememberUpdatedState(onDragFinished)
+    val currentZoomProvider by rememberUpdatedState(zoomProvider)
+    val currentCanvasProvider by rememberUpdatedState(canvasCoordsProvider)
+
+    this
+        .onGloballyPositioned { itemCoords = it }
+        .pointerInput(unitId) {
+            var lastCanvasPos: Offset? = null
+            detectDragGestures(
+                onDragStart = { localOffset ->
+                    currentOnStart()
+                    val root = currentCanvasProvider()
+                    val item = itemCoords
+                    lastCanvasPos = if (root != null && item != null && root.isAttached && item.isAttached) {
+                        root.localPositionOf(item, localOffset)
+                    } else null
+                },
+                onDragEnd = {
+                    lastCanvasPos = null
+                    currentOnFinished()
+                },
+                onDragCancel = {
+                    lastCanvasPos = null
+                    currentOnFinished()
+                },
+                onDrag = { change, dragAmount ->
+                    change.consume()
+                    val z = currentZoomProvider().coerceAtLeast(0.1f)
+                    val root = currentCanvasProvider()
+                    val item = itemCoords
+                    val screenDelta = if (root != null && item != null && root.isAttached && item.isAttached && lastCanvasPos != null) {
+                        val curr = root.localPositionOf(item, change.position)
+                        val delta = curr - lastCanvasPos!!
+                        lastCanvasPos = curr
+                        delta
+                    } else {
+                        dragAmount * z
+                    }
+                    currentOnDelta(screenDelta / z)
+                }
+            )
+        }
+}
+
+@Composable
+private fun GraphZoomControlsBar(
+    zoomProvider: () -> Float,
+    minZoom: Float,
+    maxZoom: Float,
+    onZoomOut: () -> Unit,
+    onZoomIn: () -> Unit,
+    onResetFit: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val currentZoom = zoomProvider()
+    Surface(
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        shadowElevation = 2.dp,
+        modifier = modifier
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            IconButton(
+                enabled = currentZoom > minZoom + 0.01f,
+                onClick = onZoomOut,
+                modifier = Modifier.testTag("graph_zoom_out")
+            ) {
+                Icon(Icons.Filled.ZoomOut, contentDescription = "Zoom out")
+            }
+            Text(
+                text = "${(currentZoom * 100f).roundToInt()}%",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier
+                    .padding(horizontal = 4.dp)
+                    .testTag("graph_zoom_label")
+            )
+            IconButton(
+                enabled = currentZoom < maxZoom - 0.01f,
+                onClick = onZoomIn,
+                modifier = Modifier.testTag("graph_zoom_in")
+            ) {
+                Icon(Icons.Filled.ZoomIn, contentDescription = "Zoom in")
+            }
+            IconButton(
+                onClick = onResetFit,
+                modifier = Modifier.testTag("graph_zoom_reset")
+            ) {
+                Icon(Icons.Filled.CenterFocusStrong, contentDescription = "Fit & reset graph view")
+            }
+        }
+    }
+}
+
+private fun computeFitTransform(
+    displayUnits: List<FamilyDisplayUnit>,
+    unitPositions: Map<String, Offset>,
+    splitUnitIds: Set<String>,
+    splitLayoutsByUnitId: Map<String, SplitBlockLayout>,
+    widthPx: Float,
+    heightPx: Float,
+    density: Density,
+    minZoom: Float,
+    maxZoom: Float,
+): Pair<Float, Offset> {
+    if (displayUnits.isEmpty() || unitPositions.isEmpty() || widthPx <= 0f || heightPx <= 0f) {
+        return 1f to Offset.Zero
+    }
+
+    val singleHalfW = with(density) { GraphMetrics.SingleCardHalfW.toPx() }
+    val singleHalfH = with(density) { GraphMetrics.SingleCardHalfH.toPx() }
+    val blockHalfW = with(density) { GraphMetrics.BlockCardHalfW.toPx() }
+    val blockHalfH = with(density) { GraphMetrics.BlockCardHalfH.toPx() }
+    val splitCardHalfW = with(density) { GraphMetrics.SplitCardHalfW.toPx() }
+    val splitCardHalfH = with(density) { GraphMetrics.SplitCardHalfH.toPx() }
+    val padX = with(density) { GraphMetrics.BoxPadX.toPx() }
+    val headerPadTop = with(density) { GraphMetrics.BoxHeaderPadTop.toPx() }
+    val padBottom = with(density) { GraphMetrics.BoxPadBottom.toPx() }
+
+    var minWorldX = Float.POSITIVE_INFINITY
+    var maxWorldX = Float.NEGATIVE_INFINITY
+    var minWorldY = Float.POSITIVE_INFINITY
+    var maxWorldY = Float.NEGATIVE_INFINITY
+
+    displayUnits.forEach { unit ->
+        val pos = unitPositions[unit.unitId] ?: return@forEach
+        when (unit) {
+            is FamilyDisplayUnit.Single -> {
+                minWorldX = minOf(minWorldX, pos.x - singleHalfW)
+                maxWorldX = maxOf(maxWorldX, pos.x + singleHalfW)
+                minWorldY = minOf(minWorldY, pos.y - singleHalfH)
+                maxWorldY = maxOf(maxWorldY, pos.y + singleHalfH)
+            }
+            is FamilyDisplayUnit.FamilyBlock -> {
+                val splitLayout = if (unit.unitId in splitUnitIds) splitLayoutsByUnitId[unit.unitId] else null
+                if (splitLayout != null && splitLayout.memberOffsets.isNotEmpty()) {
+                    val relMinX = splitLayout.memberOffsets.values.minOf { it.x } - splitCardHalfW - padX
+                    val relMaxX = splitLayout.memberOffsets.values.maxOf { it.x } + splitCardHalfW + padX
+                    val relMinY = splitLayout.memberOffsets.values.minOf { it.y } - splitCardHalfH - headerPadTop
+                    val relMaxY = splitLayout.memberOffsets.values.maxOf { it.y } + splitCardHalfH + padBottom
+                    minWorldX = minOf(minWorldX, pos.x + relMinX)
+                    maxWorldX = maxOf(maxWorldX, pos.x + relMaxX)
+                    minWorldY = minOf(minWorldY, pos.y + relMinY)
+                    maxWorldY = maxOf(maxWorldY, pos.y + relMaxY)
+                } else {
+                    minWorldX = minOf(minWorldX, pos.x - blockHalfW)
+                    maxWorldX = maxOf(maxWorldX, pos.x + blockHalfW)
+                    minWorldY = minOf(minWorldY, pos.y - blockHalfH)
+                    maxWorldY = maxOf(maxWorldY, pos.y + blockHalfH)
+                }
+            }
+        }
+    }
+
+    if (!minWorldX.isFinite() || !maxWorldX.isFinite() || !minWorldY.isFinite() || !maxWorldY.isFinite()) {
+        return 1f to Offset.Zero
+    }
+
+    val contentW = (maxWorldX - minWorldX).coerceAtLeast(1f)
+    val contentH = (maxWorldY - minWorldY).coerceAtLeast(1f)
+    val sideMargin = with(density) { 28.dp.toPx() }
+    val topMargin = with(density) { 64.dp.toPx() }
+    val bottomMargin = with(density) { 28.dp.toPx() }
+    val availW = (widthPx - sideMargin * 2f).coerceAtLeast(100f)
+    val availH = (heightPx - topMargin - bottomMargin).coerceAtLeast(100f)
+
+    val fitZoom = minOf(availW / contentW, availH / contentH, 1.0f).coerceIn(minZoom, maxZoom)
+    val worldCenterX = (minWorldX + maxWorldX) / 2f
+    val worldCenterY = (minWorldY + maxWorldY) / 2f
+    val screenCenterX = widthPx / 2f
+    val screenCenterY = topMargin + availH / 2f
+    val fitPan = Offset(
+        x = screenCenterX - worldCenterX * fitZoom,
+        y = screenCenterY - worldCenterY * fitZoom
+    )
+    return fitZoom to fitPan
 }
 
 private data class SplitBlockLayout(
@@ -1298,17 +2796,31 @@ private fun computeSplitMemberOffsets(
     rowGapPx: Float,
     mergeAboveRowPx: Float,
 ): SplitBlockLayout {
-    val rows: List<List<Person>> = if (block.isMarriedUnit && block.headPartnerB != null) {
-        val heads = listOf(block.headPartnerA, block.headPartnerB)
-        if (block.unmarriedDependents.isEmpty()) {
-            listOf(heads)
-        } else {
-            val childCols = if (block.unmarriedDependents.size >= 3) 3 else 2
-            listOf(heads) + block.unmarriedDependents.chunked(childCols)
+    fun childColsForCount(count: Int): Int = when {
+        count <= 1 -> 1
+        count == 2 -> 2
+        count == 4 -> 2
+        else -> 3
+    }
+
+    val rows: List<List<Person>> = when {
+        block.isMarriedUnit && block.headPartnerB != null -> {
+            val heads = listOf(block.headPartnerA, block.headPartnerB)
+            if (block.unmarriedDependents.isEmpty()) {
+                listOf(heads)
+            } else {
+                val childCols = childColsForCount(block.unmarriedDependents.size)
+                listOf(heads) + block.unmarriedDependents.chunked(childCols)
+            }
         }
-    } else {
-        val cols = if (block.members.size <= 3) block.members.size.coerceAtLeast(1) else 2
-        block.members.chunked(cols)
+        block.blockKind == FamilyBlockKind.SINGLE_PARENT_FAMILY -> {
+            val childCols = childColsForCount(block.unmarriedDependents.size)
+            listOf(listOf(block.headPartnerA)) + block.unmarriedDependents.chunked(childCols)
+        }
+        else -> {
+            val cols = childColsForCount(block.members.size)
+            block.members.chunked(cols)
+        }
     }
 
     val offsets = mutableMapOf<String, Offset>()
@@ -1330,107 +2842,597 @@ private fun computeSplitMemberOffsets(
 private fun SplitGraphPersonCard(
     person: Person,
     isReference: Boolean,
-    accentColor: Color,
     relations: List<ResolvedRelation>,
+    displayName: String = person.fullName,
     modifier: Modifier = Modifier,
 ) {
     val primaryRel = if (isReference) "Self (Reference)"
     else if (relations.size > 1) "${relations.first().displayTitle} (+${relations.size - 1})"
-    else relations.firstOrNull()?.displayTitle ?: "Relative"
+    else relsTitleOrDefault(relations)
+
+    val vitalAccent = if (person.living) LivingAccent else DeceasedAccent
+    val vitalSurface = if (person.living) LivingSurface else DeceasedSurface
 
     val detailsLine = listOfNotNull(
         person.genderEnum.displayLabel.takeIf { person.genderEnum != Gender.UNKNOWN },
         person.birthDate.takeIf { it.isNotBlank() }?.let { "b. ${it.take(4)}" },
-        person.city.takeIf { it.isNotBlank() },
-        person.occupation.takeIf { it.isNotBlank() }
-    ).joinToString(" • ").ifBlank { if (person.living) "Living" else "Remembered" }
+        if (person.living) "Alive" else "Deceased"
+    ).joinToString(" • ")
 
     Card(
         shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = if (isReference) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface
-        ),
-        border = BorderStroke(1.5.dp, if (isReference) MaterialTheme.colorScheme.primary else accentColor.copy(alpha = 0.75f)),
+        colors = CardDefaults.cardColors(containerColor = vitalSurface),
+        border = BorderStroke(if (isReference) 2.5.dp else 1.5.dp, vitalAccent),
         modifier = modifier
     ) {
         Column(
-            modifier = Modifier.padding(9.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.SpaceBetween
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                AvatarBadge(person = person, size = 30.dp)
+                AvatarBadge(person = person, size = 32.dp)
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = person.fullName,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = displayName,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        if (person.birthOrderRank > 0L) {
+                            Surface(
+                                color = vitalAccent.copy(alpha = 0.16f),
+                                shape = RoundedCornerShape(6.dp)
+                            ) {
+                                Text(
+                                    text = "#${person.birthOrderRank}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = vitalAccent,
+                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                )
+                            }
+                        }
+                    }
                     Text(
                         text = primaryRel,
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (relations.size > 1) WarmGold else MaterialTheme.colorScheme.primary,
-                        maxLines = 1,
+                        lineHeight = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (relations.size > 1) WarmGold else vitalAccent,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
             }
-            Text(
-                text = detailsLine,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = "Tap for full profile →",
-                style = MaterialTheme.typography.labelSmall,
-                color = accentColor,
-                fontWeight = FontWeight.SemiBold
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = detailsLine,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false).padding(end = 6.dp)
+                )
+                Text(
+                    text = "Profile →",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = vitalAccent,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1
+                )
+            }
         }
     }
 }
 
-private fun computeGenerationLevels(
-    persons: List<Person>,
-    relationships: List<Relationship>,
-    referencePersonId: String?,
-): Map<String, Int> {
-    val levels = mutableMapOf<String, Int>()
-    val startId = referencePersonId ?: persons.firstOrNull()?.id ?: return levels
-    levels[startId] = 0
-    val queue = ArrayDeque<String>().apply { add(startId) }
-    while (queue.isNotEmpty()) {
-        val curr = queue.removeFirst()
-        val lvl = levels[curr] ?: 0
-        relationships.forEach { rel ->
-            when (rel.typeEnum) {
-                RelationshipType.PARENT_CHILD -> {
-                    if (rel.personAId == curr && rel.personBId !in levels) {
-                        levels[rel.personBId] = lvl + 1
-                        queue.add(rel.personBId)
-                    } else if (rel.personBId == curr && rel.personAId !in levels) {
-                        levels[rel.personAId] = lvl - 1
-                        queue.add(rel.personAId)
+private fun relsTitleOrDefault(relations: List<ResolvedRelation>): String =
+    relations.firstOrNull()?.displayTitle ?: "Relative"
+
+private fun formatBlockSelectionLabel(
+    selection: BlockLinkSelection,
+    displayNameByPersonId: Map<String, String>,
+): String {
+    val preferred = selection.preferredPersonId?.let { pid ->
+        selection.unit.members.firstOrNull { it.id == pid }
+    }
+    if (preferred != null && selection.unit is FamilyDisplayUnit.Single) {
+        return PersonNameDisambiguator.displayName(preferred, displayNameByPersonId)
+    }
+    return when (val u = selection.unit) {
+        is FamilyDisplayUnit.Single -> PersonNameDisambiguator.displayName(u.person, displayNameByPersonId)
+        is FamilyDisplayUnit.FamilyBlock -> {
+            val headB = u.headPartnerB
+            if (headB != null) PersonNameDisambiguator.formatCoupleTitle(u.headPartnerA, headB, displayNameByPersonId)
+            else "${PersonNameDisambiguator.displayName(u.headPartnerA, displayNameByPersonId)}'s Family"
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun LinkTwoBlocksDialog(
+    sourceSelection: BlockLinkSelection,
+    targetSelection: BlockLinkSelection?,
+    displayUnits: List<FamilyDisplayUnit>,
+    allPersons: List<Person>,
+    displayNameByPersonId: Map<String, String>,
+    onDismiss: () -> Unit,
+    onConfirmLink: (
+        personAId: String,
+        personBId: String,
+        type: RelationshipType,
+        biologicalStatus: BiologicalStatus,
+        partnershipStatus: PartnershipStatus,
+        startDate: String,
+        customForwardLabel: String,
+        customInverseLabel: String,
+        symmetric: Boolean,
+        colorToken: EdgeColorToken,
+        lineStyle: EdgeLineStyle,
+        notes: String,
+    ) -> Unit,
+) {
+    val sourceMembers = sourceSelection.unit.members
+    var personAId by remember(sourceSelection) {
+        mutableStateOf(
+            sourceSelection.preferredPersonId?.takeIf { id -> sourceMembers.any { it.id == id } }
+                ?: sourceMembers.firstOrNull()?.id.orEmpty()
+        )
+    }
+
+    val initialTargetUnit = targetSelection?.unit ?: displayUnits.firstOrNull { it.unitId != sourceSelection.unit.unitId }
+    var selectedTargetUnitId by remember(targetSelection, displayUnits) {
+        mutableStateOf(initialTargetUnit?.unitId.orEmpty())
+    }
+    val selectedTargetUnit = displayUnits.firstOrNull { it.unitId == selectedTargetUnitId }
+    val targetCandidatePersons = remember(selectedTargetUnit, allPersons, personAId) {
+        (selectedTargetUnit?.members ?: allPersons).filter { it.id != personAId }
+    }
+    var personBId by remember(selectedTargetUnitId, targetSelection) {
+        mutableStateOf(
+            targetSelection?.preferredPersonId?.takeIf { id -> id != personAId }
+                ?: targetCandidatePersons.firstOrNull()?.id.orEmpty()
+        )
+    }
+    var expTargetBlock by remember { mutableStateOf(false) }
+
+    var relType by remember { mutableStateOf(RelationshipType.PARTNERSHIP) }
+    var parentIsA by remember { mutableStateOf(true) }
+    var bioStatus by remember { mutableStateOf(BiologicalStatus.BIOLOGICAL) }
+    var partnershipStatus by remember { mutableStateOf(PartnershipStatus.MARRIED) }
+    var forwardLabel by remember { mutableStateOf("") }
+    var inverseLabel by remember { mutableStateOf("") }
+    var symmetric by remember { mutableStateOf(false) }
+    var colorToken by remember { mutableStateOf(EdgeColorToken.PURPLE) }
+    var lineStyle by remember { mutableStateOf(EdgeLineStyle.SOLID) }
+    var startDate by remember { mutableStateOf("") }
+    var notes by remember { mutableStateOf("") }
+
+    val personMap = remember(allPersons) { allPersons.associateBy { it.id } }
+    val personA = personMap[personAId]
+    val personB = personMap[personBId]
+
+    val previewNames = remember(personA, personB, relType, parentIsA, bioStatus, partnershipStatus, forwardLabel, inverseLabel, symmetric) {
+        if (personA == null || personB == null) {
+            "Select two people to preview relation names"
+        } else {
+            val bioMod = when (bioStatus) {
+                BiologicalStatus.ADOPTIVE -> "Adoptive "
+                BiologicalStatus.STEP -> "Step-"
+                BiologicalStatus.FOSTER -> "Foster "
+                else -> ""
+            }
+            when (relType) {
+                RelationshipType.PARTNERSHIP -> {
+                    val pPref = when (partnershipStatus) {
+                        PartnershipStatus.DIVORCED -> "Former "
+                        PartnershipStatus.SEPARATED -> "Separated "
+                        PartnershipStatus.WIDOWED -> "Late "
+                        else -> ""
                     }
+                    val aRole = pPref + when (personB.genderEnum) {
+                        Gender.FEMALE -> "Wife"
+                        Gender.MALE -> "Husband"
+                        else -> "Spouse"
+                    }
+                    val bRole = pPref + when (personA.genderEnum) {
+                        Gender.FEMALE -> "Wife"
+                        Gender.MALE -> "Husband"
+                        else -> "Spouse"
+                    }
+                    "${personA.fullName} → ${personB.fullName}: $aRole • ${personB.fullName} → ${personA.fullName}: $bRole"
                 }
-                RelationshipType.PARTNERSHIP, RelationshipType.SIBLING_FALLBACK, RelationshipType.CUSTOM, RelationshipType.GUARDIANSHIP -> {
-                    if (rel.personAId == curr && rel.personBId !in levels) {
-                        levels[rel.personBId] = lvl
-                        queue.add(rel.personBId)
-                    } else if (rel.personBId == curr && rel.personAId !in levels) {
-                        levels[rel.personAId] = lvl
-                        queue.add(rel.personAId)
+                RelationshipType.PARENT_CHILD -> {
+                    val parent = if (parentIsA) personA else personB
+                    val child = if (parentIsA) personB else personA
+                    val childLabel = bioMod + when (child.genderEnum) {
+                        Gender.FEMALE -> "Daughter"
+                        Gender.MALE -> "Son"
+                        else -> "Child"
                     }
+                    val parentLabel = bioMod + when (parent.genderEnum) {
+                        Gender.FEMALE -> "Mother"
+                        Gender.MALE -> "Father"
+                        else -> "Parent"
+                    }
+                    "${parent.fullName} → ${child.fullName}: $childLabel • ${child.fullName} → ${parent.fullName}: $parentLabel"
+                }
+                RelationshipType.SIBLING_FALLBACK -> {
+                    val sMod = if (bioStatus == BiologicalStatus.STEP) "Step-" else ""
+                    val bLabel = sMod + when (personB.genderEnum) {
+                        Gender.FEMALE -> "Sister"
+                        Gender.MALE -> "Brother"
+                        else -> "Sibling"
+                    }
+                    val aLabel = sMod + when (personA.genderEnum) {
+                        Gender.FEMALE -> "Sister"
+                        Gender.MALE -> "Brother"
+                        else -> "Sibling"
+                    }
+                    "${personA.fullName} → ${personB.fullName}: $bLabel • ${personB.fullName} → ${personA.fullName}: $aLabel"
+                }
+                RelationshipType.GUARDIANSHIP -> {
+                    val guardian = if (parentIsA) personA else personB
+                    val ward = if (parentIsA) personB else personA
+                    val wLbl = when (ward.genderEnum) {
+                        Gender.FEMALE -> "Female Ward"
+                        Gender.MALE -> "Male Ward"
+                        else -> "Ward"
+                    }
+                    val gLbl = when (guardian.genderEnum) {
+                        Gender.FEMALE -> "Female Guardian"
+                        Gender.MALE -> "Male Guardian"
+                        else -> "Guardian"
+                    }
+                    "${guardian.fullName} → ${ward.fullName}: $wLbl • ${ward.fullName} → ${guardian.fullName}: $gLbl"
+                }
+                RelationshipType.CUSTOM -> {
+                    val fwd = forwardLabel.trim().ifBlank { "Custom Relation" }
+                    val inv = if (symmetric) fwd else inverseLabel.trim().ifBlank { fwd }
+                    "${personA.fullName} → ${personB.fullName}: $fwd • ${personB.fullName} → ${personA.fullName}: $inv"
                 }
             }
         }
     }
-    persons.forEach { if (it.id !in levels) levels[it.id] = 0 }
-    return levels
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Link Two Blocks") },
+        text = {
+            LazyColumn(
+                modifier = Modifier.height(430.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                // Block 1 section
+                item {
+                    Text(
+                        text = "Block 1 (${formatBlockSelectionLabel(sourceSelection, displayNameByPersonId)}):",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        sourceMembers.forEach { m ->
+                            FilterChip(
+                                selected = personAId == m.id,
+                                onClick = {
+                                    personAId = m.id
+                                    if (personBId == m.id) {
+                                        personBId = targetCandidatePersons.firstOrNull { it.id != m.id }?.id.orEmpty()
+                                    }
+                                },
+                                label = { Text(PersonNameDisambiguator.displayName(m, displayNameByPersonId)) }
+                            )
+                        }
+                    }
+                }
+
+                // Block 2 section
+                item {
+                    Text(
+                        text = "Block 2 (Target):",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    val targetUnits = displayUnits.filter { it.unitId != sourceSelection.unit.unitId || it.members.size > 1 }
+                    ExposedDropdownMenuBox(
+                        expanded = expTargetBlock,
+                        onExpandedChange = { expTargetBlock = it }
+                    ) {
+                        val currentUnitLabel = selectedTargetUnit?.let {
+                            formatBlockSelectionLabel(BlockLinkSelection(it), displayNameByPersonId)
+                        } ?: "Select Block 2"
+                        OutlinedTextField(
+                            value = currentUnitLabel,
+                            onValueChange = {},
+                            readOnly = true,
+                            label = { Text("Target Block") },
+                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expTargetBlock) },
+                            modifier = Modifier
+                                .menuAnchor()
+                                .fillMaxWidth()
+                                .testTag("link_target_block_dropdown")
+                        )
+                        ExposedDropdownMenu(expanded = expTargetBlock, onDismissRequest = { expTargetBlock = false }) {
+                            targetUnits.forEach { u ->
+                                DropdownMenuItem(
+                                    text = { Text(formatBlockSelectionLabel(BlockLinkSelection(u), displayNameByPersonId)) },
+                                    onClick = {
+                                        selectedTargetUnitId = u.unitId
+                                        personBId = u.members.firstOrNull { it.id != personAId }?.id.orEmpty()
+                                        expTargetBlock = false
+                                    }
+                                )
+                            }
+                        }
+                    }
+                    if (targetCandidatePersons.isNotEmpty()) {
+                        Spacer(Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            targetCandidatePersons.forEach { m ->
+                                FilterChip(
+                                    selected = personBId == m.id,
+                                    onClick = { personBId = m.id },
+                                    label = { Text(PersonNameDisambiguator.displayName(m, displayNameByPersonId)) }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Link / Relation option selector
+                item {
+                    Text("Relationship Option:", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(4.dp))
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf(
+                            RelationshipType.PARTNERSHIP to "Marriage / Spouse",
+                            RelationshipType.PARENT_CHILD to "Parent → Child",
+                            RelationshipType.SIBLING_FALLBACK to "Sibling",
+                            RelationshipType.GUARDIANSHIP to "Guardian / Ward",
+                            RelationshipType.CUSTOM to "Custom Name"
+                        ).forEach { (rt, label) ->
+                            FilterChip(
+                                selected = relType == rt,
+                                onClick = { relType = rt },
+                                label = { Text(label) },
+                                modifier = Modifier.testTag("link_option_${rt.name}")
+                            )
+                        }
+                    }
+                }
+
+                // Direction swap for directional relations
+                if (relType == RelationshipType.PARENT_CHILD || relType == RelationshipType.GUARDIANSHIP) {
+                    item {
+                        val nameA = personA?.fullName ?: "Person A"
+                        val nameB = personB?.fullName ?: "Person B"
+                        val roleWord = if (relType == RelationshipType.PARENT_CHILD) "Parent" else "Guardian"
+                        OutlinedButton(
+                            onClick = { parentIsA = !parentIsA },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Filled.SwapHoriz, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                if (parentIsA) "$nameA is $roleWord of $nameB (Tap to swap)"
+                                else "$nameB is $roleWord of $nameA (Tap to swap)",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+
+                if (relType == RelationshipType.PARTNERSHIP) {
+                    item {
+                        Text("Relation Status:", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            PartnershipStatus.entries.filter { it != PartnershipStatus.NONE }.forEach { ps ->
+                                FilterChip(
+                                    selected = partnershipStatus == ps,
+                                    onClick = { partnershipStatus = ps },
+                                    label = { Text(ps.displayLabel) }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (relType == RelationshipType.PARENT_CHILD || relType == RelationshipType.SIBLING_FALLBACK) {
+                    item {
+                        Text("Biological / Legal Status:", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            BiologicalStatus.entries.forEach { b ->
+                                FilterChip(
+                                    selected = bioStatus == b,
+                                    onClick = { bioStatus = b },
+                                    label = { Text(b.displayLabel) }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (relType == RelationshipType.CUSTOM) {
+                    item {
+                        OutlinedTextField(
+                            value = forwardLabel,
+                            onValueChange = { forwardLabel = it },
+                            label = { Text("Relation Name (A → B) *") },
+                            placeholder = { Text("e.g. Godfather, Mentor, Cousin-in-Law") },
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("link_custom_forward_input")
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Same name both ways", style = MaterialTheme.typography.bodySmall)
+                            Switch(checked = symmetric, onCheckedChange = { symmetric = it })
+                        }
+                        if (!symmetric) {
+                            OutlinedTextField(
+                                value = inverseLabel,
+                                onValueChange = { inverseLabel = it },
+                                label = { Text("Reverse Name (B → A)") },
+                                placeholder = { Text("e.g. Godchild, Mentee") },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("link_custom_inverse_input")
+                            )
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            EdgeColorToken.entries.forEach { ct ->
+                                Box(
+                                    modifier = Modifier
+                                        .size(28.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(ct.hex))
+                                        .border(
+                                            width = if (colorToken == ct) 2.5.dp else 1.dp,
+                                            color = if (colorToken == ct) MaterialTheme.colorScheme.onSurface else Color.Transparent,
+                                            shape = CircleShape
+                                        )
+                                        .clickable { colorToken = ct }
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            EdgeLineStyle.entries.forEach { ls ->
+                                FilterChip(
+                                    selected = lineStyle == ls,
+                                    onClick = { lineStyle = ls },
+                                    label = { Text(ls.displayLabel) }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Live Relation Name Preview
+                item {
+                    Surface(
+                        color = HeritageNavy.copy(alpha = 0.07f),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, HeritageNavy.copy(alpha = 0.25f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Text(
+                                text = "Relation Name Preview:",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = HeritageNavy
+                            )
+                            Text(
+                                text = previewNames,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
+
+                item {
+                    OutlinedTextField(
+                        value = startDate,
+                        onValueChange = { startDate = it },
+                        label = { Text("Date / Year (optional)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    OutlinedTextField(
+                        value = notes,
+                        onValueChange = { notes = it },
+                        label = { Text("Notes / Details (optional)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            val isValid = personAId.isNotBlank() &&
+                personBId.isNotBlank() &&
+                personAId != personBId &&
+                (relType != RelationshipType.CUSTOM || forwardLabel.isNotBlank())
+            Button(
+                enabled = isValid,
+                onClick = {
+                    val effectiveA = if ((relType == RelationshipType.PARENT_CHILD || relType == RelationshipType.GUARDIANSHIP) && !parentIsA) {
+                        personBId
+                    } else {
+                        personAId
+                    }
+                    val effectiveB = if (effectiveA == personAId) personBId else personAId
+                    onConfirmLink(
+                        effectiveA,
+                        effectiveB,
+                        relType,
+                        if (relType == RelationshipType.CUSTOM) BiologicalStatus.SOCIAL else bioStatus,
+                        if (relType == RelationshipType.PARTNERSHIP) partnershipStatus else PartnershipStatus.NONE,
+                        startDate.trim(),
+                        forwardLabel.trim(),
+                        if (symmetric) forwardLabel.trim() else inverseLabel.trim().ifBlank { forwardLabel.trim() },
+                        symmetric,
+                        colorToken,
+                        lineStyle,
+                        notes.trim()
+                    )
+                },
+                modifier = Modifier.testTag("confirm_link_blocks_button")
+            ) {
+                Text("Create Link")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
 }

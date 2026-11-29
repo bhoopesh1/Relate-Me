@@ -3,6 +3,8 @@ package com.example
 import com.example.domain.engine.CoupleGroupingHelper
 import com.example.domain.engine.FamilyBlockKind
 import com.example.domain.engine.FamilyDisplayUnit
+import com.example.domain.engine.GraphOverlapHelper
+import com.example.domain.engine.UnitWorldBounds
 import com.example.domain.model.PartnershipStatus
 import com.example.domain.model.Person
 import com.example.domain.model.Relationship
@@ -238,5 +240,111 @@ class CoupleGroupingTest {
             .first { it.contains(otherMother.id) }
         assertEquals(FamilyBlockKind.SINGLE_PARENT_FAMILY, otherMotherBlock.blockKind)
         assertEquals(listOf(halfChildFromOtherFamily.id), otherMotherBlock.unmarriedDependents.map { it.id })
+    }
+
+    @Test
+    fun `opening a family block pushes overlapping neighboring blocks away without moving pinned block`() {
+        val openedCenter = UnitWorldBounds(
+            unitId = "block_center",
+            centerX = 500f,
+            centerY = 500f,
+            relMinX = -300f,
+            relMaxX = 300f,
+            relMinY = -220f,
+            relMaxY = 220f
+        )
+        val rightNeighbor = UnitWorldBounds(
+            unitId = "neighbor_right",
+            centerX = 760f,
+            centerY = 500f,
+            relMinX = -150f,
+            relMaxX = 150f,
+            relMinY = -70f,
+            relMaxY = 70f
+        )
+        val bottomNeighbor = UnitWorldBounds(
+            unitId = "neighbor_bottom",
+            centerX = 500f,
+            centerY = 740f,
+            relMinX = -150f,
+            relMaxX = 150f,
+            relMinY = -70f,
+            relMaxY = 70f
+        )
+
+        val units = listOf(openedCenter, rightNeighbor, bottomNeighbor)
+        assertTrue(
+            GraphOverlapHelper.hasAnyOverlap(
+                units = units,
+                positions = units.associate { it.unitId to (it.centerX to it.centerY) },
+                minGapPx = 30f
+            )
+        )
+
+        val resolved = GraphOverlapHelper.resolveOverlaps(
+            units = units,
+            pinnedUnitId = openedCenter.unitId,
+            minGapPx = 30f
+        )
+
+        // Pinned center block stayed fixed
+        assertEquals(500f, resolved.getValue(openedCenter.unitId).first, 0.01f)
+        assertEquals(500f, resolved.getValue(openedCenter.unitId).second, 0.01f)
+
+        // Neighboring blocks were pushed away cleanly with zero overlap remaining
+        assertTrue(resolved.getValue(rightNeighbor.unitId).first > rightNeighbor.centerX)
+        assertTrue(resolved.getValue(bottomNeighbor.unitId).second > bottomNeighbor.centerY)
+        assertFalse(GraphOverlapHelper.hasAnyOverlap(units, resolved, minGapPx = 30f))
+    }
+
+    @Test
+    fun `multiple open family blocks resolve chain collisions cleanly`() {
+        val blocks = listOf(
+            UnitWorldBounds("b1", 400f, 400f, -260f, 260f, -200f, 200f),
+            UnitWorldBounds("b2", 600f, 410f, -260f, 260f, -200f, 200f),
+            UnitWorldBounds("b3", 950f, 420f, -150f, 150f, -90f, 90f),
+            UnitWorldBounds("b4", 410f, 650f, -180f, 180f, -90f, 90f)
+        )
+
+        val resolved = GraphOverlapHelper.resolveOverlaps(
+            units = blocks,
+            pinnedUnitId = "b2",
+            minGapPx = 28f
+        )
+
+        assertFalse(GraphOverlapHelper.hasAnyOverlap(blocks, resolved, minGapPx = 28f))
+    }
+
+    @Test
+    fun `children inside family block sort by birthOrderRank and nextSuggestedChildOrder increments`() {
+        val father = Person(id = "f1", fullName = "Ramesh")
+        val mother = Person(id = "m1", fullName = "Lakshmi")
+        val secondChild = Person(id = "c2", fullName = "Kiran", birthOrderRank = 2L)
+        val thirdChild = Person(id = "c3", fullName = "Sneha", birthOrderRank = 3L)
+        val firstChild = Person(id = "c1", fullName = "Asha", birthOrderRank = 1L)
+
+        val rels = listOf(
+            Relationship(
+                id = "mar",
+                personAId = father.id,
+                personBId = mother.id,
+                relationshipType = RelationshipType.PARTNERSHIP.name,
+                partnershipStatus = PartnershipStatus.MARRIED.name
+            ),
+            Relationship(id = "pc2", personAId = father.id, personBId = secondChild.id, relationshipType = RelationshipType.PARENT_CHILD.name),
+            Relationship(id = "pc3", personAId = father.id, personBId = thirdChild.id, relationshipType = RelationshipType.PARENT_CHILD.name),
+            Relationship(id = "pc1", personAId = father.id, personBId = firstChild.id, relationshipType = RelationshipType.PARENT_CHILD.name)
+        )
+
+        val persons = listOf(father, mother, secondChild, thirdChild, firstChild)
+        val units = CoupleGroupingHelper.buildDisplayUnits(persons, rels, referencePersonId = father.id)
+        val block = units.single() as FamilyDisplayUnit.FamilyBlock
+
+        assertEquals(listOf("c1", "c2", "c3"), block.unmarriedDependents.map { it.id })
+        assertEquals(4L, CoupleGroupingHelper.nextSuggestedChildOrder(father.id, "CHILD_OF", persons, rels))
+        assertEquals("1st Child", CoupleGroupingHelper.formatOrdinalChildOrder(1L))
+        assertEquals("2nd Child", CoupleGroupingHelper.formatOrdinalChildOrder(2L))
+        assertEquals("3rd Child", CoupleGroupingHelper.formatOrdinalChildOrder(3L))
+        assertEquals("4th Child", CoupleGroupingHelper.formatOrdinalChildOrder(4L))
     }
 }

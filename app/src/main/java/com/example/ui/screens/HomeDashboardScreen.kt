@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Cake
 import androidx.compose.material.icons.filled.Diversity3
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Search
@@ -38,6 +39,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -56,6 +58,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.domain.engine.CoupleGroupingHelper
 import com.example.domain.engine.FamilyDisplayUnit
+import com.example.domain.engine.PersonNameDisambiguator
 import com.example.domain.i18n.LanguageRegistry
 import com.example.domain.model.FamilyTree
 import com.example.ui.components.FamilyBlockSummaryCard
@@ -70,6 +73,8 @@ fun HomeDashboardScreen(
     includeHiddenForSelf: Boolean,
     onSwitchTree: (String) -> Unit,
     onCreateTreeClick: () -> Unit,
+    onEditFamilySpaceClick: () -> Unit = {},
+    onEditTreeClick: (FamilyTree) -> Unit = {},
     onSwitchReferencePerson: (String) -> Unit,
     onToggleGuestPrivacy: (Boolean) -> Unit,
     onAddRelativeClick: () -> Unit,
@@ -116,12 +121,29 @@ fun HomeDashboardScreen(
                             verticalAlignment = Alignment.Top
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = data.space.spaceName,
-                                    style = MaterialTheme.typography.headlineSmall,
-                                    color = MaterialTheme.colorScheme.onPrimary,
-                                    fontWeight = FontWeight.Bold
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = data.space.spaceName,
+                                        style = MaterialTheme.typography.headlineSmall,
+                                        color = MaterialTheme.colorScheme.onPrimary,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    IconButton(
+                                        onClick = onEditFamilySpaceClick,
+                                        modifier = Modifier.testTag("edit_family_space_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Edit,
+                                            contentDescription = "Edit family information",
+                                            tint = MaterialTheme.colorScheme.onPrimary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
                                 Text(
                                     text = "Every Relationship Has a Name • ${LanguageRegistry.byCode(primaryLang).nativeName} & ${LanguageRegistry.byCode(secondaryLang).nativeName}",
                                     style = MaterialTheme.typography.bodySmall,
@@ -177,7 +199,9 @@ fun HomeDashboardScreen(
                                             color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.78f)
                                         )
                                         Text(
-                                            text = data.referencePerson?.fullName ?: "Select Reference Person",
+                                            text = data.referencePerson?.let {
+                                                PersonNameDisambiguator.displayName(it, data.displayNameByPersonId)
+                                            } ?: "Select Reference Person",
                                             style = MaterialTheme.typography.titleSmall,
                                             fontWeight = FontWeight.SemiBold,
                                             color = MaterialTheme.colorScheme.onPrimary
@@ -196,7 +220,7 @@ fun HomeDashboardScreen(
                             ) {
                                 data.persons.forEach { person ->
                                     DropdownMenuItem(
-                                        text = { Text(person.fullName) },
+                                        text = { Text(PersonNameDisambiguator.displayName(person, data.displayNameByPersonId)) },
                                         onClick = {
                                             refMenuExpanded = false
                                             onSwitchReferencePerson(person.id)
@@ -384,7 +408,8 @@ fun HomeDashboardScreen(
                             TreeSwitcherCard(
                                 tree = tree,
                                 isSelected = tree.id == data.activeTree?.id,
-                                onClick = { onSwitchTree(tree.id) }
+                                onClick = { onSwitchTree(tree.id) },
+                                onEditClick = { onEditTreeClick(tree) }
                             )
                         }
                     }
@@ -468,6 +493,7 @@ fun HomeDashboardScreen(
                             relations = rels,
                             callingPairs = calling,
                             branchNames = branches,
+                            displayNameByPersonId = data.displayNameByPersonId,
                             onClick = { onOpenPersonClick(person.id) }
                         )
                     }
@@ -483,6 +509,7 @@ fun HomeDashboardScreen(
                             branchNamesForPerson = { pid ->
                                 data.trees.filter { !it.archived && pid in it.personIds }.map { it.treeName }
                             },
+                            displayNameByPersonId = data.displayNameByPersonId,
                             onToggleSplit = {
                                 splitUnitIds = if (unitId in splitUnitIds) {
                                     splitUnitIds - unitId
@@ -572,6 +599,7 @@ private fun TreeSwitcherCard(
     tree: FamilyTree,
     isSelected: Boolean,
     onClick: () -> Unit,
+    onEditClick: () -> Unit,
 ) {
     Card(
         shape = RoundedCornerShape(16.dp),
@@ -583,7 +611,7 @@ private fun TreeSwitcherCard(
             color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
         ),
         modifier = Modifier
-            .width(210.dp)
+            .width(220.dp)
             .testTag("tree_card_${tree.id}")
             .clickable(onClick = onClick)
     ) {
@@ -592,20 +620,35 @@ private fun TreeSwitcherCard(
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        Icons.Filled.AccountTree,
+                        contentDescription = null,
+                        tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = tree.branchCategory,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.secondary,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
                 Icon(
-                    Icons.Filled.AccountTree,
-                    contentDescription = null,
-                    tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary,
-                    modifier = Modifier.size(18.dp)
-                )
-                Text(
-                    text = tree.branchCategory,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.secondary,
-                    fontWeight = FontWeight.Bold
+                    imageVector = Icons.Filled.Edit,
+                    contentDescription = "Edit ${tree.treeName} details",
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier
+                        .size(18.dp)
+                        .testTag("home_edit_tree_${tree.id}")
+                        .clickable(onClick = onEditClick)
                 )
             }
             Text(
@@ -615,9 +658,18 @@ private fun TreeSwitcherCard(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+            if (tree.description.isNotBlank()) {
+                Text(
+                    text = tree.description,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
             Text(
                 text = "${tree.personIds.size} linked members",
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }

@@ -549,7 +549,42 @@ class FamilyRepository(private val context: Context) {
         awaitClose { registration.remove() }
     }
 
-    // --- Multiple Family Trees Management ---
+    // --- Family Space & Multiple Family Trees Management ---
+
+    suspend fun updateFamilySpace(
+        space: FamilySpace,
+        uid: String,
+        spaceName: String,
+        selfPersonId: String,
+    ): Result<FamilySpace> {
+        val cleanedName = spaceName.trim().take(120)
+        if (cleanedName.isBlank()) {
+            return Result.failure(IllegalArgumentException("Family space name cannot be empty."))
+        }
+        val updated = space.copy(
+            spaceName = cleanedName,
+            selfPersonId = selfPersonId.trim()
+        )
+        dao.upsertSpaces(listOf(CachedSpaceEntity.fromDomain(updated)))
+        if (isGuestUid(uid)) {
+            return Result.success(updated)
+        }
+        return try {
+            db.collection("spaces").document(space.id).update(
+                mapOf(
+                    "spaceName" to updated.spaceName,
+                    "selfPersonId" to updated.selfPersonId,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(updated)
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            queueIfOffline(e, space.id, "spaces", space.id, "UPSERT", "Update space ${updated.spaceName}", 1L)
+            handleFirestoreError(e, OperationType.UPDATE, "spaces/${space.id}")
+            Result.failure(e)
+        }
+    }
 
     suspend fun createFamilyTree(
         space: FamilySpace,
@@ -1051,6 +1086,92 @@ class FamilyRepository(private val context: Context) {
             val primary = toCreate.first()
             queueIfOffline(e, space.id, "relationships", primary.id, "UPSERT", "Add relationship ${type.displayLabel}", 1L)
             handleFirestoreError(e, OperationType.CREATE, "spaces/${space.id}/relationships/${primary.id}")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateRelationship(
+        spaceId: String,
+        uid: String,
+        existingRelationships: List<Relationship>,
+        relationship: Relationship,
+    ): Result<Relationship> {
+        if (relationship.personAId == relationship.personBId) {
+            return Result.failure(IllegalArgumentException("Cannot link a person to themselves."))
+        }
+        val otherEdges = existingRelationships.filterNot { it.id == relationship.id }
+        if (relationship.typeEnum == RelationshipType.PARENT_CHILD &&
+            RelationshipGraphEngine.wouldCreateParentCycle(otherEdges, relationship.personAId, relationship.personBId)
+        ) {
+            return Result.failure(IllegalArgumentException("This parent-child link would create an ancestor cycle."))
+        }
+
+        val normalized = relationship.copy(
+            startDate = relationship.startDate.trim().take(32),
+            endDate = relationship.endDate.trim().take(32),
+            customForwardLabel = relationship.customForwardLabel.trim().take(100),
+            customInverseLabel = if (relationship.symmetric) {
+                relationship.customForwardLabel.trim().take(100)
+            } else {
+                relationship.customInverseLabel.trim().take(100)
+            },
+            customCategory = relationship.customCategory.trim().take(64),
+            notes = relationship.notes.trim().take(1000),
+            updatedBy = uid
+        )
+
+        if (isGuestUid(uid)) {
+            val stored = normalized.copy(version = normalized.version + 1L)
+            dao.upsertRelationships(listOf(CachedRelationshipEntity.fromDomain(stored)))
+            return Result.success(stored)
+        }
+
+        return try {
+            val docRef = db.collection("spaces").document(spaceId)
+                .collection("relationships").document(normalized.id)
+            val remoteSnap = docRef.get().await()
+            val remoteVer = remoteSnap.getLong("version") ?: normalized.version
+            if (remoteVer > normalized.version) {
+                dao.upsertConflict(
+                    SyncConflictEntity(
+                        id = "conf_${UUID.randomUUID().toString().take(8)}",
+                        spaceId = spaceId,
+                        entityType = "Relationship",
+                        entityId = normalized.id,
+                        entityTitle = normalized.typeEnum.displayLabel,
+                        localSummary = "Local edit to relationship details",
+                        remoteSummary = "Remote version $remoteVer updated by collaborator",
+                        baseVersion = normalized.version,
+                        remoteVersion = remoteVer,
+                        detectedAtMillis = System.currentTimeMillis()
+                    )
+                )
+            }
+            val nextVersion = maxOf(normalized.version, remoteVer) + 1L
+            docRef.update(
+                mapOf(
+                    "relationshipType" to normalized.relationshipType,
+                    "biologicalStatus" to normalized.biologicalStatus,
+                    "partnershipStatus" to normalized.partnershipStatus,
+                    "startDate" to normalized.startDate,
+                    "endDate" to normalized.endDate,
+                    "customForwardLabel" to normalized.customForwardLabel,
+                    "customInverseLabel" to normalized.customInverseLabel,
+                    "symmetric" to normalized.symmetric,
+                    "customCategory" to normalized.customCategory,
+                    "customColorToken" to normalized.customColorToken,
+                    "customLineStyle" to normalized.customLineStyle,
+                    "notes" to normalized.notes,
+                    "version" to nextVersion,
+                    "updatedBy" to uid,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(normalized.copy(version = nextVersion))
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            queueIfOffline(e, spaceId, "relationships", normalized.id, "UPSERT", "Update relationship ${normalized.id}", normalized.version)
+            handleFirestoreError(e, OperationType.UPDATE, "spaces/$spaceId/relationships/${normalized.id}")
             Result.failure(e)
         }
     }

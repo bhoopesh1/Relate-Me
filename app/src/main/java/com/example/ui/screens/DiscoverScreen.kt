@@ -21,13 +21,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Translate
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
-import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenuItem
@@ -43,7 +43,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -58,9 +57,12 @@ import com.example.domain.engine.PersonNameDisambiguator
 import com.example.domain.engine.RelationshipGraphEngine
 import com.example.domain.engine.TreeConnectivityHelper
 import com.example.domain.i18n.CallingNameResolver
-import com.example.domain.i18n.LanguageRegistry
+import com.example.domain.i18n.TerminologyLayer
 import com.example.domain.model.CallingNameTargetType
 import com.example.domain.model.KinshipKey
+import com.example.domain.model.Relationship
+import com.example.domain.model.ResolvedRelation
+import com.example.ui.components.CustomizePairRelationDialog
 import com.example.ui.components.PersonSummaryCard
 import com.example.ui.components.RelationNameStackBlock
 import com.example.ui.components.VerificationBadge
@@ -80,6 +82,9 @@ fun DiscoverScreen(
     onOpenPerson: (String) -> Unit,
     onAddRelationBetween: (String, String) -> Unit,
     onSaveCustomCallingName: (CallingNameTargetType, String, String, String, String, String, String) -> Unit,
+    onDeleteCustomCallingName: (String) -> Unit = {},
+    onEditRelationship: (Relationship) -> Unit = {},
+    onSetNoDirectConnection: (String, String) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
 ) {
     var personAId by remember(data.referencePerson?.id, data.persons) {
@@ -92,27 +97,55 @@ fun DiscoverScreen(
     var expB by remember { mutableStateOf(false) }
 
     var smartQueryType by remember { mutableStateOf<String?>(null) }
-    var customCallingDialogTarget by remember { mutableStateOf<Pair<String, KinshipKey>?>(null) }
+    var customizingRelation by remember { mutableStateOf<ResolvedRelation?>(null) }
 
     val activeLanguages = remember(primaryLang, secondaryLang, comparisonLangs) {
         (listOf(primaryLang, secondaryLang) + comparisonLangs).distinct()
     }
+    val legacyScopeOwnerId = remember(data.space.selfPersonId, data.referencePerson?.id) {
+        data.space.selfPersonId.ifBlank { data.referencePerson?.id }
+    }
 
     val personA = data.persons.firstOrNull { it.id == personAId }
     val personB = data.persons.firstOrNull { it.id == personBId }
+    val personAName = personA?.let { PersonNameDisambiguator.displayName(it, data.displayNameByPersonId) }.orEmpty()
+    val personBName = personB?.let { PersonNameDisambiguator.displayName(it, data.displayNameByPersonId) }.orEmpty()
 
-    val resolvedRelationsAB = remember(personAId, personBId, data.persons, data.relationships, includeHiddenForSelf) {
+    val resolvedRelationsAB = remember(
+        personAId,
+        personBId,
+        data.persons,
+        data.relationships,
+        data.callingNames,
+        includeHiddenForSelf
+    ) {
         if (personAId.isBlank() || personBId.isBlank()) emptyList()
-        else RelationshipGraphEngine.findAllRelationships(
-            fromPersonId = personAId,
-            toPersonId = personBId,
-            allPersons = data.persons,
-            allRelationships = data.relationships,
-            includeHidden = includeHiddenForSelf
-        )
+        else {
+            val raw = RelationshipGraphEngine.findAllRelationships(
+                fromPersonId = personAId,
+                toPersonId = personBId,
+                allPersons = data.persons,
+                allRelationships = data.relationships,
+                includeHidden = includeHiddenForSelf
+            )
+            CallingNameResolver.applyCustomRelationshipTitles(
+                fromPersonId = personAId,
+                targetPersonId = personBId,
+                relations = raw,
+                customNames = data.callingNames
+            )
+        }
     }
 
-    val callingMatrixAB = remember(resolvedRelationsAB, personAId, personBId, data.persons, activeLanguages, regionCode, data.callingNames) {
+    val callingMatrixAB = remember(
+        resolvedRelationsAB,
+        personAId,
+        personBId,
+        activeLanguages,
+        regionCode,
+        data.callingNames,
+        legacyScopeOwnerId
+    ) {
         CallingNameResolver.resolveAllCallingNamesForPerson(
             relations = resolvedRelationsAB.filter { it.kinshipKey != KinshipKey.NO_VISIBLE_CONNECTION },
             personId = personBId,
@@ -120,7 +153,7 @@ fun DiscoverScreen(
             regionCode = regionCode,
             customNames = data.callingNames,
             fromPersonId = personAId,
-            personById = data.persons.associateBy { it.id }
+            legacyPersonScopeOwnerId = legacyScopeOwnerId
         )
     }
 
@@ -148,7 +181,9 @@ fun DiscoverScreen(
         data.relationsByPersonId,
         activeLanguages,
         regionCode,
-        data.displayNameByPersonId
+        data.displayNameByPersonId,
+        data.referencePerson?.id,
+        legacyScopeOwnerId
     ) {
         CallingNameResolver.searchPersonsMultilingual(
             query = searchQuery,
@@ -158,7 +193,9 @@ fun DiscoverScreen(
             relationsByPersonId = data.relationsByPersonId,
             activeLanguages = activeLanguages,
             regionCode = regionCode,
-            displayNameByPersonId = data.displayNameByPersonId
+            displayNameByPersonId = data.displayNameByPersonId,
+            referencePersonId = data.referencePerson?.id,
+            legacyPersonScopeOwnerId = legacyScopeOwnerId
         )
     }
 
@@ -170,7 +207,9 @@ fun DiscoverScreen(
         data.relationsByPersonId,
         activeLanguages,
         regionCode,
-        data.displayNameByPersonId
+        data.displayNameByPersonId,
+        data.referencePerson?.id,
+        legacyScopeOwnerId
     ) {
         CallingNameResolver.searchPersonsMultilingual(
             query = searchQuery,
@@ -180,7 +219,9 @@ fun DiscoverScreen(
             relationsByPersonId = data.relationsByPersonId,
             activeLanguages = activeLanguages,
             regionCode = regionCode,
-            displayNameByPersonId = data.displayNameByPersonId
+            displayNameByPersonId = data.displayNameByPersonId,
+            referencePersonId = data.referencePerson?.id,
+            legacyPersonScopeOwnerId = legacyScopeOwnerId
         )
     }
 
@@ -412,12 +453,27 @@ fun DiscoverScreen(
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold
                         )
+                        if (personAName.isNotBlank() && personBName.isNotBlank() && personAId != personBId) {
+                            Text(
+                                text = "How $personBName is related to $personAName",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
 
                         // Stack ALL relationship names & paths down below
                         RelationNameStackBlock(
                             relations = resolvedRelationsAB,
                             callingPairs = callingMatrixAB,
-                            compact = false
+                            compact = false,
+                            viewerName = personAName,
+                            targetName = personBName,
+                            onCustomizeRelation = if (personA != null && personB != null && personA.id != personB.id) {
+                                { rel -> customizingRelation = rel }
+                            } else null,
+                            onEditDirectLink = { relId ->
+                                data.relationships.firstOrNull { it.id == relId }?.let(onEditRelationship)
+                            }
                         )
 
                         if (personAId.isNotBlank() && personBId.isNotBlank() && personAId != personBId) {
@@ -431,14 +487,31 @@ fun DiscoverScreen(
                                 Spacer(Modifier.width(6.dp))
                                 Text("Add Another / Custom Relation Between Them")
                             }
+                            if (resolvedRelationsAB.any { it.kinshipKey != KinshipKey.NO_VISIBLE_CONNECTION }) {
+                                OutlinedButton(
+                                    onClick = { onSetNoDirectConnection(personAId, personBId) },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("discover_no_direct_connection_button")
+                                ) {
+                                    Icon(Icons.Filled.LinkOff, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Set No Direct Connection")
+                                }
+                            }
                         }
                     }
                 }
             }
 
-            // "How Do I Call Them?" Multilingual Matrix Card
-            if (callingMatrixAB.isNotEmpty() && personB != null) {
+            // "How [From] Calls [To]" Multilingual Matrix Card
+            if (callingMatrixAB.isNotEmpty() && personA != null && personB != null) {
                 item {
+                    val callingCardTitle = if (personA.id == data.referencePerson?.id) {
+                        "How You Call $personBName"
+                    } else {
+                        "How $personAName Calls $personBName"
+                    }
                     Card(
                         shape = RoundedCornerShape(18.dp),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -454,7 +527,7 @@ fun DiscoverScreen(
                             ) {
                                 Icon(Icons.Filled.Translate, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                                 Text(
-                                    text = "How Do I Call ${PersonNameDisambiguator.displayName(personB, data.displayNameByPersonId)}?",
+                                    text = callingCardTitle,
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold,
                                     modifier = Modifier.weight(1f)
@@ -479,12 +552,14 @@ fun DiscoverScreen(
                                             Text(
                                                 text = "As ${relIdx + 1}. ${rel.displayTitle}",
                                                 style = MaterialTheme.typography.titleSmall,
-                                                fontWeight = FontWeight.Bold
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier.weight(1f)
                                             )
                                             AssistChip(
-                                                onClick = { customCallingDialogTarget = personB.id to rel.kinshipKey },
+                                                onClick = { customizingRelation = rel },
                                                 label = { Text("Customize") },
-                                                leadingIcon = { Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(14.dp)) }
+                                                leadingIcon = { Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(14.dp)) },
+                                                modifier = Modifier.testTag("discover_customize_calling_${relIdx}")
                                             )
                                         }
 
@@ -513,7 +588,24 @@ fun DiscoverScreen(
                                                         )
                                                     }
                                                 }
-                                                VerificationBadge(resolved.verificationStatus)
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                ) {
+                                                    if (resolved.layer == TerminologyLayer.CUSTOM && !resolved.customEntryId.isNullOrBlank()) {
+                                                        IconButton(
+                                                            onClick = { onDeleteCustomCallingName(resolved.customEntryId) },
+                                                            modifier = Modifier.testTag("discover_reset_calling_${resolved.customEntryId}")
+                                                        ) {
+                                                            Icon(
+                                                                Icons.Filled.DeleteOutline,
+                                                                contentDescription = "Reset custom calling name",
+                                                                tint = MaterialTheme.colorScheme.error
+                                                            )
+                                                        }
+                                                    }
+                                                    VerificationBadge(resolved.verificationStatus)
+                                                }
                                             }
                                         }
                                     }
@@ -560,87 +652,28 @@ fun DiscoverScreen(
         }
     }
 
-    // Custom Calling Name Dialog
-    customCallingDialogTarget?.let { (targetPersonId, _) ->
-        var lang by remember { mutableStateOf(secondaryLang) }
-        var term by remember { mutableStateOf("") }
-        var translit by remember { mutableStateOf("") }
-        var pron by remember { mutableStateOf("") }
-        var tradition by remember { mutableStateOf("") }
-        var expLang by remember { mutableStateOf(false) }
-
-        AlertDialog(
-            onDismissRequest = { customCallingDialogTarget = null },
-            title = { Text("Set Custom Calling Name") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ExposedDropdownMenuBox(expanded = expLang, onExpandedChange = { expLang = it }) {
-                        OutlinedTextField(
-                            value = LanguageRegistry.byCode(lang).let { "${it.englishName} (${it.nativeName})" },
-                            onValueChange = {},
-                            readOnly = true,
-                            label = { Text("Language") },
-                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expLang) },
-                            modifier = Modifier.menuAnchor().fillMaxWidth()
-                        )
-                        ExposedDropdownMenu(expanded = expLang, onDismissRequest = { expLang = false }) {
-                            LanguageRegistry.allLanguages.forEach { l ->
-                                DropdownMenuItem(
-                                    text = { Text("${l.englishName} (${l.nativeName})") },
-                                    onClick = { lang = l.code; expLang = false }
-                                )
-                            }
-                        }
-                    }
-                    OutlinedTextField(
-                        value = term,
-                        onValueChange = { term = it },
-                        label = { Text("Preferred Calling Term (e.g. பெரியப்பா / Tauji)") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = translit,
-                        onValueChange = { translit = it },
-                        label = { Text("Transliteration (optional)") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = pron,
-                        onValueChange = { pron = it },
-                        label = { Text("Pronunciation Guide (optional)") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = tradition,
-                        onValueChange = { tradition = it },
-                        label = { Text("Family Tradition Note (optional)") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
+    // Per-pair Relationship Title & Calling Name Customization Dialog
+    val activeRelToCustomize = customizingRelation
+    if (activeRelToCustomize != null && personA != null && personB != null) {
+        val singleEdgeRel = if (activeRelToCustomize.steps.size == 1) {
+            data.relationships.firstOrNull { it.id == activeRelToCustomize.steps.first().relationshipId }
+        } else null
+        CustomizePairRelationDialog(
+            fromPerson = personA,
+            toPerson = personB,
+            relation = activeRelToCustomize,
+            fromName = personAName,
+            toName = personBName,
+            initialLang = secondaryLang,
+            customNames = data.callingNames,
+            onDismiss = { customizingRelation = null },
+            onSaveCustomLabel = onSaveCustomCallingName,
+            onDeleteCustomLabel = onDeleteCustomCallingName,
+            onEditDirectLink = singleEdgeRel?.let { edge ->
+                {
+                    customizingRelation = null
+                    onEditRelationship(edge)
                 }
-            },
-            confirmButton = {
-                Button(
-                    enabled = term.isNotBlank(),
-                    onClick = {
-                        onSaveCustomCallingName(
-                            CallingNameTargetType.PERSON,
-                            targetPersonId,
-                            lang,
-                            term,
-                            translit,
-                            pron,
-                            tradition
-                        )
-                        customCallingDialogTarget = null
-                    }
-                ) { Text("Save") }
-            },
-            dismissButton = {
-                TextButton(onClick = { customCallingDialogTarget = null }) { Text("Cancel") }
             }
         )
     }

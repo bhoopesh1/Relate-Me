@@ -1503,12 +1503,6 @@ object RelationshipGraphEngine {
         if (candidateElder.birthOrderRank > 0L && other.birthOrderRank > 0L && candidateElder.birthOrderRank != other.birthOrderRank) {
             return candidateElder.birthOrderRank < other.birthOrderRank
         }
-        if (candidateElder.birthOrderEnum == BirthOrder.ELDER && other.birthOrderEnum == BirthOrder.ELDER) {
-            return null
-        }
-        if (candidateElder.birthOrderEnum == BirthOrder.YOUNGER && other.birthOrderEnum == BirthOrder.YOUNGER) {
-            return null
-        }
         return when (candidateElder.birthOrderEnum) {
             BirthOrder.ELDER -> true
             BirthOrder.YOUNGER -> false

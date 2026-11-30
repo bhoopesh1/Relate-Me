@@ -39,6 +39,7 @@ import com.example.domain.model.ProposedGraphChanges
 import com.example.domain.model.Relationship
 import com.example.domain.model.RelationshipType
 import com.example.domain.model.ResolvedRelation
+import com.example.domain.model.SpaceHelper
 import com.example.domain.model.ThemeMode
 import com.example.domain.model.TreeViewMode
 import com.example.domain.model.UserProfile
@@ -53,16 +54,20 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.util.UUID
 
 data class WorkspaceData(
     val userProfile: UserProfile,
     val space: FamilySpace,
+    val spaces: List<FamilySpace> = emptyList(),
+    val isAlternateSpace: Boolean = false,
     val trees: List<FamilyTree>,
     val persons: List<Person>,
     val privateContacts: List<PersonPrivateContact>,
@@ -193,38 +198,57 @@ class RelateYouViewModel(application: Application) : AndroidViewModel(applicatio
                 err != null -> flowOf(UiState.Error(err))
                 loading || session == null -> flowOf(UiState.Loading)
                 else -> {
-                    val (profile, space) = session
+                    val (profile, defaultSpace) = session
                     val uid = profile.userId
-                    val coreFlow = combine(
-                        repo.observeTrees(space.id, uid),
-                        repo.observePersons(space.id, uid),
-                        repo.observePrivateContacts(space.id, uid),
-                        repo.observeRelationships(space.id, uid),
-                        repo.observeCustomTemplates(space.id, uid)
-                    ) { trees, persons, contacts, rels, templates ->
-                        CoreSlice(trees, persons, contacts, rels, templates)
-                    }
-
-                    val secondaryFlow = combine(
-                        repo.observeCallingNames(space.id, uid),
-                        repo.observeEvents(space.id, uid),
-                        repo.observeMemories(space.id, uid),
-                        repo.observeInvitations(uid),
-                        repo.observePendingMutations(),
-                        repo.observeConflicts()
-                    ) { args ->
-                        @Suppress("UNCHECKED_CAST")
-                        SecondarySlice(
-                            callingNames = args[0] as List<CustomCallingName>,
-                            events = args[1] as List<FamilyEvent>,
-                            memories = args[2] as List<FamilyMemory>,
-                            invitations = args[3] as List<Invitation>,
-                            pending = args[4] as List<PendingMutationEntity>,
-                            conflicts = args[5] as List<SyncConflictEntity>
+                    combine(
+                        repo.observeSpaces(uid),
+                        localPrefs.map { it.activeSpaceId }.distinctUntilChanged()
+                    ) { spacesList, prefSpaceId ->
+                        val merged = if (spacesList.any { it.id == defaultSpace.id }) {
+                            spacesList
+                        } else {
+                            listOf(defaultSpace) + spacesList
+                        }
+                        val sortedSpaces = SpaceHelper.sortSpaces(
+                            merged.distinctBy { it.id },
+                            profile.defaultSpaceId.ifBlank { defaultSpace.id }
                         )
-                    }
+                        val activeSpace = sortedSpaces.firstOrNull { it.id == prefSpaceId }
+                            ?: sortedSpaces.firstOrNull { it.id == defaultSpace.id }
+                            ?: sortedSpaces.firstOrNull { !SpaceHelper.isAlternateSpace(it) }
+                            ?: defaultSpace
+                        sortedSpaces to activeSpace
+                    }.distinctUntilChanged().flatMapLatest { (sortedSpaces, space) ->
+                        val coreFlow = combine(
+                            repo.observeTrees(space.id, uid),
+                            repo.observePersons(space.id, uid),
+                            repo.observePrivateContacts(space.id, uid),
+                            repo.observeRelationships(space.id, uid),
+                            repo.observeCustomTemplates(space.id, uid)
+                        ) { trees, persons, contacts, rels, templates ->
+                            CoreSlice(trees, persons, contacts, rels, templates)
+                        }
 
-                    combine(coreFlow, secondaryFlow, localPrefs, _treeViewMode) { core, sec, prefs, viewMode ->
+                        val secondaryFlow = combine(
+                            repo.observeCallingNames(space.id, uid),
+                            repo.observeEvents(space.id, uid),
+                            repo.observeMemories(space.id, uid),
+                            repo.observeInvitations(uid),
+                            repo.observePendingMutations(),
+                            repo.observeConflicts()
+                        ) { args ->
+                            @Suppress("UNCHECKED_CAST")
+                            SecondarySlice(
+                                callingNames = args[0] as List<CustomCallingName>,
+                                events = args[1] as List<FamilyEvent>,
+                                memories = args[2] as List<FamilyMemory>,
+                                invitations = args[3] as List<Invitation>,
+                                pending = args[4] as List<PendingMutationEntity>,
+                                conflicts = args[5] as List<SyncConflictEntity>
+                            )
+                        }
+
+                        combine(coreFlow, secondaryFlow, localPrefs, _treeViewMode) { core, sec, prefs, viewMode ->
                         val activeTrees = core.trees.sortedWith(compareBy<FamilyTree> { it.archived }.thenBy { it.treeName })
                         val activeTree = activeTrees.firstOrNull { it.id == prefs.activeTreeId }
                             ?: activeTrees.firstOrNull { !it.archived }
@@ -252,7 +276,9 @@ class RelateYouViewModel(application: Application) : AndroidViewModel(applicatio
                             addAll(prefs.comparisonLanguages)
                         }.distinct()
 
-                        val relationsByPerson = if (refPerson != null) {
+                        val legacyScopeOwnerId = space.selfPersonId.ifBlank { refPerson?.id }
+
+                        val rawRelationsByPerson = if (refPerson != null) {
                             RelationshipGraphEngine.findAllRelationshipsBatch(
                                 fromPersonId = refPerson.id,
                                 targetPersonIds = accessiblePersons.map { it.id },
@@ -262,7 +288,15 @@ class RelateYouViewModel(application: Application) : AndroidViewModel(applicatio
                             )
                         } else emptyMap()
 
-                        val personByIdMap = accessiblePersons.associateBy { it.id }
+                        val relationsByPerson = rawRelationsByPerson.mapValues { (personId, rels) ->
+                            CallingNameResolver.applyCustomRelationshipTitles(
+                                fromPersonId = refPerson?.id,
+                                targetPersonId = personId,
+                                relations = rels,
+                                customNames = sec.callingNames
+                            )
+                        }
+
                         val callingNamesByPerson = accessiblePersons.associate { person ->
                             val rels = relationsByPerson[person.id].orEmpty()
                             val resolved = CallingNameResolver.resolveAllCallingNamesForPerson(
@@ -272,7 +306,7 @@ class RelateYouViewModel(application: Application) : AndroidViewModel(applicatio
                                 regionCode = prefs.regionCode,
                                 customNames = sec.callingNames,
                                 fromPersonId = refPerson?.id,
-                                personById = personByIdMap
+                                legacyPersonScopeOwnerId = legacyScopeOwnerId
                             )
                             person.id to resolved
                         }
@@ -287,6 +321,8 @@ class RelateYouViewModel(application: Application) : AndroidViewModel(applicatio
                             WorkspaceData(
                                 userProfile = profile,
                                 space = space,
+                                spaces = sortedSpaces,
+                                isAlternateSpace = SpaceHelper.isAlternateSpace(space),
                                 trees = activeTrees,
                                 persons = accessiblePersons,
                                 privateContacts = core.privateContacts,
@@ -307,11 +343,12 @@ class RelateYouViewModel(application: Application) : AndroidViewModel(applicatio
                                 displayNameByPersonId = displayNamesByPerson
                             )
                         ) as UiState<WorkspaceData>
-                    }
-                        .flowOn(Dispatchers.Default)
-                        .catch { flowErr ->
-                            emit(UiState.Error(flowErr.localizedMessage ?: "Failed to sync family workspace."))
                         }
+                            .flowOn(Dispatchers.Default)
+                            .catch { flowErr ->
+                                emit(UiState.Error(flowErr.localizedMessage ?: "Failed to sync family workspace."))
+                            }
+                    }
                 }
             }
         }
@@ -443,10 +480,75 @@ class RelateYouViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    // --- Family Space & Tree Operations ---
+    private fun activeSessionPair(): Pair<UserProfile, FamilySpace>? {
+        val current = (workspaceState.value as? UiState.Success)?.data
+        return if (current != null) current.userProfile to current.space else _session.value
+    }
+
+    // --- Family Space & Alternate Spaces + Tree Operations ---
+
+    fun switchSpace(spaceId: String) {
+        val currentData = (workspaceState.value as? UiState.Success)?.data
+        val target = currentData?.spaces?.firstOrNull { it.id == spaceId } ?: return
+        _selectedPersonId.value = null
+        _comparePersonAId.value = null
+        _comparePersonBId.value = null
+        _treeViewMode.value = TreeViewMode.FULL_NETWORK
+        viewModelScope.launch {
+            prefsRepo.switchActiveSpacePrefs(target.id, target.selfPersonId)
+            _statusBanner.value = if (SpaceHelper.isAlternateSpace(target)) {
+                "Switched to Alternate Space \"${target.spaceName}\" (Friends & Custom Blocks)."
+            } else {
+                "Switched to \"${target.spaceName}\"."
+            }
+        }
+    }
+
+    fun createAlternateSpace(spaceName: String, selfName: String, initialGroupName: String) {
+        val session = activeSessionPair() ?: return
+        viewModelScope.launch {
+            repo.createAlternateSpace(
+                uid = session.first.userId,
+                spaceName = spaceName,
+                selfDisplayName = selfName.ifBlank { session.first.displayName },
+                initialGroupName = initialGroupName
+            ).onSuccess { created ->
+                _selectedPersonId.value = null
+                _comparePersonAId.value = null
+                _comparePersonBId.value = null
+                _treeViewMode.value = TreeViewMode.FULL_NETWORK
+                prefsRepo.switchActiveSpacePrefs(created.id, created.selfPersonId)
+                _statusBanner.value = "Created alternate space \"${created.spaceName}\". Add people as independent blocks or link anytime."
+            }.onFailure {
+                _statusBanner.value = it.localizedMessage ?: "Failed to create alternate space."
+            }
+        }
+    }
+
+    fun deleteAlternateSpace(spaceId: String) {
+        val session = activeSessionPair() ?: return
+        val currentData = (workspaceState.value as? UiState.Success)?.data ?: return
+        val fallback = currentData.spaces.firstOrNull { it.id != spaceId && !SpaceHelper.isAlternateSpace(it) }
+            ?: currentData.spaces.firstOrNull { it.id != spaceId }
+        viewModelScope.launch {
+            repo.deleteAlternateSpace(spaceId, session.first.userId)
+                .onSuccess {
+                    if (currentData.space.id == spaceId && fallback != null) {
+                        _selectedPersonId.value = null
+                        _comparePersonAId.value = null
+                        _comparePersonBId.value = null
+                        _treeViewMode.value = TreeViewMode.FULL_NETWORK
+                        prefsRepo.switchActiveSpacePrefs(fallback.id, fallback.selfPersonId)
+                    }
+                    _statusBanner.value = "Deleted alternate space."
+                }.onFailure {
+                    _statusBanner.value = it.localizedMessage ?: "Unable to delete space."
+                }
+        }
+    }
 
     fun updateFamilySpace(spaceName: String, selfPersonId: String) {
-        val session = _session.value ?: return
+        val session = activeSessionPair() ?: return
         viewModelScope.launch {
             repo.updateFamilySpace(
                 space = session.second,
@@ -454,25 +556,27 @@ class RelateYouViewModel(application: Application) : AndroidViewModel(applicatio
                 spaceName = spaceName,
                 selfPersonId = selfPersonId
             ).onSuccess { updatedSpace ->
-                _session.value = session.first to updatedSpace
+                if (_session.value?.second?.id == updatedSpace.id) {
+                    _session.value = session.first to updatedSpace
+                }
                 if (selfPersonId.isNotBlank()) {
                     prefsRepo.setReferencePersonId(selfPersonId)
                 }
-                _statusBanner.value = "Updated family information."
+                _statusBanner.value = "Updated space information."
             }.onFailure {
-                _statusBanner.value = it.localizedMessage ?: "Failed to update family information."
+                _statusBanner.value = it.localizedMessage ?: "Failed to update space information."
             }
         }
     }
 
     fun updateFamilyTreeDetails(tree: FamilyTree) {
-        val session = _session.value ?: return
+        val session = activeSessionPair() ?: return
         val cleaned = tree.copy(
             treeName = tree.treeName.trim().take(120),
             description = tree.description.trim().take(500)
         )
         if (cleaned.treeName.isBlank()) {
-            _statusBanner.value = "Family tree name cannot be empty."
+            _statusBanner.value = "Group / branch name cannot be empty."
             return
         }
         viewModelScope.launch {
@@ -494,7 +598,7 @@ class RelateYouViewModel(application: Application) : AndroidViewModel(applicatio
         initialPersonIds: List<String>,
         approvalRequired: Boolean,
     ) {
-        val session = _session.value ?: return
+        val session = activeSessionPair() ?: return
         viewModelScope.launch {
             repo.createFamilyTree(
                 space = session.second,
@@ -507,7 +611,7 @@ class RelateYouViewModel(application: Application) : AndroidViewModel(applicatio
                 approvalRequired = approvalRequired
             ).onSuccess { created ->
                 prefsRepo.setActiveTreeId(created.id)
-                _statusBanner.value = "Created family tree \"${created.treeName}\"."
+                _statusBanner.value = "Created \"${created.treeName}\"."
             }.onFailure {
                 _statusBanner.value = it.localizedMessage ?: "Failed to create tree."
             }
@@ -515,7 +619,7 @@ class RelateYouViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun toggleArchiveTree(tree: FamilyTree) {
-        val session = _session.value ?: return
+        val session = activeSessionPair() ?: return
         viewModelScope.launch {
             repo.updateFamilyTree(session.second.id, session.first.userId, tree.copy(archived = !tree.archived))
                 .onSuccess {
@@ -525,15 +629,15 @@ class RelateYouViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun addExistingPersonToTree(tree: FamilyTree, personId: String) {
-        val session = _session.value ?: return
+        val session = activeSessionPair() ?: return
         viewModelScope.launch {
             repo.addExistingPersonToTree(session.second.id, session.first.userId, tree, personId)
-                .onSuccess { _statusBanner.value = "Linked existing profile into \"${tree.treeName}\" without duplication." }
+                .onSuccess { _statusBanner.value = "Added profile into \"${tree.treeName}\" without duplication." }
         }
     }
 
     fun mergeTrees(source: FamilyTree, target: FamilyTree, archiveSource: Boolean) {
-        val session = _session.value ?: return
+        val session = activeSessionPair() ?: return
         viewModelScope.launch {
             repo.mergeFamilyTrees(session.second.id, session.first.userId, source, target, archiveSource)
                 .onSuccess {
@@ -544,10 +648,10 @@ class RelateYouViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun deleteTree(treeId: String) {
-        val session = _session.value ?: return
+        val session = activeSessionPair() ?: return
         viewModelScope.launch {
             repo.deleteFamilyTree(session.second.id, session.first.userId, treeId)
-                .onSuccess { _statusBanner.value = "Deleted family branch." }
+                .onSuccess { _statusBanner.value = "Deleted group / branch." }
         }
     }
 
@@ -566,8 +670,12 @@ class RelateYouViewModel(application: Application) : AndroidViewModel(applicatio
         relationshipEndDate: String = "",
         relationshipNotes: String = "",
         alsoLinkCoParentId: String? = null,
+        customForwardLabel: String = "",
+        customInverseLabel: String = "",
+        customSymmetric: Boolean = false,
+        customCategory: String = "",
     ) {
-        val session = _session.value ?: return
+        val session = activeSessionPair() ?: return
         val currentData = (workspaceState.value as? UiState.Success)?.data ?: return
         viewModelScope.launch {
             val savedRes = repo.savePerson(
@@ -599,6 +707,10 @@ class RelateYouViewModel(application: Application) : AndroidViewModel(applicatio
                         partnershipStatus = effectivePartnershipStatus,
                         startDate = relationshipStartDate,
                         endDate = relationshipEndDate,
+                        customForwardLabel = customForwardLabel,
+                        customInverseLabel = if (customSymmetric) customForwardLabel else customInverseLabel,
+                        symmetric = customSymmetric,
+                        customCategory = customCategory,
                         notes = relationshipNotes
                     )
                     val createdLinks = createdRes.getOrDefault(emptyList())
@@ -660,7 +772,7 @@ class RelateYouViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun updatePersonBirthOrderRank(person: Person, newRank: Long) {
-        val session = _session.value ?: return
+        val session = activeSessionPair() ?: return
         val currentData = (workspaceState.value as? UiState.Success)?.data ?: return
         val clamped = newRank.coerceIn(0L, 100L)
         val updatedBirthOrder = when {
@@ -703,7 +815,7 @@ class RelateYouViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun deletePersonSafely(personId: String) {
-        val session = _session.value ?: return
+        val session = activeSessionPair() ?: return
         val currentData = (workspaceState.value as? UiState.Success)?.data ?: return
         viewModelScope.launch {
             repo.deletePersonSafely(
@@ -739,7 +851,7 @@ class RelateYouViewModel(application: Application) : AndroidViewModel(applicatio
         extraCallingNameTerm: String = "",
         extraCallingNameTranslit: String = "",
     ) {
-        val session = _session.value ?: return
+        val session = activeSessionPair() ?: return
         val currentData = (workspaceState.value as? UiState.Success)?.data ?: return
         viewModelScope.launch {
             var templateId = ""
@@ -803,7 +915,7 @@ class RelateYouViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun updateRelationship(relationship: Relationship) {
-        val session = _session.value ?: return
+        val session = activeSessionPair() ?: return
         val currentData = (workspaceState.value as? UiState.Success)?.data ?: return
         viewModelScope.launch {
             repo.updateRelationship(
@@ -819,8 +931,35 @@ class RelateYouViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    fun setNoDirectConnectionBetween(personAId: String, personBId: String) {
+        val session = activeSessionPair() ?: return
+        val currentData = (workspaceState.value as? UiState.Success)?.data ?: return
+        if (personAId == personBId) return
+        val directEdges = currentData.relationships.filter { rel ->
+            (rel.personAId == personAId && rel.personBId == personBId) ||
+                (rel.personAId == personBId && rel.personBId == personAId)
+        }
+        if (directEdges.isEmpty()) {
+            _statusBanner.value = "No Direct Connection — keeping them as independent blocks."
+            return
+        }
+        viewModelScope.launch {
+            var removed = 0
+            directEdges.forEach { rel ->
+                if (repo.deleteRelationship(session.second.id, session.first.userId, rel.id).isSuccess) {
+                    removed++
+                }
+            }
+            _statusBanner.value = if (removed > 0) {
+                "Set No Direct Connection — blocks now remain separate with no link line."
+            } else {
+                "Unable to clear connection."
+            }
+        }
+    }
+
     fun deleteRelationship(relationshipId: String) {
-        val session = _session.value ?: return
+        val session = activeSessionPair() ?: return
         viewModelScope.launch {
             repo.deleteRelationship(session.second.id, session.first.userId, relationshipId)
                 .onSuccess { _statusBanner.value = "Removed relationship link." }
@@ -852,7 +991,7 @@ class RelateYouViewModel(application: Application) : AndroidViewModel(applicatio
     fun dismissProposedChanges() { _proposedChanges.value = null }
 
     fun confirmProposedChanges() {
-        val session = _session.value ?: return
+        val session = activeSessionPair() ?: return
         val currentData = (workspaceState.value as? UiState.Success)?.data ?: return
         val proposal = _proposedChanges.value ?: return
         viewModelScope.launch {
@@ -882,8 +1021,19 @@ class RelateYouViewModel(application: Application) : AndroidViewModel(applicatio
         pronunciation: String,
         familyTradition: String,
     ) {
-        val session = _session.value ?: return
+        val session = activeSessionPair() ?: return
+        val currentData = (workspaceState.value as? UiState.Success)?.data
         viewModelScope.launch {
+            currentData?.callingNames
+                ?.filter {
+                    it.targetType == targetType.name &&
+                        it.targetId == targetId &&
+                        it.languageCode.equals(languageCode, ignoreCase = true)
+                }
+                ?.forEach { existing ->
+                    repo.deleteCustomCallingName(session.second.id, session.first.userId, existing.id)
+                }
+
             repo.saveCustomCallingName(
                 space = session.second,
                 uid = session.first.userId,
@@ -896,7 +1046,55 @@ class RelateYouViewModel(application: Application) : AndroidViewModel(applicatio
                 familyTradition = familyTradition,
                 preferred = true
             ).onSuccess {
-                _statusBanner.value = "Saved preferred calling name \"$callingName\"."
+                _statusBanner.value = "Saved custom label \"$callingName\"."
+            }
+        }
+    }
+
+    fun deleteCustomCallingName(callingNameId: String) {
+        val session = activeSessionPair() ?: return
+        viewModelScope.launch {
+            repo.deleteCustomCallingName(session.second.id, session.first.userId, callingNameId)
+                .onSuccess {
+                    _statusBanner.value = "Removed custom label."
+                }
+        }
+    }
+
+    fun saveCloseOne(
+        ownerPersonId: String,
+        existingEntryId: String?,
+        relativeName: String,
+        relationType: String,
+        note: String = "",
+    ) {
+        val cleanName = relativeName.trim()
+        val cleanType = relationType.trim()
+        if (cleanName.isBlank() || cleanType.isBlank()) return
+        val session = activeSessionPair() ?: return
+        val currentData = (workspaceState.value as? UiState.Success)?.data
+        viewModelScope.launch {
+            val existingEntry = existingEntryId?.let { id ->
+                currentData?.callingNames?.firstOrNull { it.id == id }
+            }
+            val targetId = existingEntry?.targetId
+                ?: CallingNameResolver.closeOneTargetId(ownerPersonId, UUID.randomUUID().toString().take(8))
+            if (existingEntry != null) {
+                repo.deleteCustomCallingName(session.second.id, session.first.userId, existingEntry.id)
+            }
+            repo.saveCustomCallingName(
+                space = session.second,
+                uid = session.first.userId,
+                targetType = CallingNameTargetType.RELATIONSHIP,
+                targetId = targetId,
+                languageCode = "en",
+                callingName = cleanName,
+                transliteration = note.trim(),
+                pronunciation = "",
+                familyTradition = cleanType,
+                preferred = true
+            ).onSuccess {
+                _statusBanner.value = "Added \"$cleanName\" ($cleanType) under Close Ones."
             }
         }
     }
@@ -910,7 +1108,7 @@ class RelateYouViewModel(application: Application) : AndroidViewModel(applicatio
         description: String,
         reminderEnabled: Boolean,
     ) {
-        val session = _session.value ?: return
+        val session = activeSessionPair() ?: return
         viewModelScope.launch {
             repo.saveEvent(session.second, session.first.userId, personId, title, eventType, eventDate, timezoneId, description, reminderEnabled)
                 .onSuccess { _statusBanner.value = "Saved event \"$title\"." }
@@ -918,7 +1116,7 @@ class RelateYouViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun deleteEvent(eventId: String) {
-        val session = _session.value ?: return
+        val session = activeSessionPair() ?: return
         viewModelScope.launch { repo.deleteEvent(session.second.id, session.first.userId, eventId) }
     }
 
@@ -930,7 +1128,7 @@ class RelateYouViewModel(application: Application) : AndroidViewModel(applicatio
         mediaUri: String,
         linkedPersonIds: List<String>,
     ) {
-        val session = _session.value ?: return
+        val session = activeSessionPair() ?: return
         viewModelScope.launch {
             repo.saveMemory(session.second, session.first.userId, title, description, memoryType, eventDate, mediaUri, linkedPersonIds)
                 .onSuccess { _statusBanner.value = "Saved memory \"$title\"." }
@@ -938,7 +1136,7 @@ class RelateYouViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun createInvitation(treeId: String, role: String, email: String) {
-        val session = _session.value ?: return
+        val session = activeSessionPair() ?: return
         viewModelScope.launch {
             repo.createInvitation(session.second, session.first.userId, treeId, role, email)
                 .onSuccess { (_, secret) ->
@@ -986,7 +1184,7 @@ class RelateYouViewModel(application: Application) : AndroidViewModel(applicatio
     fun cancelImportPreview() { _importPreview.value = null }
 
     fun confirmImportBackup() {
-        val session = _session.value ?: return
+        val session = activeSessionPair() ?: return
         val preview = _importPreview.value ?: return
         viewModelScope.launch {
             repo.importBackupPayload(session.second, session.first.userId, preview.payload)
@@ -1000,7 +1198,7 @@ class RelateYouViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun loadSampleExtendedFamily() {
-        val session = _session.value ?: return
+        val session = activeSessionPair() ?: return
         val data = (workspaceState.value as? UiState.Success)?.data ?: return
         val selfPerson = data.persons.firstOrNull { it.id == session.second.selfPersonId } ?: data.persons.firstOrNull()
         viewModelScope.launch {

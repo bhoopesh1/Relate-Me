@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.Cake
 import androidx.compose.material.icons.filled.Diversity3
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Hub
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Visibility
@@ -59,9 +60,13 @@ import androidx.compose.ui.unit.dp
 import com.example.domain.engine.CoupleGroupingHelper
 import com.example.domain.engine.FamilyDisplayUnit
 import com.example.domain.engine.PersonNameDisambiguator
+import com.example.domain.engine.TreeConnectivityHelper
 import com.example.domain.i18n.LanguageRegistry
+import com.example.domain.model.FamilySpace
 import com.example.domain.model.FamilyTree
+import com.example.domain.model.SpaceHelper
 import com.example.ui.components.FamilyBlockSummaryCard
+import com.example.ui.components.OtherFamiliesPickerDialog
 import com.example.ui.components.PersonSummaryCard
 import com.example.ui.viewmodel.WorkspaceData
 
@@ -85,10 +90,21 @@ fun HomeDashboardScreen(
     onOpenPersonClick: (String) -> Unit,
     onLoadSampleFamily: () -> Unit,
     onSignInToSyncClick: () -> Unit = {},
+    onOpenSpacesManager: () -> Unit = {},
+    onSwitchSpace: (String) -> Unit = {},
+    onCreateAlternateSpaceClick: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var refMenuExpanded by remember { mutableStateOf(false) }
     var splitUnitIds by remember { mutableStateOf(setOf<String>()) }
+    var showOtherFamiliesDialog by remember { mutableStateOf(false) }
+    val partitionedTrees = remember(data.trees, data.space.selfPersonId) {
+        TreeConnectivityHelper.partitionImmediateAndOtherTrees(
+            trees = data.trees,
+            includeArchived = false,
+            spaceSelfPersonId = data.space.selfPersonId
+        )
+    }
     val displayUnits = remember(data.persons, data.relationships, data.referencePerson?.id) {
         CoupleGroupingHelper.buildDisplayUnits(
             persons = data.persons,
@@ -145,34 +161,69 @@ fun HomeDashboardScreen(
                                     }
                                 }
                                 Text(
-                                    text = "Every Relationship Has a Name • ${LanguageRegistry.byCode(primaryLang).nativeName} & ${LanguageRegistry.byCode(secondaryLang).nativeName}",
+                                    text = if (data.isAlternateSpace) {
+                                        "Alternate Space • Friends & Custom Blocks"
+                                    } else {
+                                        "Every Relationship Has a Name • ${LanguageRegistry.byCode(primaryLang).nativeName} & ${LanguageRegistry.byCode(secondaryLang).nativeName}"
+                                    },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f)
                                 )
                             }
-                            Surface(
-                                color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.14f),
-                                shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier
-                                    .testTag("guest_privacy_toggle")
-                                    .clickable { onToggleGuestPrivacy(!includeHiddenForSelf) }
+                            Column(
+                                horizontalAlignment = Alignment.End,
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                Surface(
+                                    color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.22f),
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier
+                                        .testTag("home_switch_space_button")
+                                        .clickable(onClick = onOpenSpacesManager)
                                 ) {
-                                    Icon(
-                                        imageVector = if (includeHiddenForSelf) Icons.Filled.Visibility else Icons.Filled.VisibilityOff,
-                                        contentDescription = "Toggle guest visibility preview",
-                                        tint = MaterialTheme.colorScheme.onPrimary,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Text(
-                                        text = if (includeHiddenForSelf) "Owner View" else "Guest View",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onPrimary
-                                    )
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Diversity3,
+                                            contentDescription = "Switch or create alternate space",
+                                            tint = MaterialTheme.colorScheme.onPrimary,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                        Text(
+                                            text = "Spaces (${data.spaces.size.coerceAtLeast(1)})",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onPrimary
+                                        )
+                                    }
+                                }
+                                Surface(
+                                    color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.14f),
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier
+                                        .testTag("guest_privacy_toggle")
+                                        .clickable { onToggleGuestPrivacy(!includeHiddenForSelf) }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = if (includeHiddenForSelf) Icons.Filled.Visibility else Icons.Filled.VisibilityOff,
+                                            contentDescription = "Toggle guest visibility preview",
+                                            tint = MaterialTheme.colorScheme.onPrimary,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Text(
+                                            text = if (includeHiddenForSelf) "Owner View" else "Guest View",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onPrimary
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -235,9 +286,143 @@ fun HomeDashboardScreen(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            StatPill("${data.trees.count { !it.archived }} Trees", Modifier.weight(1f))
-                            StatPill("${data.persons.size} Relatives", Modifier.weight(1f))
+                            StatPill("${data.trees.count { !it.archived }} ${if (data.isAlternateSpace) "Boards" else "Trees"}", Modifier.weight(1f))
+                            StatPill("${data.persons.size} ${if (data.isAlternateSpace) "Blocks" else "Relatives"}", Modifier.weight(1f))
                             StatPill("${data.relationships.size} Links", Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+
+            // Alternate Spaces Switcher Strip (Friends & Custom Distant Relatives)
+            item {
+                val alternateSpaces = data.spaces.filter { SpaceHelper.isAlternateSpace(it) }
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (alternateSpaces.isEmpty()) {
+                                "Alternate Spaces (Friends & Custom)"
+                            } else {
+                                "Alternate Spaces (${alternateSpaces.size})"
+                            },
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            OutlinedButton(
+                                onClick = onCreateAlternateSpaceClick,
+                                modifier = Modifier.testTag("home_create_alternate_space_button"),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                            ) {
+                                Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("New Space")
+                            }
+                            if (data.spaces.size > 1) {
+                                FilledTonalButton(
+                                    onClick = onOpenSpacesManager,
+                                    modifier = Modifier.testTag("home_manage_spaces_button"),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                                ) {
+                                    Text("Switch")
+                                }
+                            }
+                        }
+                    }
+
+                    if (alternateSpaces.isEmpty()) {
+                        Card(
+                            shape = RoundedCornerShape(16.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("home_empty_alternate_space_card")
+                                .clickable(onClick = onCreateAlternateSpaceClick)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.primaryContainer,
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.size(40.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            Icons.Filled.Diversity3,
+                                            contentDescription = "Create alternate space",
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Create Separate Spaces for Friends & Distant Relatives",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = "Unconnected people stay as clean standalone blocks with a No Direct Connection option.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            items(data.spaces, key = { it.id }) { sp ->
+                                val isSelected = sp.id == data.space.id
+                                val isAlt = SpaceHelper.isAlternateSpace(sp)
+                                Card(
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = CardDefaults.cardColors(
+                                        containerColor = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface
+                                    ),
+                                    border = BorderStroke(
+                                        width = if (isSelected) 2.dp else 1.dp,
+                                        color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
+                                    ),
+                                    modifier = Modifier
+                                        .width(196.dp)
+                                        .testTag("home_space_chip_${sp.id}")
+                                        .clickable { onSwitchSpace(sp.id) }
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Text(
+                                            text = if (isAlt) "ALTERNATE" else "FAMILY",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (isAlt) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = sp.spaceName,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = if (isSelected) "Active now" else if (isAlt) "Friends & Custom Blocks" else "Main family space",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -284,8 +469,8 @@ fun HomeDashboardScreen(
                 }
             }
 
-            // Sample Extended Family Onboarding Card if workspace is new
-            if (data.persons.size <= 2) {
+            // Sample Extended Family Onboarding Card if primary family workspace is new
+            if (!data.isAlternateSpace && data.persons.size <= 2) {
                 item {
                     Card(
                         shape = RoundedCornerShape(16.dp),
@@ -332,8 +517,8 @@ fun HomeDashboardScreen(
                     ) {
                         QuickActionButton(
                             icon = Icons.Filled.PersonAdd,
-                            title = "Add Relative",
-                            subtitle = "Manual profile",
+                            title = if (data.isAlternateSpace) "Add Block / Person" else "Add Relative",
+                            subtitle = if (data.isAlternateSpace) "Standalone or linked" else "Manual profile",
                             tag = "quick_add_relative",
                             onClick = onAddRelativeClick,
                             modifier = Modifier.weight(1f)
@@ -404,13 +589,29 @@ fun HomeDashboardScreen(
                     }
 
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        items(data.trees.filter { !it.archived }, key = { it.id }) { tree ->
-                            TreeSwitcherCard(
-                                tree = tree,
-                                isSelected = tree.id == data.activeTree?.id,
-                                onClick = { onSwitchTree(tree.id) },
-                                onEditClick = { onEditTreeClick(tree) }
-                            )
+                        val primaryTree = partitionedTrees.primaryImmediateTree
+                        val otherTrees = partitionedTrees.otherTrees
+                        val hasAnyOtherTrees = otherTrees.isNotEmpty() || data.trees.any { it.id != primaryTree?.id }
+                        if (primaryTree != null) {
+                            item(key = primaryTree.id) {
+                                TreeSwitcherCard(
+                                    tree = primaryTree,
+                                    isSelected = primaryTree.id == data.activeTree?.id,
+                                    onClick = { onSwitchTree(primaryTree.id) },
+                                    onEditClick = { onEditTreeClick(primaryTree) }
+                                )
+                            }
+                        }
+                        if (hasAnyOtherTrees) {
+                            item(key = "home_other_families") {
+                                val activeOther = otherTrees.firstOrNull { it.id == data.activeTree?.id }
+                                OtherFamiliesSummaryCard(
+                                    otherCount = otherTrees.size,
+                                    activeOtherTree = activeOther,
+                                    previewNames = otherTrees.take(2).joinToString(", ") { it.treeName },
+                                    onClick = { showOtherFamiliesDialog = true }
+                                )
+                            }
                         }
                     }
                 }
@@ -522,6 +723,105 @@ fun HomeDashboardScreen(
                     }
                 }
             }
+        }
+    }
+
+    if (showOtherFamiliesDialog) {
+        OtherFamiliesPickerDialog(
+            allTrees = data.trees,
+            primaryTree = partitionedTrees.primaryImmediateTree,
+            activeTreeId = data.activeTree?.id,
+            allPersons = data.persons,
+            allRelationships = data.relationships,
+            displayNameByPersonId = data.displayNameByPersonId,
+            onSelectTree = onSwitchTree,
+            onCreateNewTree = onCreateTreeClick,
+            onEditTree = onEditTreeClick,
+            onDismiss = { showOtherFamiliesDialog = false }
+        )
+    }
+}
+
+@Composable
+private fun OtherFamiliesSummaryCard(
+    otherCount: Int,
+    activeOtherTree: FamilyTree?,
+    previewNames: String,
+    onClick: () -> Unit,
+) {
+    val isSelected = activeOtherTree != null
+    Card(
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface
+        ),
+        border = BorderStroke(
+            width = if (isSelected) 2.dp else 1.dp,
+            color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
+        ),
+        modifier = Modifier
+            .width(220.dp)
+            .testTag("home_other_families_card")
+            .clickable(onClick = onClick)
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        Icons.Filled.Diversity3,
+                        contentDescription = null,
+                        tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = "OTHERS ($otherCount)",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.secondary,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                Icon(
+                    imageVector = Icons.Filled.KeyboardArrowDown,
+                    contentDescription = "Open other families",
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            Text(
+                text = activeOtherTree?.treeName ?: "Other Families",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = if (activeOtherTree != null) {
+                    "Active (${activeOtherTree.personIds.size} members) • Tap to switch"
+                } else if (previewNames.isNotBlank()) {
+                    previewNames
+                } else {
+                    "Tap to select or search"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = "Tap to select or search",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary
+            )
         }
     }
 }

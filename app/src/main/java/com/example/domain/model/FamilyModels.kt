@@ -60,6 +60,27 @@ data class FamilySpace(
     )
 }
 
+object SpaceHelper {
+    const val CLOUD_ALT_PREFIX = "space_alt_"
+    const val GUEST_ALT_PREFIX = "space_guest_alt_"
+
+    fun isAlternateSpaceId(spaceId: String): Boolean =
+        spaceId.startsWith(CLOUD_ALT_PREFIX) || spaceId.startsWith(GUEST_ALT_PREFIX)
+
+    fun isAlternateSpace(space: FamilySpace?): Boolean =
+        space != null && isAlternateSpaceId(space.id)
+
+    fun spaceKind(space: FamilySpace?): SpaceKind =
+        if (isAlternateSpace(space)) SpaceKind.ALTERNATE else SpaceKind.FAMILY
+
+    fun sortSpaces(spaces: List<FamilySpace>, defaultSpaceId: String = ""): List<FamilySpace> =
+        spaces.sortedWith(
+            compareBy<FamilySpace> { isAlternateSpace(it) }
+                .thenByDescending { it.id == defaultSpaceId }
+                .thenBy { it.spaceName.lowercase() }
+        )
+}
+
 @Keep
 @IgnoreExtraProperties
 data class FamilyTree(

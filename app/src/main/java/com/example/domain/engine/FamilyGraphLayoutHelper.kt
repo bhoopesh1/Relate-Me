@@ -199,4 +199,60 @@ object FamilyGraphLayoutHelper {
 
         return result
     }
+
+    /**
+     * Wraps completely unconnected (isolated) display units into balanced multi-row block grids
+     * (at most [maxIsolatedPerRow] blocks per visual row) while keeping all connected generation
+     * rows untouched. Used when displaying friends / custom distant relatives with "No Direct Connection".
+     */
+    fun buildBlockAwareRows(
+        displayUnits: List<FamilyDisplayUnit>,
+        relationships: List<Relationship>,
+        levels: Map<String, Int>,
+        maxIsolatedPerRow: Int = 3,
+    ): List<List<FamilyDisplayUnit>> {
+        val baseRows = buildOrderedGenerationRows(displayUnits, relationships, levels)
+        if (baseRows.isEmpty()) return emptyList()
+
+        val unitIdByPersonId = buildMap {
+            displayUnits.forEach { unit ->
+                unit.members.forEach { put(it.id, unit.unitId) }
+            }
+        }
+        val connectedUnitIds = mutableSetOf<String>()
+        relationships.forEach { rel ->
+            val uA = unitIdByPersonId[rel.personAId] ?: return@forEach
+            val uB = unitIdByPersonId[rel.personBId] ?: return@forEach
+            if (uA != uB) {
+                connectedUnitIds.add(uA)
+                connectedUnitIds.add(uB)
+            }
+        }
+
+        val visualRows = mutableListOf<List<FamilyDisplayUnit>>()
+        val isolatedPool = mutableListOf<FamilyDisplayUnit>()
+
+        baseRows.forEach { (_, rowUnits) ->
+            val connected = rowUnits.filter { it.unitId in connectedUnitIds }
+            val isolated = rowUnits.filter { it.unitId !in connectedUnitIds }
+            if (connected.isNotEmpty()) {
+                visualRows.add(connected)
+            }
+            isolatedPool.addAll(isolated)
+        }
+
+        if (isolatedPool.isNotEmpty()) {
+            val safeMax = maxIsolatedPerRow.coerceAtLeast(1)
+            if (isolatedPool.size <= safeMax) {
+                visualRows.add(isolatedPool)
+            } else {
+                val chunkSize = if (isolatedPool.size == 4) 2 else safeMax
+                isolatedPool.chunked(chunkSize).forEach { chunk ->
+                    visualRows.add(chunk)
+                }
+            }
+        }
+
+        return visualRows
+    }
 }

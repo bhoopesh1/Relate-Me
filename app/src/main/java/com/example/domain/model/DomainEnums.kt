@@ -156,3 +156,9 @@ enum class VerificationStatus(val displayLabel: String) {
     COMMUNITY_REVIEW("Needs Native Review"),
     UNVERIFIED("Unverified Seed")
 }
+
+enum class SpaceKind(val displayLabel: String) {
+    FAMILY("Family Space"),
+    ALTERNATE("Alternate Space • Friends & Custom")
+}
+

@@ -51,6 +51,8 @@ import com.example.domain.model.Person
 import com.example.domain.model.Relationship
 import com.example.domain.model.RelationshipType
 import com.example.domain.model.TreeViewMode
+import com.example.ui.components.CreateAlternateSpaceDialog
+import com.example.ui.components.SpacesManagerDialog
 import com.example.ui.screens.AddOrEditPersonDialog
 import com.example.ui.screens.CreateFamilyTreeDialog
 import com.example.ui.screens.CustomRelationBuilderDialog
@@ -109,6 +111,8 @@ fun RelateYouAppShell(
     var showDescribeRelative by remember { mutableStateOf(false) }
     var showCustomRelation by remember { mutableStateOf(false) }
     var customRelationInitialPair by remember { mutableStateOf<Pair<String?, String?>>(null to null) }
+    var showSpacesManager by remember { mutableStateOf(false) }
+    var showCreateAlternateSpace by remember { mutableStateOf(false) }
 
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(statusBanner) {
@@ -193,7 +197,11 @@ fun RelateYouAppShell(
                     onDeleteRelationship = { relId -> viewModel.deleteRelationship(relId) },
                     onLinkToTree = { tree, pid -> viewModel.addExistingPersonToTree(tree, pid) },
                     onPreviewDeletion = { pid -> viewModel.previewDeletion(pid) },
-                    onConfirmDeletePerson = { pid -> viewModel.deletePersonSafely(pid) }
+                    onConfirmDeletePerson = { pid -> viewModel.deletePersonSafely(pid) },
+                    defaultCallingLanguage = prefs.secondaryLanguage,
+                    onSaveCustomCallingName = viewModel::saveCustomCallingName,
+                    onDeleteCustomCallingName = viewModel::deleteCustomCallingName,
+                    onSaveCloseOne = viewModel::saveCloseOne
                 )
             } else {
                 BoxWithConstraints(modifier = modifier.fillMaxSize()) {
@@ -268,7 +276,10 @@ fun RelateYouAppShell(
                                         onOpenTreesClick = { currentTab = MainTab.TREES },
                                         onOpenPersonClick = { pid -> viewModel.selectPerson(pid) },
                                         onLoadSampleFamily = viewModel::loadSampleExtendedFamily,
-                                        onSignInToSyncClick = onSignInToSync
+                                        onSignInToSyncClick = onSignInToSync,
+                                        onOpenSpacesManager = { showSpacesManager = true },
+                                        onSwitchSpace = viewModel::switchSpace,
+                                        onCreateAlternateSpaceClick = { showCreateAlternateSpace = true }
                                     )
 
                                     MainTab.TREES -> FamilyTreesScreen(
@@ -328,7 +339,8 @@ fun RelateYouAppShell(
                                                 customLineStyle = style,
                                                 notes = notes.ifBlank { "Linked from family tree block" }
                                             )
-                                        }
+                                        },
+                                        onSetNoDirectConnection = viewModel::setNoDirectConnectionBetween
                                     )
 
                                     MainTab.DISCOVER -> DiscoverScreen(
@@ -345,7 +357,10 @@ fun RelateYouAppShell(
                                             customRelationInitialPair = aId to bId
                                             showCustomRelation = true
                                         },
-                                        onSaveCustomCallingName = viewModel::saveCustomCallingName
+                                        onSaveCustomCallingName = viewModel::saveCustomCallingName,
+                                        onDeleteCustomCallingName = viewModel::deleteCustomCallingName,
+                                        onEditRelationship = { rel -> editingRelationship = rel },
+                                        onSetNoDirectConnection = viewModel::setNoDirectConnectionBetween
                                     )
 
                                     MainTab.EVENTS -> EventsAndMemoriesScreen(
@@ -377,7 +392,11 @@ fun RelateYouAppShell(
                                         onRevokeInvite = viewModel::revokeInvitation,
                                         onDismissConflict = viewModel::dismissConflict,
                                         onSignOut = onSignOut,
-                                        onSignInToSync = onSignInToSync
+                                        onSignInToSync = onSignInToSync,
+                                        onOpenSpacesManager = { showSpacesManager = true },
+                                        onCreateAlternateSpace = { showCreateAlternateSpace = true },
+                                        onSwitchSpace = viewModel::switchSpace,
+                                        onDeleteAlternateSpace = viewModel::deleteAlternateSpace
                                     )
                                 }
                             }
@@ -459,7 +478,7 @@ fun RelateYouAppShell(
                         editingPerson = null
                         addRelativeTargetPersonId = null
                     },
-                    onSave = { person, treeId, contact, connectId, type, aIsParent, bio, relPartnerStatus, relStart, relEnd, relNotes, alsoCoParentId ->
+                    onSave = { person, treeId, contact, connectId, type, aIsParent, bio, relPartnerStatus, relStart, relEnd, relNotes, alsoCoParentId, customFwd, customInv, customSym, customCat ->
                         viewModel.savePersonAndOptionalLink(
                             person = person,
                             treeIdToAttach = treeId,
@@ -472,7 +491,11 @@ fun RelateYouAppShell(
                             relationshipStartDate = relStart,
                             relationshipEndDate = relEnd,
                             relationshipNotes = relNotes,
-                            alsoLinkCoParentId = alsoCoParentId
+                            alsoLinkCoParentId = alsoCoParentId,
+                            customForwardLabel = customFwd,
+                            customInverseLabel = customInv,
+                            customSymmetric = customSym,
+                            customCategory = customCat
                         )
                     }
                 )
@@ -516,7 +539,28 @@ fun RelateYouAppShell(
                             extraCallingNameTerm = cTerm,
                             extraCallingNameTranslit = cTranslit
                         )
-                    }
+                    },
+                    onSetNoDirectConnection = viewModel::setNoDirectConnectionBetween
+                )
+            }
+
+            if (showSpacesManager) {
+                SpacesManagerDialog(
+                    spaces = data.spaces,
+                    activeSpaceId = data.space.id,
+                    defaultSpaceId = data.userProfile.defaultSpaceId,
+                    onSelectSpace = viewModel::switchSpace,
+                    onCreateAlternateSpace = { showCreateAlternateSpace = true },
+                    onDeleteAlternateSpace = viewModel::deleteAlternateSpace,
+                    onDismiss = { showSpacesManager = false }
+                )
+            }
+
+            if (showCreateAlternateSpace) {
+                CreateAlternateSpaceDialog(
+                    defaultSelfName = data.referencePerson?.fullName ?: data.userProfile.displayName,
+                    onDismiss = { showCreateAlternateSpace = false },
+                    onCreate = viewModel::createAlternateSpace
                 )
             }
         }

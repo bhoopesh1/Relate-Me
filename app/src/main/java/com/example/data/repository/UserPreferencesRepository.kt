@@ -18,6 +18,7 @@ data class LocalAppPreferences(
     val regionCode: String = "IN-TN",
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val rtlPreviewEnabled: Boolean = false,
+    val activeSpaceId: String = "",
     val activeTreeId: String = "",
     val referencePersonId: String = "",
     val includeHiddenForSelf: Boolean = true,
@@ -33,6 +34,7 @@ class UserPreferencesRepository(private val context: Context) {
         val REGION_CODE = stringPreferencesKey("region_code")
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val RTL_PREVIEW = booleanPreferencesKey("rtl_preview")
+        val ACTIVE_SPACE_ID = stringPreferencesKey("active_space_id")
         val ACTIVE_TREE_ID = stringPreferencesKey("active_tree_id")
         val REF_PERSON_ID = stringPreferencesKey("reference_person_id")
         val INCLUDE_HIDDEN = booleanPreferencesKey("include_hidden")
@@ -48,6 +50,7 @@ class UserPreferencesRepository(private val context: Context) {
             regionCode = prefs[Keys.REGION_CODE] ?: "IN-TN",
             themeMode = ThemeMode.safeValueOf(prefs[Keys.THEME_MODE]),
             rtlPreviewEnabled = prefs[Keys.RTL_PREVIEW] ?: false,
+            activeSpaceId = prefs[Keys.ACTIVE_SPACE_ID] ?: "",
             activeTreeId = prefs[Keys.ACTIVE_TREE_ID] ?: "",
             referencePersonId = prefs[Keys.REF_PERSON_ID] ?: "",
             includeHiddenForSelf = prefs[Keys.INCLUDE_HIDDEN] ?: true,
@@ -68,6 +71,18 @@ class UserPreferencesRepository(private val context: Context) {
         context.relateYouPrefs.edit {
             it[Keys.THEME_MODE] = themeMode.name
             it[Keys.RTL_PREVIEW] = rtlPreview
+        }
+    }
+
+    suspend fun setActiveSpaceId(spaceId: String) {
+        context.relateYouPrefs.edit { it[Keys.ACTIVE_SPACE_ID] = spaceId }
+    }
+
+    suspend fun switchActiveSpacePrefs(spaceId: String, referencePersonId: String) {
+        context.relateYouPrefs.edit {
+            it[Keys.ACTIVE_SPACE_ID] = spaceId
+            it[Keys.ACTIVE_TREE_ID] = ""
+            it[Keys.REF_PERSON_ID] = referencePersonId
         }
     }
 

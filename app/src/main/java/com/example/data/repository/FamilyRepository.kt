@@ -42,6 +42,7 @@ import com.example.domain.model.PersonPrivateContact
 import com.example.domain.model.ProposedGraphChanges
 import com.example.domain.model.Relationship
 import com.example.domain.model.RelationshipType
+import com.example.domain.model.SpaceHelper
 import com.example.domain.model.UserProfile
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
@@ -180,25 +181,61 @@ class FamilyRepository(private val context: Context) {
 
             val hasMeaningfulData = guestPersons.size > 1 || guestTrees.size > 1 || guestRels.isNotEmpty() ||
                 guestEvents.isNotEmpty() || guestMemories.isNotEmpty() || guestCalling.isNotEmpty()
-            if (!hasMeaningfulData) {
-                clearGuestWorkspaceLocalData()
-                return Result.success(0)
+            var totalMigrated = 0
+            if (hasMeaningfulData) {
+                val payload = BackupPayload(
+                    schemaVersion = 1,
+                    exportedAtMillis = System.currentTimeMillis(),
+                    trees = guestTrees,
+                    persons = guestPersons,
+                    relationships = guestRels,
+                    customTemplates = guestTemplates,
+                    callingNames = guestCalling,
+                    events = guestEvents,
+                    memories = guestMemories
+                )
+                importBackupPayload(cloudSpace, cloudUid, payload).getOrThrow()
+                totalMigrated += guestPersons.size
             }
+            clearSpaceLocalData(GUEST_SPACE_ID)
 
-            val payload = BackupPayload(
-                schemaVersion = 1,
-                exportedAtMillis = System.currentTimeMillis(),
-                trees = guestTrees,
-                persons = guestPersons,
-                relationships = guestRels,
-                customTemplates = guestTemplates,
-                callingNames = guestCalling,
-                events = guestEvents,
-                memories = guestMemories
-            )
-            importBackupPayload(cloudSpace, cloudUid, payload).getOrThrow()
-            clearGuestWorkspaceLocalData()
-            Result.success(guestPersons.size)
+            val guestAltSpaces = dao.getAllSpaces().filter { it.id.startsWith(SpaceHelper.GUEST_ALT_PREFIX) }
+            for (altEntity in guestAltSpaces) {
+                val altSpace = altEntity.toDomain()
+                val altPersons = dao.getPersonsForSpace(altSpace.id).map { it.toDomain() }
+                val altTrees = dao.getTreesForSpace(altSpace.id).map { it.toDomain() }
+                val altRels = dao.getRelationshipsForSpace(altSpace.id).map { it.toDomain() }
+                val altTemplates = dao.getCustomTemplatesForSpace(altSpace.id).map { it.toDomain() }
+                val altCalling = dao.getCallingNamesForSpace(altSpace.id).map { it.toDomain() }
+                val altEvents = dao.getEventsForSpace(altSpace.id).map { it.toDomain() }
+                val altMemories = dao.getMemoriesForSpace(altSpace.id).map { it.toDomain() }
+                if (altPersons.isNotEmpty() || altTrees.isNotEmpty()) {
+                    val cloudAltId = "${SpaceHelper.CLOUD_ALT_PREFIX}${UUID.randomUUID().toString().take(10)}"
+                    val cloudAltSpace = FamilySpace(
+                        id = cloudAltId,
+                        ownerId = cloudUid,
+                        spaceName = altSpace.spaceName,
+                        selfPersonId = "",
+                        memberUids = listOf(cloudUid)
+                    )
+                    db.collection("spaces").document(cloudAltId).set(cloudAltSpace.toCreateMap()).await()
+                    val altPayload = BackupPayload(
+                        schemaVersion = 1,
+                        exportedAtMillis = System.currentTimeMillis(),
+                        trees = altTrees,
+                        persons = altPersons,
+                        relationships = altRels,
+                        customTemplates = altTemplates,
+                        callingNames = altCalling,
+                        events = altEvents,
+                        memories = altMemories
+                    )
+                    importBackupPayload(cloudAltSpace, cloudUid, altPayload).getOrThrow()
+                    totalMigrated += altPersons.size
+                }
+                clearSpaceLocalData(altSpace.id)
+            }
+            Result.success(totalMigrated)
         } catch (e: Exception) {
             if (e is CancellationException) throw e
             Log.w(TAG, "Guest migration skipped or partial: ${e.message}")
@@ -206,16 +243,16 @@ class FamilyRepository(private val context: Context) {
         }
     }
 
-    private suspend fun clearGuestWorkspaceLocalData() {
-        dao.deleteSpaceById(GUEST_SPACE_ID)
-        dao.clearTreesForSpace(GUEST_SPACE_ID)
-        dao.clearPersonsForSpace(GUEST_SPACE_ID)
-        dao.clearPrivateContactsForSpace(GUEST_SPACE_ID)
-        dao.clearRelationshipsForSpace(GUEST_SPACE_ID)
-        dao.clearCustomTemplatesForSpace(GUEST_SPACE_ID)
-        dao.clearCallingNamesForSpace(GUEST_SPACE_ID)
-        dao.clearEventsForSpace(GUEST_SPACE_ID)
-        dao.clearMemoriesForSpace(GUEST_SPACE_ID)
+    private suspend fun clearSpaceLocalData(spaceId: String) {
+        dao.deleteSpaceById(spaceId)
+        dao.clearTreesForSpace(spaceId)
+        dao.clearPersonsForSpace(spaceId)
+        dao.clearPrivateContactsForSpace(spaceId)
+        dao.clearRelationshipsForSpace(spaceId)
+        dao.clearCustomTemplatesForSpace(spaceId)
+        dao.clearCallingNamesForSpace(spaceId)
+        dao.clearEventsForSpace(spaceId)
+        dao.clearMemoriesForSpace(spaceId)
     }
 
     // --- Cloud User Profile & Space Bootstrapping ---
@@ -261,6 +298,7 @@ class FamilyRepository(private val context: Context) {
             }
 
             val activeSpace = existingSpaces.firstOrNull { it.id == userProfile.defaultSpaceId }
+                ?: existingSpaces.firstOrNull { !SpaceHelper.isAlternateSpace(it) }
                 ?: existingSpaces.firstOrNull()
                 ?: run {
                     val newSpaceId = "space_${uid.take(12)}_${UUID.randomUUID().toString().take(6)}"
@@ -317,7 +355,7 @@ class FamilyRepository(private val context: Context) {
                     space
                 }
 
-            dao.upsertSpaces(listOf(CachedSpaceEntity.fromDomain(activeSpace)))
+            dao.upsertSpaces((existingSpaces + activeSpace).distinctBy { it.id }.map { CachedSpaceEntity.fromDomain(it) })
             Result.success(userProfile to activeSpace)
         } catch (e: Exception) {
             if (e is CancellationException) throw e
@@ -360,6 +398,29 @@ class FamilyRepository(private val context: Context) {
     }
 
     // --- Real-Time Listeners (Cloud Firestore with Room Cache OR Pure Local Room for Guest Mode) ---
+
+    fun observeSpaces(uid: String): Flow<List<FamilySpace>> {
+        if (isGuestUid(uid)) {
+            return dao.observeSpaces().map { list ->
+                list.map { it.toDomain() }.filter {
+                    it.ownerId == GUEST_UID || it.id == GUEST_SPACE_ID || SpaceHelper.isAlternateSpaceId(it.id)
+                }
+            }
+        }
+        return observeQueryList(
+            query = db.collection("spaces").whereArrayContains("memberUids", uid),
+            path = "spaces",
+            clazz = FamilySpace::class.java,
+            onCacheWrite = { list ->
+                dao.upsertSpaces(list.map { CachedSpaceEntity.fromDomain(it) })
+            }
+        ).catch { err ->
+            Log.w(TAG, "Spaces stream error, falling back to local cache: ${err.message}")
+            dao.observeSpaces().collect { cached ->
+                emit(cached.map { it.toDomain() }.filter { uid in it.memberUids || it.ownerId == uid })
+            }
+        }
+    }
 
     fun observeTrees(spaceId: String, uid: String): Flow<List<FamilyTree>> {
         if (isGuestUid(uid)) {
@@ -582,6 +643,114 @@ class FamilyRepository(private val context: Context) {
             if (e is CancellationException) throw e
             queueIfOffline(e, space.id, "spaces", space.id, "UPSERT", "Update space ${updated.spaceName}", 1L)
             handleFirestoreError(e, OperationType.UPDATE, "spaces/${space.id}")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun createAlternateSpace(
+        uid: String,
+        spaceName: String,
+        selfDisplayName: String,
+        initialGroupName: String,
+    ): Result<FamilySpace> {
+        val cleanedName = spaceName.trim().take(120)
+        if (cleanedName.isBlank()) {
+            return Result.failure(IllegalArgumentException("Alternate space name cannot be empty."))
+        }
+        val safeSelfName = selfDisplayName.trim().ifBlank { "Me" }.take(140)
+        val safeGroupName = initialGroupName.trim().ifBlank { "Friends & Custom Blocks" }.take(120)
+        val isGuest = isGuestUid(uid)
+        val spaceId = if (isGuest) {
+            "${SpaceHelper.GUEST_ALT_PREFIX}${UUID.randomUUID().toString().take(8)}"
+        } else {
+            "${SpaceHelper.CLOUD_ALT_PREFIX}${UUID.randomUUID().toString().take(10)}"
+        }
+        val selfPersonId = "person_alt_self_${UUID.randomUUID().toString().take(8)}"
+        val initialTreeId = "tree_alt_${UUID.randomUUID().toString().take(8)}"
+        val members = listOf(uid)
+
+        val space = FamilySpace(
+            id = spaceId,
+            ownerId = uid,
+            spaceName = cleanedName,
+            selfPersonId = selfPersonId,
+            memberUids = members
+        )
+        val selfPerson = Person(
+            id = selfPersonId,
+            spaceId = spaceId,
+            ownerId = uid,
+            memberUids = members,
+            fullName = safeSelfName,
+            gender = Gender.UNKNOWN.name,
+            birthOrder = BirthOrder.UNKNOWN.name,
+            living = true,
+            updatedBy = uid
+        )
+        val initialTree = FamilyTree(
+            id = initialTreeId,
+            spaceId = spaceId,
+            ownerId = uid,
+            memberUids = members,
+            treeName = safeGroupName,
+            description = "Alternate space for friends & custom distant relatives. Unconnected people appear as independent blocks.",
+            branchCategory = "ALTERNATE",
+            referencePersonId = selfPersonId,
+            rootPersonIds = listOf(selfPersonId),
+            personIds = listOf(selfPersonId),
+            updatedBy = uid
+        )
+
+        dao.upsertSpaces(listOf(CachedSpaceEntity.fromDomain(space)))
+        dao.upsertPersons(listOf(CachedPersonEntity.fromDomain(selfPerson)))
+        dao.upsertTrees(listOf(CachedTreeEntity.fromDomain(initialTree)))
+
+        if (isGuest) {
+            return Result.success(space)
+        }
+
+        return try {
+            db.collection("spaces").document(spaceId).set(space.toCreateMap()).await()
+            db.collection("spaces").document(spaceId)
+                .collection("persons").document(selfPersonId)
+                .set(selfPerson.toCreateMap()).await()
+            db.collection("spaces").document(spaceId)
+                .collection("trees").document(initialTreeId)
+                .set(initialTree.toCreateMap()).await()
+            Result.success(space)
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            handleFirestoreError(e, OperationType.CREATE, "spaces/$spaceId")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteAlternateSpace(spaceId: String, uid: String): Result<Unit> {
+        if (!SpaceHelper.isAlternateSpaceId(spaceId)) {
+            return Result.failure(IllegalArgumentException("Primary family space cannot be deleted."))
+        }
+        return try {
+            clearSpaceLocalData(spaceId)
+            if (!isGuestUid(uid)) {
+                val spaceDoc = db.collection("spaces").document(spaceId)
+                val subcollections = listOf(
+                    "trees", "persons", "privateContacts", "relationships",
+                    "customTemplates", "callingNames", "events", "memories"
+                )
+                for (sub in subcollections) {
+                    val snaps = spaceDoc.collection(sub).whereEqualTo("ownerId", uid).get().await()
+                    snaps.documents.chunked(250).forEach { chunk ->
+                        val batch = db.batch()
+                        chunk.forEach { batch.delete(it.reference) }
+                        batch.commit().await()
+                    }
+                }
+                spaceDoc.delete().await()
+            }
+            Result.success(Unit)
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            handleFirestoreError(e, OperationType.DELETE, "spaces/$spaceId")
             Result.failure(e)
         }
     }

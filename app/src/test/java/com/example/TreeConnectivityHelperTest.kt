@@ -154,4 +154,75 @@ class TreeConnectivityHelperTest {
         assertTrue(scope.unconnectedTreeIds.isEmpty())
         assertTrue(alice.id in scope.connectedPersonIds)
     }
+
+    @Test
+    fun `partitionImmediateAndOtherTrees always puts My Immediate Family first and groups remaining trees`() {
+        val harshiniTree = FamilyTree(
+            id = "t_harshini",
+            treeName = "Harshini",
+            branchCategory = "IN_LAW"
+        )
+        val immediateTree = FamilyTree(
+            id = "t_core",
+            treeName = "My Immediate Family",
+            branchCategory = "CORE"
+        )
+        val ramaswamyTree = FamilyTree(
+            id = "t_rama",
+            treeName = "Ramaswamy's father and co Family",
+            branchCategory = "EXTENDED"
+        )
+        val archivedTree = FamilyTree(
+            id = "t_archived",
+            treeName = "Archived Branch",
+            branchCategory = "EXTENDED",
+            archived = true
+        )
+
+        val defaultPartition = TreeConnectivityHelper.partitionImmediateAndOtherTrees(
+            trees = listOf(harshiniTree, ramaswamyTree, immediateTree, archivedTree),
+            includeArchived = false
+        )
+
+        assertEquals(immediateTree.id, defaultPartition.primaryImmediateTree?.id)
+        assertEquals(
+            listOf(harshiniTree.id, ramaswamyTree.id),
+            defaultPartition.otherTrees.map { it.id }
+        )
+
+        val withArchived = TreeConnectivityHelper.partitionImmediateAndOtherTrees(
+            trees = listOf(harshiniTree, archivedTree, immediateTree),
+            includeArchived = true
+        )
+        assertEquals(immediateTree.id, withArchived.primaryImmediateTree?.id)
+        assertEquals(
+            listOf(harshiniTree.id, archivedTree.id),
+            withArchived.otherTrees.map { it.id }
+        )
+    }
+
+    @Test
+    fun `partitionImmediateAndOtherTrees falls back to spaceSelfPersonId when immediate tree was renamed`() {
+        val alphaTree = FamilyTree(
+            id = "t_alpha",
+            treeName = "Alpha Branch",
+            branchCategory = "EXTENDED",
+            referencePersonId = "other"
+        )
+        val selfTree = FamilyTree(
+            id = "t_self",
+            treeName = "Chandru Home Branch",
+            branchCategory = "EXTENDED",
+            referencePersonId = "me_self"
+        )
+
+        val partitioned = TreeConnectivityHelper.partitionImmediateAndOtherTrees(
+            trees = listOf(alphaTree, selfTree),
+            spaceSelfPersonId = "me_self"
+        )
+
+        assertEquals(selfTree.id, partitioned.primaryImmediateTree?.id)
+        assertEquals(listOf(alphaTree.id), partitioned.otherTrees.map { it.id })
+    }
 }
+

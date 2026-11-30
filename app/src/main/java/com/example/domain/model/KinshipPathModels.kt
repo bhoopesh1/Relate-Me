@@ -187,6 +187,8 @@ data class ResolvedRelation(
     val customRelationId: String? = null,
     val customForwardOrInverseLabel: String? = null,
     val needsAgeOrderConfirmation: Boolean = false,
+    val customTitleOverrideId: String? = null,
+    val autoDetectedTitle: String? = null,
 )
 
 data class DeletionImpactPreview(

@@ -10,12 +10,38 @@ data class TreeConnectivityScope(
     val connectedPersonIds: Set<String>,
 )
 
+data class PartitionedTrees(
+    val primaryImmediateTree: FamilyTree?,
+    val otherTrees: List<FamilyTree>,
+)
+
 /**
  * Computes which family trees are connected to [activeTree] either by sharing members
  * or by having a direct [Relationship] edge bridging members across trees.
  * Disjoint trees with no connection are isolated in [TreeConnectivityScope.unconnectedTreeIds].
  */
 object TreeConnectivityHelper {
+
+    fun isImmediateFamilyTree(tree: FamilyTree): Boolean =
+        tree.branchCategory.equals("CORE", ignoreCase = true) ||
+            tree.treeName.equals("My Immediate Family", ignoreCase = true)
+
+    fun partitionImmediateAndOtherTrees(
+        trees: List<FamilyTree>,
+        includeArchived: Boolean = false,
+        spaceSelfPersonId: String? = null,
+    ): PartitionedTrees {
+        val visible = if (includeArchived) trees else trees.filter { !it.archived }
+        if (visible.isEmpty()) return PartitionedTrees(null, emptyList())
+        val primary = visible.firstOrNull { !it.archived && isImmediateFamilyTree(it) }
+            ?: visible.firstOrNull { isImmediateFamilyTree(it) }
+            ?: visible.firstOrNull { !spaceSelfPersonId.isNullOrBlank() && it.referencePersonId == spaceSelfPersonId }
+            ?: visible.first()
+        val others = visible
+            .filter { it.id != primary.id }
+            .sortedWith(compareBy<FamilyTree> { it.archived }.thenBy { it.treeName.lowercase() })
+        return PartitionedTrees(primaryImmediateTree = primary, otherTrees = others)
+    }
 
     fun computeScope(
         activeTree: FamilyTree?,

@@ -11,6 +11,9 @@ interface RelateYouDao {
     @Query("SELECT * FROM cached_spaces")
     fun observeSpaces(): Flow<List<CachedSpaceEntity>>
 
+    @Query("SELECT * FROM cached_spaces")
+    suspend fun getAllSpaces(): List<CachedSpaceEntity>
+
     @Query("SELECT * FROM cached_spaces WHERE id = :spaceId LIMIT 1")
     suspend fun getSpaceById(spaceId: String): CachedSpaceEntity?
 

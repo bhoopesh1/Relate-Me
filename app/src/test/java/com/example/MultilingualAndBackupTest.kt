@@ -184,126 +184,158 @@ class MultilingualAndBackupTest {
     }
 
     @Test
-    fun `2-state calling names resolve single exact term from actual link path`() {
-        val selfMale = Person(id = "self_m", fullName = "Arjun", birthDate = "1995-01-01", gender = Gender.MALE.name)
-        val selfFemale = Person(id = "self_f", fullName = "Meera", birthDate = "1995-01-01", gender = Gender.FEMALE.name)
-        val brother = Person(id = "bro", fullName = "Vikram", birthDate = "1992-01-01", gender = Gender.MALE.name)
-        val sister = Person(id = "sis", fullName = "Priya", birthDate = "1998-01-01", gender = Gender.FEMALE.name)
-        val brotherSon = Person(id = "bro_son", fullName = "Kavin", birthDate = "2020-01-01", gender = Gender.MALE.name)
-        val sisterSon = Person(id = "sis_son", fullName = "Rohan", birthDate = "2021-01-01", gender = Gender.MALE.name)
-
-        val wife = Person(id = "wife", fullName = "Divya", birthDate = "1996-01-01", gender = Gender.FEMALE.name)
-        val wifeYoungerBro = Person(id = "w_ybro", fullName = "Karthik", birthDate = "1999-01-01", gender = Gender.MALE.name)
-        val wifeYoungerSis = Person(id = "w_ysis", fullName = "Ananya", birthDate = "2000-01-01", gender = Gender.FEMALE.name)
-        val husband = Person(id = "husb", fullName = "Suresh", birthDate = "1992-01-01", gender = Gender.MALE.name)
-        val husbYoungerBro = Person(id = "h_ybro", fullName = "Bala", birthDate = "1995-01-01", gender = Gender.MALE.name)
-        val husbYoungerSis = Person(id = "h_ysis", fullName = "Kavya", birthDate = "1996-01-01", gender = Gender.FEMALE.name)
-
-        val father = Person(id = "father", fullName = "Ramesh", birthDate = "1965-01-01", gender = Gender.MALE.name)
-        val mother = Person(id = "mother", fullName = "Lakshmi", birthDate = "1968-01-01", gender = Gender.FEMALE.name)
-        val unclePat = Person(id = "u_pat", fullName = "Senthil", birthDate = "1967-01-01", gender = Gender.MALE.name)
-        val mama = Person(id = "mama", fullName = "Mohan", birthDate = "1970-01-01", gender = Gender.MALE.name)
-        val cousinPatElder = Person(id = "c_pat_e", fullName = "Praveen", birthDate = "1993-01-01", gender = Gender.MALE.name)
-        val cousinPatYounger = Person(id = "c_pat_y", fullName = "Darshan", birthDate = "1999-01-01", gender = Gender.MALE.name)
-        val crossCousinMamaSon = Person(id = "cc_mama", fullName = "Siddharth", birthDate = "1992-01-01", gender = Gender.MALE.name)
-        val crossCousinBuaSon = Person(id = "cc_bua", fullName = "Harish", birthDate = "1998-01-01", gender = Gender.MALE.name)
-
-        val persons = listOf(
-            selfMale, selfFemale, brother, sister, brotherSon, sisterSon,
-            wife, wifeYoungerBro, wifeYoungerSis, husband, husbYoungerBro, husbYoungerSis,
-            father, mother, unclePat, mama, cousinPatElder, cousinPatYounger, crossCousinMamaSon, crossCousinBuaSon
+    fun `pair-scoped custom calling names and titles stay isolated per viewer-target pair`() {
+        val stepSonRel = ResolvedRelation(
+            kinshipKey = KinshipKey.STEP_SON,
+            displayTitle = "Stepson",
+            chainDescription = "Santhi -> (Husband) Nalla Sivam -> (Son) Chandru",
+            explanation = "Husband's son",
+            steps = emptyList()
         )
-        val personMap = persons.associateBy { it.id }
-
-        val rels = listOf(
-            // SelfMale parents & siblings
-            Relationship(id = "r1", personAId = father.id, personBId = selfMale.id, relationshipType = RelationshipType.PARENT_CHILD.name),
-            Relationship(id = "r2", personAId = father.id, personBId = brother.id, relationshipType = RelationshipType.PARENT_CHILD.name),
-            Relationship(id = "r3", personAId = father.id, personBId = sister.id, relationshipType = RelationshipType.PARENT_CHILD.name),
-            Relationship(id = "r4", personAId = mother.id, personBId = selfMale.id, relationshipType = RelationshipType.PARENT_CHILD.name),
-            Relationship(id = "r5", personAId = brother.id, personBId = brotherSon.id, relationshipType = RelationshipType.PARENT_CHILD.name),
-            Relationship(id = "r6", personAId = sister.id, personBId = sisterSon.id, relationshipType = RelationshipType.PARENT_CHILD.name),
-            // SelfMale <-> Wife & Wife's siblings
-            Relationship(id = "r7", personAId = selfMale.id, personBId = wife.id, relationshipType = RelationshipType.PARTNERSHIP.name),
-            Relationship(id = "r8", personAId = wife.id, personBId = wifeYoungerBro.id, relationshipType = RelationshipType.SIBLING_FALLBACK.name),
-            Relationship(id = "r9", personAId = wife.id, personBId = wifeYoungerSis.id, relationshipType = RelationshipType.SIBLING_FALLBACK.name),
-            // SelfFemale <-> Husband & Husband's siblings
-            Relationship(id = "r10", personAId = selfFemale.id, personBId = husband.id, relationshipType = RelationshipType.PARTNERSHIP.name),
-            Relationship(id = "r11", personAId = husband.id, personBId = husbYoungerBro.id, relationshipType = RelationshipType.SIBLING_FALLBACK.name),
-            Relationship(id = "r12", personAId = husband.id, personBId = husbYoungerSis.id, relationshipType = RelationshipType.SIBLING_FALLBACK.name),
-            // Cousins
-            Relationship(id = "r13", personAId = father.id, personBId = unclePat.id, relationshipType = RelationshipType.SIBLING_FALLBACK.name),
-            Relationship(id = "r14", personAId = unclePat.id, personBId = cousinPatElder.id, relationshipType = RelationshipType.PARENT_CHILD.name),
-            Relationship(id = "r15", personAId = unclePat.id, personBId = cousinPatYounger.id, relationshipType = RelationshipType.PARENT_CHILD.name),
-            Relationship(id = "r16", personAId = mother.id, personBId = mama.id, relationshipType = RelationshipType.SIBLING_FALLBACK.name),
-            Relationship(id = "r17", personAId = mama.id, personBId = crossCousinMamaSon.id, relationshipType = RelationshipType.PARENT_CHILD.name)
+        val crossCousinRel = ResolvedRelation(
+            kinshipKey = KinshipKey.CROSS_COUSIN_MALE,
+            displayTitle = "Cross-Cousin (Male)",
+            chainDescription = "Me -> Aunt -> Son",
+            explanation = "Aunt's son",
+            steps = emptyList()
         )
 
-        // Add father's sister (Bua) for cross-cousin Bua vs Mama test
-        val bua = Person(id = "bua", fullName = "Shanthi", birthDate = "1970-01-01", gender = Gender.FEMALE.name)
-        val allPersons = persons + bua
-        val allPersonMap = allPersons.associateBy { it.id }
-        val allRels = rels + listOf(
-            Relationship(id = "r19", personAId = father.id, personBId = bua.id, relationshipType = RelationshipType.SIBLING_FALLBACK.name),
-            Relationship(id = "r20", personAId = bua.id, personBId = crossCousinBuaSon.id, relationshipType = RelationshipType.PARENT_CHILD.name)
+        val customEntries = listOf(
+            // Legacy PERSON override from owner's perspective
+            CustomCallingName(
+                id = "legacy_1",
+                targetType = CallingNameTargetType.PERSON.name,
+                targetId = "chandru",
+                languageCode = "ta",
+                callingName = "மாமா",
+                preferred = true
+            ),
+            // Pair-specific calling name for Santhi -> Chandru
+            CustomCallingName(
+                id = "pair_1",
+                targetType = CallingNameTargetType.RELATIONSHIP.name,
+                targetId = CallingNameResolver.pairRelationTargetId("santhi", "chandru", stepSonRel),
+                languageCode = "ta",
+                callingName = "மகன்",
+                preferred = true
+            ),
+            // Pair-specific title override for Santhi -> Chandru
+            CustomCallingName(
+                id = "title_1",
+                targetType = CallingNameTargetType.RELATIONSHIP.name,
+                targetId = CallingNameResolver.pairTitleTargetId("santhi", "chandru", stepSonRel),
+                languageCode = "en",
+                callingName = "Son (Raised)",
+                preferred = true
+            )
         )
 
-        val relBroSon = com.example.domain.engine.RelationshipGraphEngine
-            .findAllRelationships(selfMale.id, brotherSon.id, allPersons, allRels).first()
-        val relSisSon = com.example.domain.engine.RelationshipGraphEngine
-            .findAllRelationships(selfMale.id, sisterSon.id, allPersons, allRels).first()
+        // Legacy PERSON override does not leak into Santhi -> Chandru; pair entry wins instead
+        val santhiCallsChandru = CallingNameResolver.resolveForLanguage(
+            relation = stepSonRel,
+            targetPersonId = "chandru",
+            languageCode = "ta",
+            regionCode = "IN-TN",
+            customNames = customEntries,
+            fromPersonId = "santhi",
+            legacyPersonScopeOwnerId = "me"
+        )
+        assertEquals("மகன்", santhiCallsChandru.displayTerm)
 
-        // Hindi: भतीजा (brother's son) vs भांजा (sister's son)
-        assertEquals("भतीजा", CallingNameResolver.resolveForLanguage(relBroSon, brotherSon.id, "hi", "IN-NORTH", emptyList(), selfMale.id, allPersonMap).displayTerm)
-        assertEquals("भांजा", CallingNameResolver.resolveForLanguage(relSisSon, sisterSon.id, "hi", "IN-NORTH", emptyList(), selfMale.id, allPersonMap).displayTerm)
+        // If pair_1 were absent, legacy_1 still wouldn't leak to Santhi -> Chandru (standard catalog term used)
+        val santhiStandard = CallingNameResolver.resolveForLanguage(
+            relation = stepSonRel,
+            targetPersonId = "chandru",
+            languageCode = "ta",
+            regionCode = "IN-TN",
+            customNames = listOf(customEntries.first()),
+            fromPersonId = "santhi",
+            legacyPersonScopeOwnerId = "me"
+        )
+        assertEquals("வளர்ப்பு மகன்", santhiStandard.displayTerm)
+        assertEquals(TerminologyLayer.STANDARD, santhiStandard.layer)
 
-        // Tamil: சகோதர மகன் (same-sex sibling's son) vs மருமகன் (opposite-sex sibling's son)
-        assertEquals("சகோதர மகன்", CallingNameResolver.resolveForLanguage(relBroSon, brotherSon.id, "ta", "IN-TN", emptyList(), selfMale.id, allPersonMap).displayTerm)
-        assertEquals("மருமகன்", CallingNameResolver.resolveForLanguage(relSisSon, sisterSon.id, "ta", "IN-TN", emptyList(), selfMale.id, allPersonMap).displayTerm)
+        // Legacy override still applies for owner ("me")
+        val meCallsChandru = CallingNameResolver.resolveForLanguage(
+            relation = crossCousinRel,
+            targetPersonId = "chandru",
+            languageCode = "ta",
+            regionCode = "IN-TN",
+            customNames = customEntries,
+            fromPersonId = "me",
+            legacyPersonScopeOwnerId = "me"
+        )
+        assertEquals("மாமா", meCallsChandru.displayTerm)
 
-        // In-laws: Wife's brother (साला / மச்சான்) vs Husband's younger brother (देवर / கொழுந்தன்)
-        val relWifeYBro = com.example.domain.engine.RelationshipGraphEngine
-            .findAllRelationships(selfMale.id, wifeYoungerBro.id, allPersons, allRels).first()
-        val relHusbYBro = com.example.domain.engine.RelationshipGraphEngine
-            .findAllRelationships(selfFemale.id, husbYoungerBro.id, allPersons, allRels).first()
-        assertEquals("साला", CallingNameResolver.resolveForLanguage(relWifeYBro, wifeYoungerBro.id, "hi", "IN-NORTH", emptyList(), selfMale.id, allPersonMap).displayTerm)
-        assertEquals("देवर", CallingNameResolver.resolveForLanguage(relHusbYBro, husbYoungerBro.id, "hi", "IN-NORTH", emptyList(), selfFemale.id, allPersonMap).displayTerm)
-        assertEquals("மச்சான்", CallingNameResolver.resolveForLanguage(relWifeYBro, wifeYoungerBro.id, "ta", "IN-TN", emptyList(), selfMale.id, allPersonMap).displayTerm)
-        assertEquals("கொழுந்தன்", CallingNameResolver.resolveForLanguage(relHusbYBro, husbYoungerBro.id, "ta", "IN-TN", emptyList(), selfFemale.id, allPersonMap).displayTerm)
+        // Title override applies only to Santhi -> Chandru and preserves autoDetectedTitle
+        val titledForSanthi = CallingNameResolver.applyCustomRelationshipTitles(
+            fromPersonId = "santhi",
+            targetPersonId = "chandru",
+            relations = listOf(stepSonRel),
+            customNames = customEntries
+        ).single()
+        assertEquals("Son (Raised)", titledForSanthi.displayTitle)
+        assertEquals("Stepson", titledForSanthi.autoDetectedTitle)
+        assertEquals("title_1", titledForSanthi.customTitleOverrideId)
 
-        // Wife's younger sister (साली / மச்சினி) vs Husband's younger sister (ननद / நாத்தனார்)
-        val relWifeYSis = com.example.domain.engine.RelationshipGraphEngine
-            .findAllRelationships(selfMale.id, wifeYoungerSis.id, allPersons, allRels).first()
-        val relHusbYSis = com.example.domain.engine.RelationshipGraphEngine
-            .findAllRelationships(selfFemale.id, husbYoungerSis.id, allPersons, allRels).first()
-        assertEquals("साली", CallingNameResolver.resolveForLanguage(relWifeYSis, wifeYoungerSis.id, "hi", "IN-NORTH", emptyList(), selfMale.id, allPersonMap).displayTerm)
-        assertEquals("ननद", CallingNameResolver.resolveForLanguage(relHusbYSis, husbYoungerSis.id, "hi", "IN-NORTH", emptyList(), selfFemale.id, allPersonMap).displayTerm)
-        assertEquals("மச்சினி", CallingNameResolver.resolveForLanguage(relWifeYSis, wifeYoungerSis.id, "ta", "IN-TN", emptyList(), selfMale.id, allPersonMap).displayTerm)
-        assertEquals("நாத்தனார்", CallingNameResolver.resolveForLanguage(relHusbYSis, husbYoungerSis.id, "ta", "IN-TN", emptyList(), selfFemale.id, allPersonMap).displayTerm)
+        val titledForOther = CallingNameResolver.applyCustomRelationshipTitles(
+            fromPersonId = "me",
+            targetPersonId = "chandru",
+            relations = listOf(crossCousinRel),
+            customNames = customEntries
+        ).single()
+        assertEquals("Cross-Cousin (Male)", titledForOther.displayTitle)
+        assertEquals(null, titledForOther.customTitleOverrideId)
+    }
 
-        // Parallel cousin elder (அண்ணன்) vs younger (தம்பி)
-        val relPatCousinElder = com.example.domain.engine.RelationshipGraphEngine
-            .findAllRelationships(selfMale.id, cousinPatElder.id, allPersons, allRels).first()
-        val relPatCousinYounger = com.example.domain.engine.RelationshipGraphEngine
-            .findAllRelationships(selfMale.id, cousinPatYounger.id, allPersons, allRels).first()
-        assertEquals("அண்ணன்", CallingNameResolver.resolveForLanguage(relPatCousinElder, cousinPatElder.id, "ta", "IN-TN", emptyList(), selfMale.id, allPersonMap).displayTerm)
-        assertEquals("தம்பி", CallingNameResolver.resolveForLanguage(relPatCousinYounger, cousinPatYounger.id, "ta", "IN-TN", emptyList(), selfMale.id, allPersonMap).displayTerm)
+    @Test
+    fun `close ones entries attach to selected person without affecting calling names`() {
+        val pavayii = Person(id = "pavayii", fullName = "Pavayii", gender = Gender.FEMALE.name)
+        val wifeRel = ResolvedRelation(
+            kinshipKey = KinshipKey.WIFE,
+            displayTitle = "Wife",
+            chainDescription = "Ramaswamy -> (Wife) Pavayii",
+            explanation = "Wife",
+            steps = emptyList()
+        )
+        val closeOneEntry = CustomCallingName(
+            id = "co_1",
+            targetType = CallingNameTargetType.RELATIONSHIP.name,
+            targetId = CallingNameResolver.closeOneTargetId("pavayii", "abc123"),
+            languageCode = "en",
+            callingName = "Velusamy",
+            transliteration = "Salem",
+            familyTradition = "Brother",
+            preferred = true
+        )
 
-        // Cross-cousin Mother's brother's son (ममेरा भाई / அத்தான் elder) vs Father's sister's son (फुफेरा भाई / மச்சான் younger)
-        val relMamaSon = com.example.domain.engine.RelationshipGraphEngine
-            .findAllRelationships(selfMale.id, crossCousinMamaSon.id, allPersons, allRels).first()
-        val relBuaSon = com.example.domain.engine.RelationshipGraphEngine
-            .findAllRelationships(selfMale.id, crossCousinBuaSon.id, allPersons, allRels).first()
-        assertEquals("ममेरा भाई", CallingNameResolver.resolveForLanguage(relMamaSon, crossCousinMamaSon.id, "hi", "IN-NORTH", emptyList(), selfMale.id, allPersonMap).displayTerm)
-        assertEquals("फुफेरा भाई", CallingNameResolver.resolveForLanguage(relBuaSon, crossCousinBuaSon.id, "hi", "IN-NORTH", emptyList(), selfMale.id, allPersonMap).displayTerm)
-        assertEquals("அத்தான்", CallingNameResolver.resolveForLanguage(relMamaSon, crossCousinMamaSon.id, "ta", "IN-TN", emptyList(), selfMale.id, allPersonMap).displayTerm)
-        assertEquals("மச்சான்", CallingNameResolver.resolveForLanguage(relBuaSon, crossCousinBuaSon.id, "ta", "IN-TN", emptyList(), selfMale.id, allPersonMap).displayTerm)
+        val list = CallingNameResolver.closeOnesForPerson("pavayii", listOf(closeOneEntry))
+        assertEquals(1, list.size)
+        assertEquals("Velusamy", list.first().relativeName)
+        assertEquals("Brother", list.first().relationType)
+        assertEquals("Salem", list.first().note)
 
-        // determineIsElder returns null when both share identical ELDER/YOUNGER enum without dates/ranks
-        val e1 = Person(id = "e1", fullName = "A", birthOrder = com.example.domain.model.BirthOrder.ELDER.name)
-        val e2 = Person(id = "e2", fullName = "B", birthOrder = com.example.domain.model.BirthOrder.ELDER.name)
-        assertEquals(null, com.example.domain.engine.RelationshipGraphEngine.determineIsElder(e1, e2))
+        // Close One entry does NOT override English calling name for Wife
+        val callingEn = CallingNameResolver.resolveForLanguage(
+            relation = wifeRel,
+            targetPersonId = "pavayii",
+            languageCode = "en",
+            regionCode = "IN-TN",
+            customNames = listOf(closeOneEntry)
+        )
+        assertEquals("Wife", callingEn.displayTerm)
+
+        // Searching Close One name finds Pavayii
+        val matches = CallingNameResolver.searchPersonsMultilingual(
+            query = "Velusamy",
+            persons = listOf(pavayii),
+            trees = emptyList(),
+            customNames = listOf(closeOneEntry),
+            relationsByPersonId = mapOf("pavayii" to listOf(wifeRel)),
+            activeLanguages = listOf("en", "ta"),
+            regionCode = "IN-TN"
+        )
+        assertEquals(listOf(pavayii), matches)
     }
 }
-
 

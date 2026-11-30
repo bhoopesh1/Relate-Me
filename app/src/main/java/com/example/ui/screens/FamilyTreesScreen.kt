@@ -140,11 +140,13 @@ import com.example.domain.engine.PersonNameDisambiguator
 import com.example.domain.engine.RelationshipGraphEngine
 import com.example.domain.engine.TreeConnectivityHelper
 import com.example.domain.engine.UnitWorldBounds
+import com.example.domain.i18n.CallingNameResolver
 import com.example.domain.model.BiologicalStatus
 import com.example.domain.model.EdgeColorToken
 import com.example.domain.model.EdgeLineStyle
 import com.example.domain.model.FamilyTree
 import com.example.domain.model.Gender
+import com.example.domain.model.KinshipKey
 import com.example.domain.model.PartnershipStatus
 import com.example.domain.model.Person
 import com.example.domain.model.Relationship
@@ -153,6 +155,7 @@ import com.example.domain.model.ResolvedRelation
 import com.example.domain.model.TreeViewMode
 import com.example.domain.model.VisualMode
 import com.example.ui.components.AvatarBadge
+import com.example.ui.components.OtherFamiliesPickerDialog
 import com.example.ui.theme.DeceasedAccent
 import com.example.ui.theme.DeceasedSurface
 import com.example.ui.theme.HeritageNavy
@@ -205,6 +208,7 @@ fun FamilyTreesScreen(
     ) -> Unit = { aId, bId, _, _, status, startDate, _, _, _, _, _, notes ->
         onConnectViaMarriage(aId, bId, status, startDate, notes)
     },
+    onSetNoDirectConnection: (String, String) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
 ) {
     var treeSearch by remember { mutableStateOf("") }
@@ -215,9 +219,18 @@ fun FamilyTreesScreen(
     var showMarriageBridgeDialog by remember { mutableStateOf(false) }
     var showLinkExistingDialog by remember { mutableStateOf(false) }
     var showShareDialog by remember { mutableStateOf(false) }
+    var showOtherFamiliesDialog by remember { mutableStateOf(false) }
     var highlightedPersonId by remember(data.referencePerson?.id) { mutableStateOf(data.referencePerson?.id) }
 
     var isControlsExpanded by rememberSaveable { mutableStateOf(false) }
+
+    val partitionedTrees = remember(data.trees, showArchived, data.space.selfPersonId) {
+        TreeConnectivityHelper.partitionImmediateAndOtherTrees(
+            trees = data.trees,
+            includeArchived = showArchived,
+            spaceSelfPersonId = data.space.selfPersonId
+        )
+    }
 
     val treeConnectivityScope = remember(data.activeTree, data.trees, data.relationships, showArchived) {
         TreeConnectivityHelper.computeScope(
@@ -230,7 +243,14 @@ fun FamilyTreesScreen(
 
     val personById = remember(data.persons) { data.persons.associateBy { it.id } }
 
-    val allSearchMatchingTrees = remember(data.trees, treeSearch, showArchived, personById, data.displayNameByPersonId) {
+    val allSearchMatchingTrees = remember(
+        data.trees,
+        treeSearch,
+        showArchived,
+        personById,
+        data.displayNameByPersonId,
+        partitionedTrees.primaryImmediateTree?.id
+    ) {
         val q = treeSearch.trim()
         data.trees.filter { tree ->
             (showArchived || !tree.archived) &&
@@ -245,7 +265,11 @@ fun FamilyTreesScreen(
                                 data.displayNameByPersonId[pid]?.contains(q, ignoreCase = true) == true
                             )
                     })
-        }
+        }.sortedWith(
+            compareByDescending<FamilyTree> { it.id == partitionedTrees.primaryImmediateTree?.id }
+                .thenBy { it.archived }
+                .thenBy { it.treeName.lowercase() }
+        )
     }
 
     val filteredTrees = remember(
@@ -411,7 +435,11 @@ fun FamilyTreesScreen(
                         modifier = Modifier.padding(24.dp)
                     ) {
                         Text(
-                            text = "No relatives in this branch yet. Add or link a relative!",
+                            text = if (data.isAlternateSpace) {
+                                "No blocks in this alternate space yet. Add people from Home or link blocks anytime."
+                            } else {
+                                "No relatives in this branch yet. Add or link a relative!"
+                            },
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -435,6 +463,7 @@ fun FamilyTreesScreen(
                     graphRootId,
                     data.referencePerson?.id,
                     data.relationsByPersonId,
+                    data.callingNames,
                     visibleIdSet,
                     data.persons,
                     data.relationships
@@ -442,12 +471,20 @@ fun FamilyTreesScreen(
                     if (graphRootId == null || graphRootId == data.referencePerson?.id) {
                         data.relationsByPersonId
                     } else {
-                        RelationshipGraphEngine.findAllRelationshipsBatch(
+                        val batch = RelationshipGraphEngine.findAllRelationshipsBatch(
                             fromPersonId = graphRootId,
                             targetPersonIds = visibleIdSet,
                             allPersons = data.persons,
                             allRelationships = data.relationships
                         )
+                        batch.mapValues { (personId, rels) ->
+                            CallingNameResolver.applyCustomRelationshipTitles(
+                                fromPersonId = graphRootId,
+                                targetPersonId = personId,
+                                relations = rels,
+                                customNames = data.callingNames
+                            )
+                        }
                     }
                 }
                 InteractiveGraphCanvas(
@@ -463,7 +500,8 @@ fun FamilyTreesScreen(
                         highlightedPersonId = person.id
                         onOpenPerson(person.id)
                     },
-                    onCreateBlockRelationship = onCreateBlockRelationship
+                    onCreateBlockRelationship = onCreateBlockRelationship,
+                    onSetNoDirectConnection = onSetNoDirectConnection
                 )
             }
 
@@ -633,20 +671,94 @@ fun FamilyTreesScreen(
                                 }
                             }
 
-                            // Branch Chips
+                            // Branch Chips: My Immediate Family first, and all remaining families inside Others
+                            val primaryTree = partitionedTrees.primaryImmediateTree
+                            val otherTrees = partitionedTrees.otherTrees
+                            val hasAnyOtherTrees = otherTrees.isNotEmpty() ||
+                                data.trees.any { it.id != primaryTree?.id }
+                            val activeOtherTree = data.activeTree?.takeIf { it.id != primaryTree?.id }
+
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                items(filteredTrees, key = { it.id }) { tree ->
-                                    FilterChip(
-                                        selected = tree.id == data.activeTree?.id,
-                                        onClick = { onSwitchTree(tree.id) },
-                                        label = {
-                                            Text(
-                                                text = if (tree.archived) "${tree.treeName} (Archived)" else "${tree.treeName} (${tree.personIds.size})",
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
+                                if (treeSearch.isBlank()) {
+                                    if (primaryTree != null) {
+                                        item(key = primaryTree.id) {
+                                            FilterChip(
+                                                selected = primaryTree.id == data.activeTree?.id,
+                                                onClick = { onSwitchTree(primaryTree.id) },
+                                                label = {
+                                                    Text(
+                                                        text = if (primaryTree.archived) {
+                                                            "${primaryTree.treeName} (Archived)"
+                                                        } else {
+                                                            "${primaryTree.treeName} (${primaryTree.personIds.size})"
+                                                        },
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                },
+                                                modifier = Modifier.testTag("tree_chip_immediate")
                                             )
                                         }
-                                    )
+                                    }
+                                    if (hasAnyOtherTrees) {
+                                        item(key = "other_families_chip") {
+                                            val othersCount = otherTrees.size
+                                            FilterChip(
+                                                selected = activeOtherTree != null,
+                                                onClick = { showOtherFamiliesDialog = true },
+                                                label = {
+                                                    Text(
+                                                        text = if (activeOtherTree != null) {
+                                                            "Others ($othersCount) • ${activeOtherTree.treeName}"
+                                                        } else {
+                                                            "Others ($othersCount)"
+                                                        },
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                },
+                                                trailingIcon = {
+                                                    Icon(
+                                                        Icons.Filled.KeyboardArrowDown,
+                                                        contentDescription = "Select or search other families",
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                },
+                                                modifier = Modifier.testTag("tree_chip_others")
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    items(filteredTrees, key = { it.id }) { tree ->
+                                        FilterChip(
+                                            selected = tree.id == data.activeTree?.id,
+                                            onClick = { onSwitchTree(tree.id) },
+                                            label = {
+                                                Text(
+                                                    text = if (tree.archived) "${tree.treeName} (Archived)" else "${tree.treeName} (${tree.personIds.size})",
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        )
+                                    }
+                                    if (hasAnyOtherTrees) {
+                                        item(key = "other_families_search_chip") {
+                                            FilterChip(
+                                                selected = false,
+                                                onClick = { showOtherFamiliesDialog = true },
+                                                label = { Text("Others (${otherTrees.size})") },
+                                                trailingIcon = {
+                                                    Icon(
+                                                        Icons.Filled.KeyboardArrowDown,
+                                                        contentDescription = "Select or search other families",
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                },
+                                                modifier = Modifier.testTag("tree_chip_others")
+                                            )
+                                        }
+                                    }
                                 }
                             }
 
@@ -773,6 +885,26 @@ fun FamilyTreesScreen(
                 }
             }
         }
+    }
+
+    // Other Families Search & Select Tab Dialog
+    if (showOtherFamiliesDialog) {
+        OtherFamiliesPickerDialog(
+            allTrees = data.trees,
+            primaryTree = partitionedTrees.primaryImmediateTree,
+            activeTreeId = data.activeTree?.id,
+            allPersons = data.persons,
+            allRelationships = data.relationships,
+            displayNameByPersonId = data.displayNameByPersonId,
+            initialShowArchived = showArchived,
+            onSelectTree = { treeId ->
+                onSwitchTree(treeId)
+                isControlsExpanded = false
+            },
+            onCreateNewTree = onOpenCreateTreeDialog,
+            onEditTree = onEditTreeDetails,
+            onDismiss = { showOtherFamiliesDialog = false }
+        )
     }
 
     // Active Tree Management Dialog
@@ -1155,6 +1287,7 @@ private fun InteractiveGraphCanvas(
         lineStyle: EdgeLineStyle,
         notes: String,
     ) -> Unit = { _, _, _, _, _, _, _, _, _, _, _, _ -> },
+    onSetNoDirectConnection: (String, String) -> Unit = { _, _ -> },
 ) {
     var zoom by remember { mutableFloatStateOf(1f) }
     var panOffset by remember { mutableStateOf(Offset.Zero) }
@@ -1400,15 +1533,16 @@ private fun InteractiveGraphCanvas(
 
             if (visualMode == VisualMode.TRADITIONAL_TREE) {
                 val levels = FamilyGraphLayoutHelper.computeGenerationLevels(persons, relationships, referencePersonId)
-                val orderedRows = FamilyGraphLayoutHelper.buildOrderedGenerationRows(
+                val visualRows = FamilyGraphLayoutHelper.buildBlockAwareRows(
                     displayUnits = displayUnits,
                     relationships = relationships,
-                    levels = levels
+                    levels = levels,
+                    maxIsolatedPerRow = 3
                 )
                 val vGap = with(density) { 185.dp.toPx() }
                 val hGap = with(density) { 286.dp.toPx() }
                 val startY = with(density) { 100.dp.toPx() }
-                orderedRows.forEachIndexed { lvlIdx, (_, row) ->
+                visualRows.forEachIndexed { lvlIdx, row ->
                     val rowWidth = (row.size - 1) * hGap
                     val startX = (widthPx / 2f) - (rowWidth / 2f)
                     row.forEachIndexed { colIdx, unit ->
@@ -1898,9 +2032,10 @@ private fun InteractiveGraphCanvas(
                             val cardW = GraphMetrics.SingleCardW
 
                             val rels = relationsByPersonId[person.id].orEmpty()
+                                .filter { it.kinshipKey != KinshipKey.NO_VISIBLE_CONNECTION }
                             val primaryTitle = if (person.id == referencePersonId) "Self (Reference)"
                             else if (rels.size > 1) "${rels.first().displayTitle} (+${rels.size - 1})"
-                            else rels.firstOrNull()?.displayTitle ?: "Relative"
+                            else rels.firstOrNull()?.displayTitle ?: "No Direct Connection"
 
                             val isRef = person.id == referencePersonId
                             val isHighlighted = person.id == highlightedPersonId
@@ -2565,6 +2700,11 @@ private fun InteractiveGraphCanvas(
                 onCreateBlockRelationship(aId, bId, type, bio, partnership, startDate, fwd, inv, sym, color, style, notes)
                 linkPairPending = null
                 linkingSource = null
+            },
+            onSetNoDirectConnection = { aId, bId ->
+                onSetNoDirectConnection(aId, bId)
+                linkPairPending = null
+                linkingSource = null
             }
         )
     }
@@ -2846,9 +2986,10 @@ private fun SplitGraphPersonCard(
     displayName: String = person.fullName,
     modifier: Modifier = Modifier,
 ) {
+    val activeRelations = relations.filter { it.kinshipKey != KinshipKey.NO_VISIBLE_CONNECTION }
     val primaryRel = if (isReference) "Self (Reference)"
-    else if (relations.size > 1) "${relations.first().displayTitle} (+${relations.size - 1})"
-    else relsTitleOrDefault(relations)
+    else if (activeRelations.size > 1) "${activeRelations.first().displayTitle} (+${activeRelations.size - 1})"
+    else relsTitleOrDefault(activeRelations)
 
     val vitalAccent = if (person.living) LivingAccent else DeceasedAccent
     val vitalSurface = if (person.living) LivingSurface else DeceasedSurface
@@ -2909,7 +3050,7 @@ private fun SplitGraphPersonCard(
                         style = MaterialTheme.typography.labelSmall,
                         lineHeight = 13.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = if (relations.size > 1) WarmGold else vitalAccent,
+                        color = if (activeRelations.size > 1) WarmGold else vitalAccent,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -2941,7 +3082,7 @@ private fun SplitGraphPersonCard(
 }
 
 private fun relsTitleOrDefault(relations: List<ResolvedRelation>): String =
-    relations.firstOrNull()?.displayTitle ?: "Relative"
+    relations.firstOrNull { it.kinshipKey != KinshipKey.NO_VISIBLE_CONNECTION }?.displayTitle ?: "No Direct Connection"
 
 private fun formatBlockSelectionLabel(
     selection: BlockLinkSelection,
@@ -2986,6 +3127,7 @@ private fun LinkTwoBlocksDialog(
         lineStyle: EdgeLineStyle,
         notes: String,
     ) -> Unit,
+    onSetNoDirectConnection: (String, String) -> Unit = { _, _ -> },
 ) {
     val sourceMembers = sourceSelection.unit.members
     var personAId by remember(sourceSelection) {
@@ -3011,6 +3153,7 @@ private fun LinkTwoBlocksDialog(
     }
     var expTargetBlock by remember { mutableStateOf(false) }
 
+    var noDirectConnection by remember { mutableStateOf(false) }
     var relType by remember { mutableStateOf(RelationshipType.PARTNERSHIP) }
     var parentIsA by remember { mutableStateOf(true) }
     var bioStatus by remember { mutableStateOf(BiologicalStatus.BIOLOGICAL) }
@@ -3027,9 +3170,11 @@ private fun LinkTwoBlocksDialog(
     val personA = personMap[personAId]
     val personB = personMap[personBId]
 
-    val previewNames = remember(personA, personB, relType, parentIsA, bioStatus, partnershipStatus, forwardLabel, inverseLabel, symmetric) {
+    val previewNames = remember(personA, personB, noDirectConnection, relType, parentIsA, bioStatus, partnershipStatus, forwardLabel, inverseLabel, symmetric) {
         if (personA == null || personB == null) {
             "Select two people to preview relation names"
+        } else if (noDirectConnection) {
+            "No Direct Connection — Both blocks remain separate with no link line (removes any direct link between them)."
         } else {
             val bioMod = when (bioStatus) {
                 BiologicalStatus.ADOPTIVE -> "Adoptive "
@@ -3210,6 +3355,12 @@ private fun LinkTwoBlocksDialog(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
+                        FilterChip(
+                            selected = noDirectConnection,
+                            onClick = { noDirectConnection = true },
+                            label = { Text("No Direct Connection") },
+                            modifier = Modifier.testTag("link_option_NO_DIRECT_CONNECTION")
+                        )
                         listOf(
                             RelationshipType.PARTNERSHIP to "Marriage / Spouse",
                             RelationshipType.PARENT_CHILD to "Parent → Child",
@@ -3218,8 +3369,11 @@ private fun LinkTwoBlocksDialog(
                             RelationshipType.CUSTOM to "Custom Name"
                         ).forEach { (rt, label) ->
                             FilterChip(
-                                selected = relType == rt,
-                                onClick = { relType = rt },
+                                selected = !noDirectConnection && relType == rt,
+                                onClick = {
+                                    noDirectConnection = false
+                                    relType = rt
+                                },
                                 label = { Text(label) },
                                 modifier = Modifier.testTag("link_option_${rt.name}")
                             )
@@ -3228,7 +3382,7 @@ private fun LinkTwoBlocksDialog(
                 }
 
                 // Direction swap for directional relations
-                if (relType == RelationshipType.PARENT_CHILD || relType == RelationshipType.GUARDIANSHIP) {
+                if (!noDirectConnection && (relType == RelationshipType.PARENT_CHILD || relType == RelationshipType.GUARDIANSHIP)) {
                     item {
                         val nameA = personA?.fullName ?: "Person A"
                         val nameB = personB?.fullName ?: "Person B"
@@ -3249,7 +3403,7 @@ private fun LinkTwoBlocksDialog(
                     }
                 }
 
-                if (relType == RelationshipType.PARTNERSHIP) {
+                if (!noDirectConnection && relType == RelationshipType.PARTNERSHIP) {
                     item {
                         Text("Relation Status:", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
                         Row(
@@ -3267,7 +3421,7 @@ private fun LinkTwoBlocksDialog(
                     }
                 }
 
-                if (relType == RelationshipType.PARENT_CHILD || relType == RelationshipType.SIBLING_FALLBACK) {
+                if (!noDirectConnection && (relType == RelationshipType.PARENT_CHILD || relType == RelationshipType.SIBLING_FALLBACK)) {
                     item {
                         Text("Biological / Legal Status:", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
                         Row(
@@ -3285,13 +3439,39 @@ private fun LinkTwoBlocksDialog(
                     }
                 }
 
-                if (relType == RelationshipType.CUSTOM) {
+                if (!noDirectConnection && relType == RelationshipType.CUSTOM) {
                     item {
+                        Text("Friend & Custom Presets:", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
+                        Spacer(Modifier.height(4.dp))
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            listOf(
+                                Triple("Friend", "Friend", true),
+                                Triple("Best Friend", "Best Friend", true),
+                                Triple("Distant Relative", "Distant Relative", true),
+                                Triple("Classmate", "Classmate", true),
+                                Triple("Colleague", "Colleague", true),
+                                Triple("Godparent", "Godchild", false)
+                            ).forEach { (fwd, inv, symVal) ->
+                                FilterChip(
+                                    selected = forwardLabel.equals(fwd, ignoreCase = true),
+                                    onClick = {
+                                        forwardLabel = fwd
+                                        inverseLabel = inv
+                                        symmetric = symVal
+                                    },
+                                    label = { Text(fwd) }
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(6.dp))
                         OutlinedTextField(
                             value = forwardLabel,
                             onValueChange = { forwardLabel = it },
                             label = { Text("Relation Name (A → B) *") },
-                            placeholder = { Text("e.g. Godfather, Mentor, Cousin-in-Law") },
+                            placeholder = { Text("e.g. Friend, Distant Relative, Godfather") },
                             singleLine = true,
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -3378,22 +3558,24 @@ private fun LinkTwoBlocksDialog(
                     }
                 }
 
-                item {
-                    OutlinedTextField(
-                        value = startDate,
-                        onValueChange = { startDate = it },
-                        label = { Text("Date / Year (optional)") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    OutlinedTextField(
-                        value = notes,
-                        onValueChange = { notes = it },
-                        label = { Text("Notes / Details (optional)") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                if (!noDirectConnection) {
+                    item {
+                        OutlinedTextField(
+                            value = startDate,
+                            onValueChange = { startDate = it },
+                            label = { Text("Date / Year (optional)") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        OutlinedTextField(
+                            value = notes,
+                            onValueChange = { notes = it },
+                            label = { Text("Notes / Details (optional)") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
                 }
             }
         },
@@ -3401,34 +3583,38 @@ private fun LinkTwoBlocksDialog(
             val isValid = personAId.isNotBlank() &&
                 personBId.isNotBlank() &&
                 personAId != personBId &&
-                (relType != RelationshipType.CUSTOM || forwardLabel.isNotBlank())
+                (noDirectConnection || relType != RelationshipType.CUSTOM || forwardLabel.isNotBlank())
             Button(
                 enabled = isValid,
                 onClick = {
-                    val effectiveA = if ((relType == RelationshipType.PARENT_CHILD || relType == RelationshipType.GUARDIANSHIP) && !parentIsA) {
-                        personBId
+                    if (noDirectConnection) {
+                        onSetNoDirectConnection(personAId, personBId)
                     } else {
-                        personAId
+                        val effectiveA = if ((relType == RelationshipType.PARENT_CHILD || relType == RelationshipType.GUARDIANSHIP) && !parentIsA) {
+                            personBId
+                        } else {
+                            personAId
+                        }
+                        val effectiveB = if (effectiveA == personAId) personBId else personAId
+                        onConfirmLink(
+                            effectiveA,
+                            effectiveB,
+                            relType,
+                            if (relType == RelationshipType.CUSTOM) BiologicalStatus.SOCIAL else bioStatus,
+                            if (relType == RelationshipType.PARTNERSHIP) partnershipStatus else PartnershipStatus.NONE,
+                            startDate.trim(),
+                            forwardLabel.trim(),
+                            if (symmetric) forwardLabel.trim() else inverseLabel.trim().ifBlank { forwardLabel.trim() },
+                            symmetric,
+                            colorToken,
+                            lineStyle,
+                            notes.trim()
+                        )
                     }
-                    val effectiveB = if (effectiveA == personAId) personBId else personAId
-                    onConfirmLink(
-                        effectiveA,
-                        effectiveB,
-                        relType,
-                        if (relType == RelationshipType.CUSTOM) BiologicalStatus.SOCIAL else bioStatus,
-                        if (relType == RelationshipType.PARTNERSHIP) partnershipStatus else PartnershipStatus.NONE,
-                        startDate.trim(),
-                        forwardLabel.trim(),
-                        if (symmetric) forwardLabel.trim() else inverseLabel.trim().ifBlank { forwardLabel.trim() },
-                        symmetric,
-                        colorToken,
-                        lineStyle,
-                        notes.trim()
-                    )
                 },
                 modifier = Modifier.testTag("confirm_link_blocks_button")
             ) {
-                Text("Create Link")
+                Text(if (noDirectConnection) "Set No Direct Connection" else "Create Link")
             }
         },
         dismissButton = {

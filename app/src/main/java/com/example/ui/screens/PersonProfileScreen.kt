@@ -20,12 +20,15 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Diversity3
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PersonAdd
@@ -38,10 +41,12 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -60,7 +65,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.domain.engine.CoupleGroupingHelper
 import com.example.domain.engine.PersonNameDisambiguator
+import com.example.domain.i18n.CallingNameResolver
+import com.example.domain.i18n.CloseOneRecord
 import com.example.domain.model.BiologicalStatus
+import com.example.domain.model.CallingNameTargetType
 import com.example.domain.model.DeletionImpactPreview
 import com.example.domain.model.FamilyTree
 import com.example.domain.model.Gender
@@ -68,7 +76,9 @@ import com.example.domain.model.PartnershipStatus
 import com.example.domain.model.Person
 import com.example.domain.model.Relationship
 import com.example.domain.model.RelationshipType
+import com.example.domain.model.ResolvedRelation
 import com.example.ui.components.AvatarBadge
+import com.example.ui.components.CustomizePairRelationDialog
 import com.example.ui.components.RelationNameStackBlock
 import com.example.ui.theme.DeceasedAccent
 import com.example.ui.theme.DeceasedContainer
@@ -76,6 +86,8 @@ import com.example.ui.theme.DeceasedSurface
 import com.example.ui.theme.LivingAccent
 import com.example.ui.theme.LivingContainer
 import com.example.ui.theme.LivingSurface
+import com.example.ui.theme.SageTeal
+import com.example.ui.theme.SageTealSoft
 import com.example.ui.viewmodel.WorkspaceData
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -98,6 +110,10 @@ fun PersonProfileScreen(
     onLinkToTree: (FamilyTree, String) -> Unit,
     onPreviewDeletion: (String) -> DeletionImpactPreview?,
     onConfirmDeletePerson: (String) -> Unit,
+    defaultCallingLanguage: String = "ta",
+    onSaveCustomCallingName: (CallingNameTargetType, String, String, String, String, String, String) -> Unit = { _, _, _, _, _, _, _ -> },
+    onDeleteCustomCallingName: (String) -> Unit = {},
+    onSaveCloseOne: (ownerPersonId: String, existingEntryId: String?, relativeName: String, relationType: String, note: String) -> Unit = { _, _, _, _, _ -> },
     modifier: Modifier = Modifier,
 ) {
     BackHandler { onBack() }
@@ -105,9 +121,15 @@ fun PersonProfileScreen(
     var deletionPreview by remember { mutableStateOf<DeletionImpactPreview?>(null) }
     var showLinkTreeDialog by remember { mutableStateOf(false) }
     var showEditChildOrderDialog by remember { mutableStateOf(false) }
+    var customizingRelation by remember { mutableStateOf<ResolvedRelation?>(null) }
+    var showCloseOneDialog by remember { mutableStateOf(false) }
+    var editingCloseOne by remember { mutableStateOf<CloseOneRecord?>(null) }
 
     val relations = data.relationsByPersonId[person.id].orEmpty()
     val callingPairs = data.callingNamesByPersonId[person.id].orEmpty()
+    val closeOnes = remember(person.id, data.callingNames) {
+        CallingNameResolver.closeOnesForPerson(person.id, data.callingNames)
+    }
     val privateContact = data.privateContacts.firstOrNull { it.personId == person.id }
     val memberTrees = data.trees.filter { person.id in it.personIds }
     val unlinkedTrees = data.trees.filter { !it.archived && person.id !in it.personIds }
@@ -411,6 +433,169 @@ fun PersonProfileScreen(
                     }
                 }
 
+                // Close Ones (inline relatives/contacts for this person without creating a separate tree block)
+                item {
+                    val shortName = person.fullName.substringBefore(" ").ifBlank { personDisplayName }
+                    Card(
+                        shape = RoundedCornerShape(18.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = BorderStroke(1.dp, SageTeal.copy(alpha = 0.45f)),
+                        modifier = Modifier.testTag("profile_close_ones_card")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(
+                                        Icons.Filled.Diversity3,
+                                        contentDescription = null,
+                                        tint = SageTeal,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Column {
+                                        Text(
+                                            text = "Close Ones (${closeOnes.size})",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = "Relatives for $shortName without creating a separate tree block",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (closeOnes.isEmpty()) {
+                                Surface(
+                                    color = SageTealSoft.copy(alpha = 0.45f),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = "No close ones added yet. Tap Add New One below to record their name and relation to $shortName.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(12.dp)
+                                    )
+                                }
+                            } else {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    closeOnes.forEach { entry ->
+                                        val initials = entry.relativeName
+                                            .split(" ")
+                                            .filter { it.isNotBlank() }
+                                            .take(2)
+                                            .joinToString("") { it.first().uppercase() }
+                                            .ifBlank { "?" }
+                                        Surface(
+                                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                            shape = RoundedCornerShape(12.dp),
+                                            border = BorderStroke(1.dp, SageTeal.copy(alpha = 0.25f)),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("close_one_item_${entry.id}")
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                            ) {
+                                                Surface(
+                                                    color = SageTealSoft,
+                                                    shape = CircleShape,
+                                                    modifier = Modifier.size(38.dp)
+                                                ) {
+                                                    Box(contentAlignment = Alignment.Center) {
+                                                        Text(
+                                                            text = initials,
+                                                            style = MaterialTheme.typography.labelLarge,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = SageTeal
+                                                        )
+                                                    }
+                                                }
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = entry.relativeName,
+                                                        style = MaterialTheme.typography.bodyMedium,
+                                                        fontWeight = FontWeight.SemiBold
+                                                    )
+                                                    Text(
+                                                        text = "$shortName's ${entry.relationType}",
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        fontWeight = FontWeight.Medium,
+                                                        color = SageTeal
+                                                    )
+                                                    if (entry.note.isNotBlank()) {
+                                                        Text(
+                                                            text = entry.note,
+                                                            style = MaterialTheme.typography.bodySmall,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                        )
+                                                    }
+                                                }
+                                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                                    IconButton(
+                                                        onClick = {
+                                                            editingCloseOne = entry
+                                                            showCloseOneDialog = true
+                                                        },
+                                                        modifier = Modifier.testTag("edit_close_one_${entry.id}")
+                                                    ) {
+                                                        Icon(
+                                                            Icons.Filled.Edit,
+                                                            contentDescription = "Edit ${entry.relativeName}",
+                                                            tint = MaterialTheme.colorScheme.primary
+                                                        )
+                                                    }
+                                                    IconButton(
+                                                        onClick = { onDeleteCustomCallingName(entry.id) },
+                                                        modifier = Modifier.testTag("delete_close_one_${entry.id}")
+                                                    ) {
+                                                        Icon(
+                                                            Icons.Filled.DeleteOutline,
+                                                            contentDescription = "Remove ${entry.relativeName}",
+                                                            tint = MaterialTheme.colorScheme.error
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            OutlinedButton(
+                                onClick = {
+                                    editingCloseOne = null
+                                    showCloseOneDialog = true
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("profile_add_close_one_button")
+                            ) {
+                                Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Add New One")
+                            }
+                        }
+                    }
+                }
+
                 // ALL Active Relationship Names & Calling Names (Stacked Down Below)
                 item {
                     Card(
@@ -434,7 +619,11 @@ fun PersonProfileScreen(
                                         fontWeight = FontWeight.Bold
                                     )
                                     Text(
-                                        text = "Every valid blood, marriage & custom link stacked below",
+                                        text = if (person.id == data.referencePerson?.id) {
+                                            "Reference profile for viewing relationships"
+                                        } else {
+                                            "How $personDisplayName relates to $refDisplayName • Customize each link below"
+                                        },
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -444,7 +633,15 @@ fun PersonProfileScreen(
                             RelationNameStackBlock(
                                 relations = relations,
                                 callingPairs = callingPairs,
-                                compact = false
+                                compact = false,
+                                viewerName = refDisplayName,
+                                targetName = personDisplayName,
+                                onCustomizeRelation = if (data.referencePerson != null && data.referencePerson.id != person.id) {
+                                    { rel -> customizingRelation = rel }
+                                } else null,
+                                onEditDirectLink = { relId ->
+                                    data.relationships.firstOrNull { it.id == relId }?.let(onEditRelationship)
+                                }
                             )
 
                             OutlinedButton(
@@ -702,8 +899,10 @@ fun PersonProfileScreen(
                                     ) {
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(otherName, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                                            val directionText = "$otherName is ${person.fullName.substringBefore(" ")}'s ${statusParts.firstOrNull().orEmpty()}"
+                                            val extraStatus = statusParts.drop(1).joinToString(" • ")
                                             Text(
-                                                text = statusParts.joinToString(" • "),
+                                                text = if (extraStatus.isNotBlank()) "$directionText • $extraStatus" else directionText,
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
@@ -972,4 +1171,160 @@ fun PersonProfileScreen(
             }
         )
     }
+
+    val activeRelToCustomize = customizingRelation
+    val refPerson = data.referencePerson
+    if (activeRelToCustomize != null && refPerson != null && refPerson.id != person.id) {
+        val singleEdgeRel = if (activeRelToCustomize.steps.size == 1) {
+            data.relationships.firstOrNull { it.id == activeRelToCustomize.steps.first().relationshipId }
+        } else null
+        CustomizePairRelationDialog(
+            fromPerson = refPerson,
+            toPerson = person,
+            relation = activeRelToCustomize,
+            fromName = refDisplayName,
+            toName = personDisplayName,
+            initialLang = defaultCallingLanguage,
+            customNames = data.callingNames,
+            onDismiss = { customizingRelation = null },
+            onSaveCustomLabel = onSaveCustomCallingName,
+            onDeleteCustomLabel = onDeleteCustomCallingName,
+            onEditDirectLink = singleEdgeRel?.let { edge ->
+                {
+                    customizingRelation = null
+                    onEditRelationship(edge)
+                }
+            }
+        )
+    }
+
+    if (showCloseOneDialog) {
+        val shortName = person.fullName.substringBefore(" ").ifBlank { personDisplayName }
+        val currentEdit = editingCloseOne
+        var relativeName by remember(currentEdit?.id) {
+            mutableStateOf(currentEdit?.relativeName ?: "")
+        }
+        var relationType by remember(currentEdit?.id) {
+            mutableStateOf(currentEdit?.relationType ?: "")
+        }
+        var noteText by remember(currentEdit?.id) {
+            mutableStateOf(currentEdit?.note ?: "")
+        }
+        val commonRelationTypes = listOf(
+            "Father",
+            "Mother",
+            "Brother",
+            "Sister",
+            "Husband",
+            "Wife",
+            "Son",
+            "Daughter",
+            "Uncle",
+            "Aunt",
+            "Cousin",
+            "Grandparent",
+            "Close Friend"
+        )
+
+        AlertDialog(
+            onDismissRequest = {
+                showCloseOneDialog = false
+                editingCloseOne = null
+            },
+            title = {
+                Text(
+                    text = if (currentEdit == null) "Add Close One for $shortName" else "Edit Close One",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "Add a relative or close contact directly under $personDisplayName without creating a separate block in the family tree.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = relativeName,
+                        onValueChange = { relativeName = it },
+                        label = { Text("Name *") },
+                        placeholder = { Text("e.g. Velusamy") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("close_one_name_input")
+                    )
+                    Text(
+                        text = "Type of Relation to $shortName",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        commonRelationTypes.forEach { preset ->
+                            FilterChip(
+                                selected = relationType.equals(preset, ignoreCase = true),
+                                onClick = { relationType = preset },
+                                label = { Text(preset, style = MaterialTheme.typography.labelSmall) }
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = relationType,
+                        onValueChange = { relationType = it },
+                        label = { Text("Relation Type * (e.g. Brother, Mother, Cousin)") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("close_one_type_input")
+                    )
+                    OutlinedTextField(
+                        value = noteText,
+                        onValueChange = { noteText = it },
+                        label = { Text("Note (optional, e.g. Village or Phone)") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("close_one_note_input")
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = relativeName.isNotBlank() && relationType.isNotBlank(),
+                    onClick = {
+                        onSaveCloseOne(
+                            person.id,
+                            currentEdit?.id,
+                            relativeName,
+                            relationType,
+                            noteText
+                        )
+                        showCloseOneDialog = false
+                        editingCloseOne = null
+                    },
+                    modifier = Modifier.testTag("save_close_one_button")
+                ) {
+                    Text(if (currentEdit == null) "Add" else "Save")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        showCloseOneDialog = false
+                        editingCloseOne = null
+                    }
+                ) { Text("Cancel") }
+            }
+        )
+    }
 }
+

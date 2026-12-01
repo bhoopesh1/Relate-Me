@@ -5,7 +5,11 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.domain.model.AppDateFormat
+import com.example.domain.model.AppThemePalette
+import com.example.domain.model.ConnectionStyleConfig
 import com.example.domain.model.ThemeMode
+import com.example.domain.model.VisualMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -17,13 +21,20 @@ data class LocalAppPreferences(
     val comparisonLanguages: List<String> = listOf("hi", "te", "ml", "kn"),
     val regionCode: String = "IN-TN",
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val themePalette: AppThemePalette = AppThemePalette.HERITAGE_NAVY,
+    val defaultVisualMode: VisualMode = VisualMode.TRADITIONAL_TREE,
+    val connectionStylesRaw: String = "",
     val rtlPreviewEnabled: Boolean = false,
     val activeSpaceId: String = "",
     val activeTreeId: String = "",
     val referencePersonId: String = "",
     val includeHiddenForSelf: Boolean = true,
     val guestModeEnabled: Boolean = false,
-)
+    val dateFormat: AppDateFormat = AppDateFormat.DD_MM_YYYY,
+) {
+    val connectionStyleConfig: ConnectionStyleConfig
+        get() = ConnectionStyleConfig.deserialize(connectionStylesRaw)
+}
 
 class UserPreferencesRepository(private val context: Context) {
 
@@ -33,12 +44,16 @@ class UserPreferencesRepository(private val context: Context) {
         val COMPARISON_LANGS = stringPreferencesKey("comparison_languages")
         val REGION_CODE = stringPreferencesKey("region_code")
         val THEME_MODE = stringPreferencesKey("theme_mode")
+        val THEME_PALETTE = stringPreferencesKey("theme_palette")
+        val DEFAULT_VISUAL_MODE = stringPreferencesKey("default_visual_mode")
+        val CONNECTION_STYLES = stringPreferencesKey("connection_styles")
         val RTL_PREVIEW = booleanPreferencesKey("rtl_preview")
         val ACTIVE_SPACE_ID = stringPreferencesKey("active_space_id")
         val ACTIVE_TREE_ID = stringPreferencesKey("active_tree_id")
         val REF_PERSON_ID = stringPreferencesKey("reference_person_id")
         val INCLUDE_HIDDEN = booleanPreferencesKey("include_hidden")
         val GUEST_MODE = booleanPreferencesKey("guest_mode_enabled")
+        val DATE_FORMAT = stringPreferencesKey("date_format")
     }
 
     val preferencesFlow: Flow<LocalAppPreferences> = context.relateYouPrefs.data.map { prefs ->
@@ -49,12 +64,16 @@ class UserPreferencesRepository(private val context: Context) {
                 .split(",").filter { it.isNotBlank() },
             regionCode = prefs[Keys.REGION_CODE] ?: "IN-TN",
             themeMode = ThemeMode.safeValueOf(prefs[Keys.THEME_MODE]),
+            themePalette = AppThemePalette.safeValueOf(prefs[Keys.THEME_PALETTE]),
+            defaultVisualMode = VisualMode.safeValueOf(prefs[Keys.DEFAULT_VISUAL_MODE]),
+            connectionStylesRaw = prefs[Keys.CONNECTION_STYLES] ?: "",
             rtlPreviewEnabled = prefs[Keys.RTL_PREVIEW] ?: false,
             activeSpaceId = prefs[Keys.ACTIVE_SPACE_ID] ?: "",
             activeTreeId = prefs[Keys.ACTIVE_TREE_ID] ?: "",
             referencePersonId = prefs[Keys.REF_PERSON_ID] ?: "",
             includeHiddenForSelf = prefs[Keys.INCLUDE_HIDDEN] ?: true,
-            guestModeEnabled = prefs[Keys.GUEST_MODE] ?: false
+            guestModeEnabled = prefs[Keys.GUEST_MODE] ?: false,
+            dateFormat = AppDateFormat.safeValueOf(prefs[Keys.DATE_FORMAT])
         )
     }
 
@@ -67,10 +86,23 @@ class UserPreferencesRepository(private val context: Context) {
         }
     }
 
-    suspend fun updateTheme(themeMode: ThemeMode, rtlPreview: Boolean) {
+    suspend fun updateTheme(themeMode: ThemeMode, themePalette: AppThemePalette, rtlPreview: Boolean) {
         context.relateYouPrefs.edit {
             it[Keys.THEME_MODE] = themeMode.name
+            it[Keys.THEME_PALETTE] = themePalette.name
             it[Keys.RTL_PREVIEW] = rtlPreview
+        }
+    }
+
+    suspend fun updateConnectionStyles(config: ConnectionStyleConfig) {
+        context.relateYouPrefs.edit {
+            it[Keys.CONNECTION_STYLES] = config.serialize()
+        }
+    }
+
+    suspend fun updateDefaultVisualMode(mode: VisualMode) {
+        context.relateYouPrefs.edit {
+            it[Keys.DEFAULT_VISUAL_MODE] = mode.name
         }
     }
 
@@ -100,5 +132,9 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun setGuestModeEnabled(enabled: Boolean) {
         context.relateYouPrefs.edit { it[Keys.GUEST_MODE] = enabled }
+    }
+
+    suspend fun updateDateFormat(format: AppDateFormat) {
+        context.relateYouPrefs.edit { it[Keys.DATE_FORMAT] = format.name }
     }
 }

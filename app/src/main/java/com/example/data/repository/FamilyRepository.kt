@@ -1402,6 +1402,74 @@ class FamilyRepository(private val context: Context) {
         }
     }
 
+    suspend fun updateCustomTemplate(
+        space: FamilySpace,
+        uid: String,
+        existing: CustomRelationTemplate,
+        templateName: String,
+        forwardLabel: String,
+        inverseLabel: String,
+        symmetric: Boolean,
+        categoryTag: String,
+        colorToken: EdgeColorToken,
+        lineStyle: EdgeLineStyle,
+    ): Result<CustomRelationTemplate> {
+        val updated = existing.copy(
+            templateName = templateName.trim().take(100),
+            forwardLabel = forwardLabel.trim().take(100),
+            inverseLabel = (if (symmetric) forwardLabel.trim() else inverseLabel.trim()).take(100),
+            symmetric = symmetric,
+            categoryTag = categoryTag.trim().ifBlank { "Custom" }.take(64),
+            colorToken = colorToken.name,
+            lineStyle = lineStyle.name
+        )
+        if (isGuestUid(uid)) {
+            dao.upsertCustomTemplates(listOf(CachedCustomTemplateEntity.fromDomain(updated)))
+            return Result.success(updated)
+        }
+        return try {
+            db.collection("spaces").document(space.id)
+                .collection("customTemplates").document(existing.id)
+                .update(
+                    mapOf(
+                        "templateName" to updated.templateName,
+                        "forwardLabel" to updated.forwardLabel,
+                        "inverseLabel" to updated.inverseLabel,
+                        "symmetric" to updated.symmetric,
+                        "categoryTag" to updated.categoryTag,
+                        "colorToken" to updated.colorToken,
+                        "lineStyle" to updated.lineStyle,
+                        "memberUids" to space.memberUids.ifEmpty { listOf(uid) }.distinct().take(25),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                .await()
+            Result.success(updated)
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            handleFirestoreError(e, OperationType.UPDATE, "spaces/${space.id}/customTemplates/${existing.id}")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteCustomTemplate(spaceId: String, uid: String, templateId: String): Result<Unit> {
+        if (isGuestUid(uid)) {
+            dao.deleteCustomTemplateById(templateId)
+            return Result.success(Unit)
+        }
+        return try {
+            db.collection("spaces").document(spaceId)
+                .collection("customTemplates").document(templateId)
+                .delete()
+                .await()
+            Result.success(Unit)
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            handleFirestoreError(e, OperationType.DELETE, "spaces/$spaceId/customTemplates/$templateId")
+            Result.failure(e)
+        }
+    }
+
     // --- Commit Confirmed NL Proposed Graph Changes ---
 
     suspend fun commitProposedGraphChanges(

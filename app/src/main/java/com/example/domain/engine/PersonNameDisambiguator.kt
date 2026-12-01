@@ -108,7 +108,7 @@ object PersonNameDisambiguator {
                     val idx = (counters[current] ?: 0) + 1
                     counters[current] = idx
                     val extra = p.city.trim().takeIf { it.isNotBlank() }
-                        ?: p.birthDate.trim().take(4).takeIf { it.isNotBlank() }
+                        ?: DateFormatHelper.extractYear(p.birthDate)?.toString()
                         ?: "#$idx"
                     rawResult[p.id] = if (current.endsWith(")")) {
                         "${current.dropLast(1)}, $extra)"
@@ -222,7 +222,7 @@ object PersonNameDisambiguator {
 
         val secondaryTag = person.nickname.trim().takeIf { it.isNotBlank() }?.let { "\"$it\"" }
             ?: person.birthOrderRank.takeIf { it > 0L }?.let { "#$it" }
-            ?: person.birthDate.trim().take(4).takeIf { it.isNotBlank() }?.let { "b. $it" }
+            ?: DateFormatHelper.extractYear(person.birthDate)?.let { "b. $it" }
 
         return listOfNotNull(familyName, parentTag ?: secondaryTag)
             .joinToString(", ")

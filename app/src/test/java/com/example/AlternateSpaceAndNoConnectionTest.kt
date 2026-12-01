@@ -152,4 +152,61 @@ class AlternateSpaceAndNoConnectionTest {
         )
         assertEquals(listOf(KinshipKey.NO_VISIBLE_CONNECTION), stillUnlinked.map { it.kinshipKey })
     }
+
+    @Test
+    fun `buildAroundMainLayoutPlan puts central connected hub in center and friends around it`() {
+        val me = Person(id = "me", fullName = "Me (Guest)")
+        val f1 = Person(id = "f1", fullName = "Kabilan")
+        val f2 = Person(id = "f2", fullName = "Nakeerth")
+        val f3 = Person(id = "f3", fullName = "Srikanth")
+        val persons = listOf(me, f1, f2, f3)
+        val rels = listOf(
+            Relationship(id = "r1", personAId = me.id, personBId = f1.id, relationshipType = RelationshipType.CUSTOM.name, customForwardLabel = "Best Friend"),
+            Relationship(id = "r2", personAId = me.id, personBId = f2.id, relationshipType = RelationshipType.CUSTOM.name, customForwardLabel = "Best Friend"),
+            Relationship(id = "r3", personAId = me.id, personBId = f3.id, relationshipType = RelationshipType.CUSTOM.name, customForwardLabel = "Best Friend")
+        )
+        val units = CoupleGroupingHelper.buildDisplayUnits(persons, rels, me.id)
+        val levels = FamilyGraphLayoutHelper.computeGenerationLevels(persons, rels, me.id)
+
+        val plan = FamilyGraphLayoutHelper.buildAroundMainLayoutPlan(
+            displayUnits = units,
+            relationships = rels,
+            levels = levels,
+            referencePersonId = me.id
+        )
+
+        assertTrue(plan.useRadialAroundMain)
+        assertEquals("me", plan.centerUnit?.unitId)
+        assertEquals(setOf("f1", "f2", "f3"), plan.surroundingUnits.map { it.unitId }.toSet())
+    }
+
+    @Test
+    fun `buildAroundMainLayoutPlan keeps multi-generation tree vertical and isolates flanking pool`() {
+        val pa = Person(id = "pa", fullName = "Parent A")
+        val pb = Person(id = "pb", fullName = "Parent B")
+        val child = Person(id = "ca", fullName = "Child A")
+        val childSpouse = Person(id = "cb", fullName = "Child Spouse")
+        val iso1 = Person(id = "iso1", fullName = "Friend 1")
+        val iso2 = Person(id = "iso2", fullName = "Friend 2")
+        val all = listOf(pa, pb, child, childSpouse, iso1, iso2)
+        val rels = listOf(
+            Relationship(id = "m1", personAId = "pa", personBId = "pb", relationshipType = RelationshipType.PARTNERSHIP.name),
+            Relationship(id = "pc1", personAId = "pa", personBId = "ca", relationshipType = RelationshipType.PARENT_CHILD.name),
+            Relationship(id = "m2", personAId = "ca", personBId = "cb", relationshipType = RelationshipType.PARTNERSHIP.name)
+        )
+        val units = CoupleGroupingHelper.buildDisplayUnits(all, rels, "pa")
+        val levels = FamilyGraphLayoutHelper.computeGenerationLevels(all, rels, "pa")
+
+        val plan = FamilyGraphLayoutHelper.buildAroundMainLayoutPlan(
+            displayUnits = units,
+            relationships = rels,
+            levels = levels,
+            referencePersonId = "pa"
+        )
+
+        assertFalse(plan.useRadialAroundMain)
+        assertEquals(2, plan.connectedGenerationRows.size)
+        assertEquals(setOf("iso1", "iso2"), plan.isolatedUnits.map { it.unitId }.toSet())
+    }
 }
+

@@ -17,9 +17,12 @@ import com.example.domain.engine.PersonNameDisambiguator
 import com.example.domain.engine.RelationshipGraphEngine
 import com.example.domain.i18n.CallingNameResolver
 import com.example.domain.i18n.ResolvedCallingName
+import com.example.domain.model.AppDateFormat
+import com.example.domain.model.AppThemePalette
 import com.example.domain.model.BiologicalStatus
 import com.example.domain.model.BirthOrder
 import com.example.domain.model.CallingNameTargetType
+import com.example.domain.model.ConnectionStyleConfig
 import com.example.domain.model.CustomCallingName
 import com.example.domain.model.CustomRelationTemplate
 import com.example.domain.model.DeletionImpactPreview
@@ -61,6 +64,7 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.util.TimeZone
 import java.util.UUID
 
 data class WorkspaceData(
@@ -98,11 +102,22 @@ class RelateYouViewModel(application: Application) : AndroidViewModel(applicatio
     private val _bootstrapError = MutableStateFlow<String?>(null)
     private val _isBootstrapping = MutableStateFlow(false)
 
-    private val _treeViewMode = MutableStateFlow(TreeViewMode.FULL_NETWORK)
+    private val _treeViewMode = MutableStateFlow(TreeViewMode.SINGLE_BRANCH)
     val treeViewMode: StateFlow<TreeViewMode> = _treeViewMode.asStateFlow()
 
     private val _visualMode = MutableStateFlow(VisualMode.TRADITIONAL_TREE)
     val visualMode: StateFlow<VisualMode> = _visualMode.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            prefsRepo.preferencesFlow
+                .map { it.defaultVisualMode }
+                .distinctUntilChanged()
+                .collect { savedMode ->
+                    _visualMode.value = savedMode
+                }
+        }
+    }
 
     private val _selectedPersonId = MutableStateFlow<String?>(null)
     val selectedPersonId: StateFlow<String?> = _selectedPersonId.asStateFlow()
@@ -425,7 +440,12 @@ class RelateYouViewModel(application: Application) : AndroidViewModel(applicatio
     fun clearStatusBanner() { _statusBanner.value = null }
     fun showBannerMessage(message: String) { _statusBanner.value = message }
     fun setTreeViewMode(mode: TreeViewMode) { _treeViewMode.value = mode }
-    fun setVisualMode(mode: VisualMode) { _visualMode.value = mode }
+    fun setVisualMode(mode: VisualMode) {
+        _visualMode.value = mode
+        viewModelScope.launch {
+            prefsRepo.updateDefaultVisualMode(mode)
+        }
+    }
     fun selectPerson(personId: String?) { _selectedPersonId.value = personId }
     fun setSearchQuery(query: String) { _searchQuery.value = query }
     fun setComparePair(aId: String?, bId: String?) {
@@ -463,9 +483,9 @@ class RelateYouViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    fun updateThemeSettings(mode: ThemeMode, rtlPreview: Boolean) {
+    fun updateThemeSettings(mode: ThemeMode, palette: AppThemePalette, rtlPreview: Boolean) {
         viewModelScope.launch {
-            prefsRepo.updateTheme(mode, rtlPreview)
+            prefsRepo.updateTheme(mode, palette, rtlPreview)
             val session = _session.value ?: return@launch
             repo.updateUserProfilePreferences(
                 uid = session.first.userId,
@@ -477,6 +497,80 @@ class RelateYouViewModel(application: Application) : AndroidViewModel(applicatio
                 themeMode = mode.name,
                 rtlPreviewEnabled = rtlPreview
             )
+            _statusBanner.value = "Applied ${palette.displayLabel} (${mode.displayLabel})."
+        }
+    }
+
+    fun updateConnectionStyleConfig(config: ConnectionStyleConfig) {
+        viewModelScope.launch {
+            prefsRepo.updateConnectionStyles(config)
+            _statusBanner.value = "Updated connection line forms & colors."
+        }
+    }
+
+    fun updateDateFormat(format: AppDateFormat) {
+        viewModelScope.launch {
+            prefsRepo.updateDateFormat(format)
+            _statusBanner.value = "Date format set to ${format.displayLabel}."
+        }
+    }
+
+    fun saveOrUpdateCustomTemplate(
+        existing: CustomRelationTemplate?,
+        templateName: String,
+        forwardLabel: String,
+        inverseLabel: String,
+        symmetric: Boolean,
+        categoryTag: String,
+        colorToken: EdgeColorToken,
+        lineStyle: EdgeLineStyle,
+    ) {
+        val session = activeSessionPair() ?: return
+        viewModelScope.launch {
+            val res = if (existing == null) {
+                repo.saveCustomTemplate(
+                    space = session.second,
+                    uid = session.first.userId,
+                    templateName = templateName,
+                    forwardLabel = forwardLabel,
+                    inverseLabel = inverseLabel,
+                    symmetric = symmetric,
+                    categoryTag = categoryTag,
+                    colorToken = colorToken,
+                    lineStyle = lineStyle
+                )
+            } else {
+                repo.updateCustomTemplate(
+                    space = session.second,
+                    uid = session.first.userId,
+                    existing = existing,
+                    templateName = templateName,
+                    forwardLabel = forwardLabel,
+                    inverseLabel = inverseLabel,
+                    symmetric = symmetric,
+                    categoryTag = categoryTag,
+                    colorToken = colorToken,
+                    lineStyle = lineStyle
+                )
+            }
+            res.onSuccess {
+                _statusBanner.value = if (existing == null) {
+                    "Added connection form \"${it.templateName}\"."
+                } else {
+                    "Updated connection form \"${it.templateName}\"."
+                }
+            }.onFailure {
+                _statusBanner.value = it.localizedMessage ?: "Failed to save connection form."
+            }
+        }
+    }
+
+    fun deleteCustomTemplate(templateId: String) {
+        val session = activeSessionPair() ?: return
+        viewModelScope.launch {
+            repo.deleteCustomTemplate(session.second.id, session.first.userId, templateId)
+                .onSuccess { _statusBanner.value = "Removed connection form." }
+                .onFailure { _statusBanner.value = it.localizedMessage ?: "Unable to remove connection form." }
         }
     }
 
@@ -493,7 +587,7 @@ class RelateYouViewModel(application: Application) : AndroidViewModel(applicatio
         _selectedPersonId.value = null
         _comparePersonAId.value = null
         _comparePersonBId.value = null
-        _treeViewMode.value = TreeViewMode.FULL_NETWORK
+        _treeViewMode.value = TreeViewMode.SINGLE_BRANCH
         viewModelScope.launch {
             prefsRepo.switchActiveSpacePrefs(target.id, target.selfPersonId)
             _statusBanner.value = if (SpaceHelper.isAlternateSpace(target)) {
@@ -516,7 +610,7 @@ class RelateYouViewModel(application: Application) : AndroidViewModel(applicatio
                 _selectedPersonId.value = null
                 _comparePersonAId.value = null
                 _comparePersonBId.value = null
-                _treeViewMode.value = TreeViewMode.FULL_NETWORK
+                _treeViewMode.value = TreeViewMode.SINGLE_BRANCH
                 prefsRepo.switchActiveSpacePrefs(created.id, created.selfPersonId)
                 _statusBanner.value = "Created alternate space \"${created.spaceName}\". Add people as independent blocks or link anytime."
             }.onFailure {
@@ -537,7 +631,7 @@ class RelateYouViewModel(application: Application) : AndroidViewModel(applicatio
                         _selectedPersonId.value = null
                         _comparePersonAId.value = null
                         _comparePersonBId.value = null
-                        _treeViewMode.value = TreeViewMode.FULL_NETWORK
+                        _treeViewMode.value = TreeViewMode.SINGLE_BRANCH
                         prefsRepo.switchActiveSpacePrefs(fallback.id, fallback.selfPersonId)
                     }
                     _statusBanner.value = "Deleted alternate space."
@@ -674,6 +768,10 @@ class RelateYouViewModel(application: Application) : AndroidViewModel(applicatio
         customInverseLabel: String = "",
         customSymmetric: Boolean = false,
         customCategory: String = "",
+        parentAnniversaryDate: String = "",
+        linkExistingParentAsSpouseId: String? = null,
+        spouseRelationshipToUpdate: Relationship? = null,
+        updatedSpouseAnniversaryDate: String? = null,
     ) {
         val session = activeSessionPair() ?: return
         val currentData = (workspaceState.value as? UiState.Success)?.data ?: return
@@ -687,6 +785,17 @@ class RelateYouViewModel(application: Application) : AndroidViewModel(applicatio
                 privateContact = privateContact
             )
             savedRes.onSuccess { savedPerson ->
+                if (spouseRelationshipToUpdate != null && updatedSpouseAnniversaryDate != null) {
+                    val cleanDate = updatedSpouseAnniversaryDate.trim()
+                    if (spouseRelationshipToUpdate.startDate.trim() != cleanDate) {
+                        repo.updateRelationship(
+                            spaceId = session.second.id,
+                            uid = session.first.userId,
+                            existingRelationships = currentData.relationships,
+                            relationship = spouseRelationshipToUpdate.copy(startDate = cleanDate)
+                        )
+                    }
+                }
                 var createdLinksCount = 0
                 if (!connectToPersonId.isNullOrBlank() && connectAsType != null && connectToPersonId != savedPerson.id) {
                     val aId = if (connectAsAIsParentOrSource) connectToPersonId else savedPerson.id
@@ -736,6 +845,55 @@ class RelateYouViewModel(application: Application) : AndroidViewModel(applicatio
                         createdLinksCount += coRes.getOrDefault(emptyList()).size
                     }
 
+                    // When adding a parent with an optional anniversary date:
+                    // pair with existing co-parent if selected, otherwise store as a Wedding Anniversary event
+                    if (connectAsType == RelationshipType.PARENT_CHILD && !connectAsAIsParentOrSource) {
+                        val cleanParentAnniv = parentAnniversaryDate.trim()
+                        if (!linkExistingParentAsSpouseId.isNullOrBlank() && linkExistingParentAsSpouseId != savedPerson.id) {
+                            val existingPartnerEdge = (currentData.relationships + createdLinks).firstOrNull { rel ->
+                                rel.typeEnum == RelationshipType.PARTNERSHIP &&
+                                    ((rel.personAId == savedPerson.id && rel.personBId == linkExistingParentAsSpouseId) ||
+                                        (rel.personAId == linkExistingParentAsSpouseId && rel.personBId == savedPerson.id))
+                            }
+                            if (existingPartnerEdge != null) {
+                                if (cleanParentAnniv.isNotBlank() && existingPartnerEdge.startDate != cleanParentAnniv) {
+                                    repo.updateRelationship(
+                                        spaceId = session.second.id,
+                                        uid = session.first.userId,
+                                        existingRelationships = currentData.relationships + createdLinks,
+                                        relationship = existingPartnerEdge.copy(startDate = cleanParentAnniv)
+                                    )
+                                }
+                            } else {
+                                val partnerRes = repo.createRelationshipWithAutoLinks(
+                                    space = session.second,
+                                    uid = session.first.userId,
+                                    existingRelationships = currentData.relationships + createdLinks,
+                                    personAId = linkExistingParentAsSpouseId,
+                                    personBId = savedPerson.id,
+                                    type = RelationshipType.PARTNERSHIP,
+                                    biologicalStatus = BiologicalStatus.BIOLOGICAL,
+                                    partnershipStatus = PartnershipStatus.MARRIED,
+                                    startDate = cleanParentAnniv,
+                                    notes = relationshipNotes.ifBlank { "Parents" }
+                                )
+                                createdLinksCount += partnerRes.getOrDefault(emptyList()).size
+                            }
+                        } else if (cleanParentAnniv.isNotBlank()) {
+                            repo.saveEvent(
+                                space = session.second,
+                                uid = session.first.userId,
+                                personId = savedPerson.id,
+                                title = "${savedPerson.fullName}'s Anniversary",
+                                eventType = EventType.WEDDING_ANNIVERSARY,
+                                eventDate = cleanParentAnniv,
+                                timezoneId = TimeZone.getDefault().id,
+                                description = "Wedding Anniversary",
+                                reminderEnabled = true
+                            )
+                        }
+                    }
+
                     // Attach connected relative to branch trees anchored on connectToPersonId (or parent branch trees for siblings)
                     val siblingParentIds = if (connectAsType == RelationshipType.SIBLING_FALLBACK) {
                         createdLinks
@@ -767,6 +925,29 @@ class RelateYouViewModel(application: Application) : AndroidViewModel(applicatio
                 }
             }.onFailure {
                 _statusBanner.value = it.localizedMessage ?: "Failed to save profile."
+            }
+        }
+    }
+
+    fun updatePersonPhoto(person: Person, newPhotoUri: String) {
+        val session = activeSessionPair() ?: return
+        val currentData = (workspaceState.value as? UiState.Success)?.data ?: return
+        viewModelScope.launch {
+            repo.savePerson(
+                space = session.second,
+                uid = session.first.userId,
+                person = person.copy(photoUri = newPhotoUri),
+                treeIdToAttach = null,
+                allTrees = currentData.trees,
+                privateContact = null
+            ).onSuccess {
+                _statusBanner.value = if (newPhotoUri.isBlank()) {
+                    "Removed profile photo for ${person.fullName}."
+                } else {
+                    "Updated profile photo for ${person.fullName}."
+                }
+            }.onFailure {
+                _statusBanner.value = it.localizedMessage ?: "Failed to update profile photo."
             }
         }
     }

@@ -89,6 +89,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.example.domain.engine.DateFormatHelper
 import com.example.domain.engine.FamilyBlockKind
 import com.example.domain.engine.FamilyDisplayUnit
 import com.example.domain.engine.PersonNameDisambiguator
@@ -116,6 +117,7 @@ import com.example.ui.theme.HeritageNavyContainer
 import com.example.ui.theme.LivingAccent
 import com.example.ui.theme.LivingContainer
 import com.example.ui.theme.LivingSurface
+import com.example.ui.theme.LocalAppDateFormat
 import com.example.ui.theme.RoseCoral
 import com.example.ui.theme.SageTeal
 import com.example.ui.theme.SageTealSoft
@@ -833,7 +835,9 @@ fun PersonSummaryCard(
                     val meta = listOfNotNull(
                         person.nickname.takeIf { it.isNotBlank() }?.let { "\"$it\"" },
                         person.city.takeIf { it.isNotBlank() },
-                        person.birthDate.takeIf { it.isNotBlank() }?.take(4)
+                        person.birthDate.takeIf { it.isNotBlank() }?.let {
+                            DateFormatHelper.extractYear(it)?.toString() ?: it.take(4)
+                        }
                     ).joinToString(" • ")
                     if (meta.isNotBlank()) {
                         Text(
@@ -912,8 +916,9 @@ fun FamilyBlockSummaryCard(
             if (dependents.isNotEmpty()) {
                 append(" • ${dependents.size} unmarried")
             }
+            val dateFormat = LocalAppDateFormat.current
             block.marriageRelationship?.startDate?.takeIf { it.isNotBlank() }?.let {
-                append(" • Since $it")
+                append(" • Since ${DateFormatHelper.formatDate(it, dateFormat)}")
             }
         } else if (block.blockKind == FamilyBlockKind.SINGLE_PARENT_FAMILY) {
             append("Children (${dependents.size}): ")
@@ -1325,10 +1330,11 @@ private fun SplitPersonDetailBlock(
                             }
                         }
                     }
+                    val dateFormat = LocalAppDateFormat.current
                     val detailLine = listOfNotNull(
                         person.nickname.takeIf { it.isNotBlank() }?.let { "\"$it\"" },
                         person.genderEnum.displayLabel.takeIf { person.genderEnum != Gender.UNKNOWN },
-                        person.birthDate.takeIf { it.isNotBlank() }?.let { "Born $it" },
+                        person.birthDate.takeIf { it.isNotBlank() }?.let { "Born ${DateFormatHelper.formatDate(it, dateFormat)}" },
                         if (!person.living) "Remembered" else null
                     ).joinToString(" • ")
                     if (detailLine.isNotBlank()) {

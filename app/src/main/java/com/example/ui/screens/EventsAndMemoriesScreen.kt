@@ -8,6 +8,7 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,14 +24,18 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddPhotoAlternate
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Cake
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Event
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.NotificationsActive
-import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -69,9 +74,22 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.example.domain.engine.DateFormatHelper
+import com.example.domain.engine.MilestoneEventsHelper
+import com.example.domain.engine.MilestoneFilter
 import com.example.domain.engine.PersonNameDisambiguator
 import com.example.domain.model.EventType
 import com.example.domain.model.MemoryType
+import com.example.domain.model.Relationship
+import com.example.ui.theme.DeceasedAccent
+import com.example.ui.theme.DeceasedContainer
+import com.example.ui.theme.LocalAppDateFormat
+import com.example.ui.theme.RoseCoral
+import com.example.ui.theme.RoseCoralSoft
+import com.example.ui.theme.SageTeal
+import com.example.ui.theme.SageTealSoft
+import com.example.ui.theme.WarmGold
+import com.example.ui.theme.WarmGoldSoft
 import com.example.ui.viewmodel.WorkspaceData
 import java.util.TimeZone
 
@@ -83,14 +101,31 @@ fun EventsAndMemoriesScreen(
     onDeleteEvent: (String) -> Unit,
     onSaveMemory: (String, String, MemoryType, String, String, List<String>) -> Unit,
     onOpenPerson: (String) -> Unit,
+    onEditRelationship: (Relationship) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var selectedTab by remember { mutableIntStateOf(0) } // 0 = Events, 1 = Memories
+    var selectedMilestoneFilter by remember { mutableStateOf(MilestoneFilter.ALL) }
     var showAddEventDialog by remember { mutableStateOf(false) }
     var showAddMemoryDialog by remember { mutableStateOf(false) }
 
     val context = LocalContext.current
+    val dateFormat = LocalAppDateFormat.current
     val personMap = remember(data.persons) { data.persons.associateBy { it.id } }
+    val relationshipMap = remember(data.relationships) { data.relationships.associateBy { it.id } }
+
+    val allMilestones = remember(data.persons, data.relationships, data.events, data.displayNameByPersonId, dateFormat) {
+        MilestoneEventsHelper.buildMilestones(
+            persons = data.persons,
+            relationships = data.relationships,
+            events = data.events,
+            displayNameByPersonId = data.displayNameByPersonId,
+            dateFormat = dateFormat
+        )
+    }
+    val filteredMilestones = remember(allMilestones, selectedMilestoneFilter) {
+        MilestoneEventsHelper.filterMilestones(allMilestones, selectedMilestoneFilter)
+    }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -143,7 +178,24 @@ fun EventsAndMemoriesScreen(
             }
 
             if (selectedTab == 0) {
-                if (data.events.isEmpty()) {
+                item {
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        MilestoneFilter.entries.forEach { filter ->
+                            val count = MilestoneEventsHelper.filterMilestones(allMilestones, filter).size
+                            FilterChip(
+                                selected = selectedMilestoneFilter == filter,
+                                onClick = { selectedMilestoneFilter = filter },
+                                label = { Text("${filter.displayLabel} ($count)") },
+                                modifier = Modifier.testTag("events_filter_${filter.name}")
+                            )
+                        }
+                    }
+                }
+
+                if (filteredMilestones.isEmpty()) {
                     item {
                         Card(
                             shape = RoundedCornerShape(16.dp),
@@ -151,18 +203,47 @@ fun EventsAndMemoriesScreen(
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
                         ) {
                             Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text("No family events scheduled yet.", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                                Text("Track birthdays, anniversaries, and cultural ceremonies across timezones.", style = MaterialTheme.typography.bodySmall)
+                                Text(
+                                    text = if (allMilestones.isEmpty()) {
+                                        "No birthdays, anniversaries, or death days yet."
+                                    } else {
+                                        "No ${selectedMilestoneFilter.displayLabel.lowercase()} added yet."
+                                    },
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = "Birth dates, married dates, and death dates added on profiles or links appear here automatically.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
                         }
                     }
                 } else {
-                    items(data.events, key = { it.id }) { evt ->
-                        val person = personMap[evt.personId]
+                    items(filteredMilestones, key = { it.id }) { item ->
+                        val primaryPerson = personMap[item.primaryPersonId]
+                        val secondaryPerson = item.secondaryPersonId?.let { personMap[it] }
+                        val rel = item.relationshipId?.let { relationshipMap[it] }
+                        val manualEvt = item.manualEvent
+
+                        val (badgeBg, iconTint, iconVector) = when (item.eventType) {
+                            EventType.BIRTHDAY -> Triple(WarmGoldSoft, WarmGold, Icons.Filled.Cake)
+                            EventType.WEDDING_ANNIVERSARY -> Triple(RoseCoralSoft, RoseCoral, Icons.Filled.Favorite)
+                            EventType.DEATH_ANNIVERSARY -> Triple(DeceasedContainer, DeceasedAccent, Icons.Filled.AutoAwesome)
+                            EventType.FAMILY_FUNCTION, EventType.CUSTOM -> Triple(SageTealSoft, SageTeal, Icons.Filled.Event)
+                        }
+
                         Card(
                             shape = RoundedCornerShape(16.dp),
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(enabled = primaryPerson != null) {
+                                    primaryPerson?.let { onOpenPerson(it.id) }
+                                }
+                                .testTag("milestone_card_${item.id}")
                         ) {
                             Row(
                                 modifier = Modifier
@@ -172,38 +253,125 @@ fun EventsAndMemoriesScreen(
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
                                 Surface(
-                                    color = MaterialTheme.colorScheme.tertiaryContainer,
+                                    color = badgeBg,
                                     shape = RoundedCornerShape(12.dp),
                                     modifier = Modifier.size(44.dp)
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
-                                        Icon(Icons.Filled.Cake, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary)
+                                        Icon(iconVector, contentDescription = item.eventType.displayLabel, tint = iconTint)
                                     }
                                 }
-                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Text(evt.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                                    Text(
-                                        text = "${evt.eventDate} • ${evt.timezoneId}",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                    if (person != null) {
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
                                         Text(
-                                            text = "Person: ${PersonNameDisambiguator.displayName(person, data.displayNameByPersonId)}",
+                                            text = item.title,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier.weight(1f, fill = false)
+                                        )
+                                        Surface(
+                                            color = if (item.isAutoDerived) {
+                                                MaterialTheme.colorScheme.secondaryContainer
+                                            } else {
+                                                MaterialTheme.colorScheme.primaryContainer
+                                            },
+                                            shape = RoundedCornerShape(6.dp)
+                                        ) {
+                                            Text(
+                                                text = if (item.isAutoDerived) item.eventType.displayLabel else "Scheduled",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Text(
+                                            text = DateFormatHelper.formatDate(item.dateText, dateFormat),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                        val daysUntil = item.daysUntilNext
+                                        if (daysUntil != null && daysUntil in 0..30) {
+                                            val upcomingLabel = when (daysUntil) {
+                                                0 -> "Today"
+                                                1 -> "Tomorrow"
+                                                else -> "In ${daysUntil}d"
+                                            }
+                                            Surface(
+                                                color = MaterialTheme.colorScheme.tertiaryContainer,
+                                                shape = RoundedCornerShape(6.dp)
+                                            ) {
+                                                Text(
+                                                    text = upcomingLabel,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                    if (item.subtitle.isNotBlank()) {
+                                        Text(
+                                            text = item.subtitle,
                                             style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.secondary,
-                                            modifier = Modifier.clickable { onOpenPerson(person.id) }
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
-                                    if (evt.description.isNotBlank()) {
-                                        Text(evt.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    if (primaryPerson != null || secondaryPerson != null) {
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            if (primaryPerson != null) {
+                                                Text(
+                                                    text = PersonNameDisambiguator.displayName(primaryPerson, data.displayNameByPersonId),
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = MaterialTheme.colorScheme.secondary,
+                                                    modifier = Modifier.clickable { onOpenPerson(primaryPerson.id) }
+                                                )
+                                            }
+                                            if (secondaryPerson != null) {
+                                                Text(
+                                                    text = "& ${PersonNameDisambiguator.displayName(secondaryPerson, data.displayNameByPersonId)}",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = MaterialTheme.colorScheme.secondary,
+                                                    modifier = Modifier.clickable { onOpenPerson(secondaryPerson.id) }
+                                                )
+                                            }
+                                        }
                                     }
                                 }
-                                if (evt.reminderEnabled) {
-                                    Icon(Icons.Filled.NotificationsActive, contentDescription = "Reminder enabled", tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(18.dp))
-                                }
-                                IconButton(onClick = { onDeleteEvent(evt.id) }) {
-                                    Icon(Icons.Filled.DeleteOutline, contentDescription = "Delete event", tint = MaterialTheme.colorScheme.error)
+                                if (manualEvt != null) {
+                                    if (manualEvt.reminderEnabled) {
+                                        Icon(
+                                            Icons.Filled.NotificationsActive,
+                                            contentDescription = "Reminder enabled",
+                                            tint = MaterialTheme.colorScheme.secondary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    IconButton(onClick = { onDeleteEvent(manualEvt.id) }) {
+                                        Icon(Icons.Filled.DeleteOutline, contentDescription = "Delete event", tint = MaterialTheme.colorScheme.error)
+                                    }
+                                } else if (rel != null) {
+                                    IconButton(
+                                        onClick = { onEditRelationship(rel) },
+                                        modifier = Modifier.testTag("milestone_edit_relation_${rel.id}")
+                                    ) {
+                                        Icon(
+                                            Icons.Filled.Edit,
+                                            contentDescription = "Edit married date",
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -260,7 +428,11 @@ fun EventsAndMemoriesScreen(
                                     }
                                 }
                                 if (mem.eventDate.isNotBlank()) {
-                                    Text(mem.eventDate, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                                    Text(
+                                        text = DateFormatHelper.formatDate(mem.eventDate, dateFormat),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
                                 }
                                 if (mem.description.isNotBlank()) {
                                     Text(mem.description, style = MaterialTheme.typography.bodyMedium)
@@ -287,7 +459,7 @@ fun EventsAndMemoriesScreen(
 
     if (showAddEventDialog) {
         var title by remember { mutableStateOf("") }
-        var eventDate by remember { mutableStateOf("2026-06-15") }
+        var eventDate by remember(dateFormat) { mutableStateOf(DateFormatHelper.formatDate("2026-06-15", dateFormat)) }
         var timezoneId by remember { mutableStateOf(TimeZone.getDefault().id) }
         var desc by remember { mutableStateOf("") }
         var reminder by remember { mutableStateOf(true) }
@@ -301,12 +473,41 @@ fun EventsAndMemoriesScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Event Title") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf(EventType.BIRTHDAY, EventType.WEDDING_ANNIVERSARY, EventType.FAMILY_FUNCTION).forEach { et ->
-                            FilterChip(selected = eventType == et, onClick = { eventType = et }, label = { Text(et.displayLabel.substringBefore(" ")) })
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf(
+                            EventType.BIRTHDAY,
+                            EventType.WEDDING_ANNIVERSARY,
+                            EventType.DEATH_ANNIVERSARY,
+                            EventType.FAMILY_FUNCTION,
+                            EventType.CUSTOM
+                        ).forEach { et ->
+                            FilterChip(
+                                selected = eventType == et,
+                                onClick = { eventType = et },
+                                label = {
+                                    Text(
+                                        when (et) {
+                                            EventType.WEDDING_ANNIVERSARY -> "Anniversary"
+                                            EventType.DEATH_ANNIVERSARY -> "Death Day"
+                                            else -> et.displayLabel.substringBefore(" ")
+                                        }
+                                    )
+                                },
+                                modifier = Modifier.testTag("add_event_type_${et.name}")
+                            )
                         }
                     }
-                    OutlinedTextField(value = eventDate, onValueChange = { eventDate = it }, label = { Text("Date (YYYY-MM-DD)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(
+                        value = eventDate,
+                        onValueChange = { eventDate = it },
+                        label = { Text("Date (${dateFormat.patternLabel})") },
+                        placeholder = { Text("e.g. ${dateFormat.example}") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
                     OutlinedTextField(value = timezoneId, onValueChange = { timezoneId = it }, label = { Text("Timezone ID") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     ExposedDropdownMenuBox(expanded = expPerson, onExpandedChange = { expPerson = it }) {
                         OutlinedTextField(
@@ -349,7 +550,15 @@ fun EventsAndMemoriesScreen(
                 Button(
                     enabled = title.isNotBlank() && eventDate.isNotBlank(),
                     onClick = {
-                        onSaveEvent(selectedPersonId, title, eventType, eventDate, timezoneId, desc, reminder)
+                        onSaveEvent(
+                            selectedPersonId,
+                            title,
+                            eventType,
+                            DateFormatHelper.normalizeForStorage(eventDate, dateFormat),
+                            timezoneId,
+                            desc,
+                            reminder
+                        )
                         showAddEventDialog = false
                     }
                 ) { Text("Save Event") }
@@ -361,7 +570,7 @@ fun EventsAndMemoriesScreen(
     if (showAddMemoryDialog) {
         var title by remember { mutableStateOf("") }
         var desc by remember { mutableStateOf("") }
-        var eventDate by remember { mutableStateOf("2026-05-01") }
+        var eventDate by remember(dateFormat) { mutableStateOf(DateFormatHelper.formatDate("2026-05-01", dateFormat)) }
         var memoryType by remember { mutableStateOf(MemoryType.PHOTO) }
         var mediaUri by remember { mutableStateOf("") }
         val linkedIds = remember { mutableStateListOf<String>() }
@@ -408,7 +617,14 @@ fun EventsAndMemoriesScreen(
                         }
                     }
                     item {
-                        OutlinedTextField(value = eventDate, onValueChange = { eventDate = it }, label = { Text("Date (YYYY-MM-DD)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(
+                            value = eventDate,
+                            onValueChange = { eventDate = it },
+                            label = { Text("Date (${dateFormat.patternLabel})") },
+                            placeholder = { Text("e.g. ${dateFormat.example}") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
                     }
                     item {
                         OutlinedTextField(value = desc, onValueChange = { desc = it }, label = { Text("Story / Tradition Description") }, minLines = 3, modifier = Modifier.fillMaxWidth())
@@ -434,7 +650,14 @@ fun EventsAndMemoriesScreen(
                 Button(
                     enabled = title.isNotBlank(),
                     onClick = {
-                        onSaveMemory(title, desc, memoryType, eventDate, mediaUri, linkedIds.toList())
+                        onSaveMemory(
+                            title,
+                            desc,
+                            memoryType,
+                            DateFormatHelper.normalizeForStorage(eventDate, dateFormat),
+                            mediaUri,
+                            linkedIds.toList()
+                        )
                         showAddMemoryDialog = false
                     }
                 ) { Text("Save Memory") }

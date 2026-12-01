@@ -86,6 +86,9 @@ interface RelateYouDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertCustomTemplates(items: List<CachedCustomTemplateEntity>)
 
+    @Query("DELETE FROM cached_custom_templates WHERE id = :templateId")
+    suspend fun deleteCustomTemplateById(templateId: String)
+
     @Query("DELETE FROM cached_custom_templates WHERE spaceId = :spaceId")
     suspend fun clearCustomTemplatesForSpace(spaceId: String)
 

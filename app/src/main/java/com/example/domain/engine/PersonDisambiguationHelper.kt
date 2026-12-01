@@ -93,7 +93,7 @@ object PersonDisambiguationHelper {
                     !parentNamesByPersonId[p.id].isNullOrBlank() -> "child of ${parentNamesByPersonId[p.id]}"
                     p.nickname.isNotBlank() -> "\"${p.nickname}\""
                     p.birthOrderRank > 0L -> "#${p.birthOrderRank}"
-                    p.birthDate.isNotBlank() -> p.birthDate.take(4)
+                    p.birthDate.isNotBlank() -> DateFormatHelper.extractYear(p.birthDate)?.toString() ?: p.birthDate.take(4)
                     else -> null
                 }
                 p.id to if (qualifier != null) "${p.fullName} ($qualifier)" else p.fullName

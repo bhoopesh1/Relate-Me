@@ -58,7 +58,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.domain.engine.CoupleGroupingHelper
+import com.example.domain.engine.DateFormatHelper
 import com.example.domain.engine.FamilyDisplayUnit
+import com.example.domain.engine.MilestoneEventsHelper
 import com.example.domain.engine.PersonNameDisambiguator
 import com.example.domain.engine.TreeConnectivityHelper
 import com.example.domain.i18n.LanguageRegistry
@@ -68,6 +70,7 @@ import com.example.domain.model.SpaceHelper
 import com.example.ui.components.FamilyBlockSummaryCard
 import com.example.ui.components.OtherFamiliesPickerDialog
 import com.example.ui.components.PersonSummaryCard
+import com.example.ui.theme.LocalAppDateFormat
 import com.example.ui.viewmodel.WorkspaceData
 
 @Composable
@@ -617,9 +620,25 @@ fun HomeDashboardScreen(
                 }
             }
 
-            // Upcoming Events snippet
-            if (data.events.isNotEmpty()) {
-                item {
+            // Upcoming Birthdays & Milestones snippet (sorted from today)
+            item {
+                val dateFormat = LocalAppDateFormat.current
+                val upcomingMilestones = remember(
+                    data.persons,
+                    data.relationships,
+                    data.events,
+                    data.displayNameByPersonId,
+                    dateFormat
+                ) {
+                    MilestoneEventsHelper.buildMilestones(
+                        persons = data.persons,
+                        relationships = data.relationships,
+                        events = data.events,
+                        displayNameByPersonId = data.displayNameByPersonId,
+                        dateFormat = dateFormat
+                    )
+                }
+                if (upcomingMilestones.isNotEmpty()) {
                     Card(
                         shape = RoundedCornerShape(16.dp),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -635,23 +654,34 @@ fun HomeDashboardScreen(
                             ) {
                                 Icon(Icons.Filled.Cake, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary)
                                 Text(
-                                    text = "Upcoming Family Milestones",
+                                    text = "Upcoming Birthdays & Milestones",
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold
                                 )
                             }
-                            data.events.take(3).forEach { evt ->
+                            upcomingMilestones.take(4).forEach { milestone ->
                                 Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { onOpenPersonClick(milestone.primaryPersonId) },
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
-                                        text = evt.title,
+                                        text = milestone.title,
                                         style = MaterialTheme.typography.bodyMedium,
-                                        modifier = Modifier.weight(1f)
+                                        modifier = Modifier.weight(1f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
+                                    val daysTag = when (val d = milestone.daysUntilNext) {
+                                        0 -> " • Today"
+                                        1 -> " • Tomorrow"
+                                        in 2..30 -> " • In ${d}d"
+                                        else -> ""
+                                    }
                                     Text(
-                                        text = evt.eventDate,
+                                        text = "${DateFormatHelper.formatDate(milestone.dateText, dateFormat)}$daysTag",
                                         style = MaterialTheme.typography.labelMedium,
                                         color = MaterialTheme.colorScheme.primary
                                     )

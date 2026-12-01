@@ -255,4 +255,114 @@ object FamilyGraphLayoutHelper {
 
         return visualRows
     }
+
+    data class BlockAroundPlan(
+        val useRadialAroundMain: Boolean,
+        val centerUnit: FamilyDisplayUnit?,
+        val surroundingUnits: List<FamilyDisplayUnit>,
+        val connectedGenerationRows: List<List<FamilyDisplayUnit>>,
+        val isolatedUnits: List<FamilyDisplayUnit>,
+    )
+
+    /**
+     * Picks the primary anchor block: highest number of cross-unit connections,
+     * breaking ties by whether the unit contains [referencePersonId], then input order.
+     */
+    fun selectMainConnectedUnit(
+        displayUnits: List<FamilyDisplayUnit>,
+        relationships: List<Relationship>,
+        referencePersonId: String?,
+    ): FamilyDisplayUnit? {
+        if (displayUnits.isEmpty()) return null
+        val unitIdByPersonId = buildMap {
+            displayUnits.forEach { unit ->
+                unit.members.forEach { put(it.id, unit.unitId) }
+            }
+        }
+        val degreeByUnitId = mutableMapOf<String, Int>()
+        relationships.forEach { rel ->
+            val uA = unitIdByPersonId[rel.personAId] ?: return@forEach
+            val uB = unitIdByPersonId[rel.personBId] ?: return@forEach
+            if (uA != uB) {
+                degreeByUnitId[uA] = (degreeByUnitId[uA] ?: 0) + 1
+                degreeByUnitId[uB] = (degreeByUnitId[uB] ?: 0) + 1
+            }
+        }
+        val containsRef: (FamilyDisplayUnit) -> Boolean = { unit ->
+            referencePersonId != null && unit.members.any { it.id == referencePersonId }
+        }
+        return displayUnits.maxWithOrNull(
+            compareBy<FamilyDisplayUnit>(
+                { degreeByUnitId[it.unitId] ?: 0 },
+                { if (containsRef(it)) 1 else 0 },
+                { -displayUnits.indexOf(it) }
+            )
+        )
+    }
+
+    /**
+     * Plans a neat "blocks around the main connected one" arrangement:
+     * - When the connected graph spans <= 1 generation level (e.g., friends/colleagues/custom links
+     *   or isolated blocks), uses a centered radial plan with the main connected unit at the center
+     *   and all remaining blocks arranged symmetrically around it.
+     * - When the connected graph spans >= 2 vertical generations, preserves the top-to-bottom tree
+     *   rows for connected units and separates isolated blocks to flank the connected tree cleanly.
+     */
+    fun buildAroundMainLayoutPlan(
+        displayUnits: List<FamilyDisplayUnit>,
+        relationships: List<Relationship>,
+        levels: Map<String, Int>,
+        referencePersonId: String?,
+    ): BlockAroundPlan {
+        if (displayUnits.isEmpty()) {
+            return BlockAroundPlan(
+                useRadialAroundMain = false,
+                centerUnit = null,
+                surroundingUnits = emptyList(),
+                connectedGenerationRows = emptyList(),
+                isolatedUnits = emptyList()
+            )
+        }
+        val baseRows = buildOrderedGenerationRows(displayUnits, relationships, levels)
+        val unitIdByPersonId = buildMap {
+            displayUnits.forEach { unit ->
+                unit.members.forEach { put(it.id, unit.unitId) }
+            }
+        }
+        val connectedUnitIds = mutableSetOf<String>()
+        relationships.forEach { rel ->
+            val uA = unitIdByPersonId[rel.personAId] ?: return@forEach
+            val uB = unitIdByPersonId[rel.personBId] ?: return@forEach
+            if (uA != uB) {
+                connectedUnitIds.add(uA)
+                connectedUnitIds.add(uB)
+            }
+        }
+
+        val connectedRows = mutableListOf<List<FamilyDisplayUnit>>()
+        val isolatedPool = mutableListOf<FamilyDisplayUnit>()
+        baseRows.forEach { (_, rowUnits) ->
+            val connected = rowUnits.filter { it.unitId in connectedUnitIds }
+            val isolated = rowUnits.filter { it.unitId !in connectedUnitIds }
+            if (connected.isNotEmpty()) connectedRows.add(connected)
+            isolatedPool.addAll(isolated)
+        }
+
+        val mainUnit = selectMainConnectedUnit(displayUnits, relationships, referencePersonId)
+        val useRadial = connectedRows.size <= 1
+        val surrounding = if (useRadial && mainUnit != null) {
+            displayUnits.filter { it.unitId != mainUnit.unitId }
+        } else {
+            emptyList()
+        }
+
+        return BlockAroundPlan(
+            useRadialAroundMain = useRadial,
+            centerUnit = mainUnit,
+            surroundingUnits = surrounding,
+            connectedGenerationRows = connectedRows,
+            isolatedUnits = isolatedPool
+        )
+    }
 }
+

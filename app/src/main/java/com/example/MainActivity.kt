@@ -51,8 +51,10 @@ class MainActivity : ComponentActivity() {
             val forceRtl = prefs.rtlPreviewEnabled || LanguageRegistry.isRtlLanguage(prefs.primaryLanguage)
 
             RelateYouTheme(
+                palette = prefs.themePalette,
                 darkTheme = darkTheme,
-                forceRtl = forceRtl
+                forceRtl = forceRtl,
+                dateFormat = prefs.dateFormat
             ) {
                 val auth = remember { FirebaseAuth.getInstance() }
                 val signInHelper = remember { GoogleSignInHelper(this) }

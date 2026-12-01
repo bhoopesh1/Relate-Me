@@ -201,7 +201,8 @@ fun RelateYouAppShell(
                     defaultCallingLanguage = prefs.secondaryLanguage,
                     onSaveCustomCallingName = viewModel::saveCustomCallingName,
                     onDeleteCustomCallingName = viewModel::deleteCustomCallingName,
-                    onSaveCloseOne = viewModel::saveCloseOne
+                    onSaveCloseOne = viewModel::saveCloseOne,
+                    onUpdatePersonPhoto = viewModel::updatePersonPhoto
                 )
             } else {
                 BoxWithConstraints(modifier = modifier.fillMaxSize()) {
@@ -340,7 +341,8 @@ fun RelateYouAppShell(
                                                 notes = notes.ifBlank { "Linked from family tree block" }
                                             )
                                         },
-                                        onSetNoDirectConnection = viewModel::setNoDirectConnectionBetween
+                                        onSetNoDirectConnection = viewModel::setNoDirectConnectionBetween,
+                                        connectionStyleConfig = prefs.connectionStyleConfig
                                     )
 
                                     MainTab.DISCOVER -> DiscoverScreen(
@@ -368,7 +370,8 @@ fun RelateYouAppShell(
                                         onSaveEvent = viewModel::saveEvent,
                                         onDeleteEvent = viewModel::deleteEvent,
                                         onSaveMemory = viewModel::saveMemory,
-                                        onOpenPerson = { pid -> viewModel.selectPerson(pid) }
+                                        onOpenPerson = { pid -> viewModel.selectPerson(pid) },
+                                        onEditRelationship = { rel -> editingRelationship = rel }
                                     )
 
                                     MainTab.PROFILE -> ProfileAndSettingsScreen(
@@ -378,12 +381,21 @@ fun RelateYouAppShell(
                                         comparisonLangs = prefs.comparisonLanguages,
                                         regionCode = prefs.regionCode,
                                         themeMode = prefs.themeMode,
+                                        themePalette = prefs.themePalette,
+                                        dateFormat = prefs.dateFormat,
+                                        visualMode = visualMode,
+                                        connectionStyleConfig = prefs.connectionStyleConfig,
                                         rtlPreviewEnabled = prefs.rtlPreviewEnabled,
                                         exportJsonOutput = exportJsonOutput,
                                         importPreview = importPreview,
                                         lastInviteSecret = lastInviteSecret,
                                         onUpdateLanguages = viewModel::updateLanguageSettings,
                                         onUpdateTheme = viewModel::updateThemeSettings,
+                                        onUpdateDateFormat = viewModel::updateDateFormat,
+                                        onVisualModeChange = viewModel::setVisualMode,
+                                        onUpdateConnectionStyles = viewModel::updateConnectionStyleConfig,
+                                        onSaveOrUpdateCustomTemplate = viewModel::saveOrUpdateCustomTemplate,
+                                        onDeleteCustomTemplate = viewModel::deleteCustomTemplate,
                                         onExportJson = viewModel::generateBackupJson,
                                         onClearExportJson = viewModel::clearExportJson,
                                         onPreviewImportJson = viewModel::previewImportJson,
@@ -478,7 +490,7 @@ fun RelateYouAppShell(
                         editingPerson = null
                         addRelativeTargetPersonId = null
                     },
-                    onSave = { person, treeId, contact, connectId, type, aIsParent, bio, relPartnerStatus, relStart, relEnd, relNotes, alsoCoParentId, customFwd, customInv, customSym, customCat ->
+                    onSave = { person, treeId, contact, connectId, type, aIsParent, bio, relPartnerStatus, relStart, relEnd, relNotes, alsoCoParentId, customFwd, customInv, customSym, customCat, parentAnnivDate, linkExistingParentSpouseId, spouseRelToUpdate, updatedSpouseAnniv ->
                         viewModel.savePersonAndOptionalLink(
                             person = person,
                             treeIdToAttach = treeId,
@@ -495,7 +507,11 @@ fun RelateYouAppShell(
                             customForwardLabel = customFwd,
                             customInverseLabel = customInv,
                             customSymmetric = customSym,
-                            customCategory = customCat
+                            customCategory = customCat,
+                            parentAnniversaryDate = parentAnnivDate,
+                            linkExistingParentAsSpouseId = linkExistingParentSpouseId,
+                            spouseRelationshipToUpdate = spouseRelToUpdate,
+                            updatedSpouseAnniversaryDate = updatedSpouseAnniv
                         )
                     }
                 )

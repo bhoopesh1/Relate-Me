@@ -82,9 +82,12 @@ object RelationshipGraphEngine {
             val nameSimilar = pName == normalized ||
                 pNick == normalized ||
                 (normalized.length >= 3 && (pName.contains(normalized) || normalized.contains(pName)))
+            val yearCandidate = DateFormatHelper.extractYear(candidateBirthDate)
+            val yearPerson = DateFormatHelper.extractYear(person.birthDate)
             val birthMatches = candidateBirthDate.isNotBlank() &&
                 person.birthDate.isNotBlank() &&
-                person.birthDate.take(4) == candidateBirthDate.take(4)
+                yearCandidate != null &&
+                yearCandidate == yearPerson
             nameSimilar || birthMatches
         }
     }
@@ -1492,13 +1495,15 @@ object RelationshipGraphEngine {
      * Supports partial birth dates (e.g. "1968", "1968-05") AND explicit birthOrder/rank!
      */
     fun determineIsElder(candidateElder: Person, other: Person): Boolean? {
-        val yearA = candidateElder.birthDate.take(4).toIntOrNull()
-        val yearB = other.birthDate.take(4).toIntOrNull()
+        val yearA = DateFormatHelper.extractYear(candidateElder.birthDate)
+        val yearB = DateFormatHelper.extractYear(other.birthDate)
         if (yearA != null && yearB != null && yearA != yearB) {
             return yearA < yearB
         }
-        if (candidateElder.birthDate.length >= 7 && other.birthDate.length >= 7 && candidateElder.birthDate != other.birthDate) {
-            return candidateElder.birthDate < other.birthDate
+        val keyA = DateFormatHelper.chronologicalSortKey(candidateElder.birthDate)
+        val keyB = DateFormatHelper.chronologicalSortKey(other.birthDate)
+        if (candidateElder.birthDate.isNotBlank() && other.birthDate.isNotBlank() && keyA != keyB) {
+            return keyA < keyB
         }
         if (candidateElder.birthOrderRank > 0L && other.birthOrderRank > 0L && candidateElder.birthOrderRank != other.birthOrderRank) {
             return candidateElder.birthOrderRank < other.birthOrderRank

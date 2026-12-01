@@ -282,7 +282,7 @@ object CoupleGroupingHelper {
         val childOrderComparator = compareBy<Person>(
             { if (it.birthOrderRank > 0L) 0 else 1 },
             { if (it.birthOrderRank > 0L) it.birthOrderRank else Long.MAX_VALUE },
-            { it.birthDate.takeIf { d -> d.isNotBlank() } ?: "9999-99-99" },
+            { DateFormatHelper.chronologicalSortKey(it.birthDate) },
             { indexById[it.id] ?: Int.MAX_VALUE }
         )
         val dependentsByOwner = mutableMapOf<FamilyOwner, MutableList<Person>>()

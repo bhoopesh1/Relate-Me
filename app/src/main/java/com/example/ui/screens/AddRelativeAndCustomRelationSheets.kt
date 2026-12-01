@@ -26,6 +26,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
@@ -57,11 +59,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
 import com.example.domain.engine.CoupleGroupingHelper
+import com.example.domain.engine.DateFormatHelper
 import com.example.domain.engine.PersonNameDisambiguator
 import com.example.domain.engine.RelationshipGraphEngine
 import com.example.domain.i18n.LanguageRegistry
@@ -78,6 +84,8 @@ import com.example.domain.model.PersonPrivateContact
 import com.example.domain.model.ProposedGraphChanges
 import com.example.domain.model.Relationship
 import com.example.domain.model.RelationshipType
+import com.example.ui.components.ConnectionStylePreviewLine
+import com.example.ui.theme.LocalAppDateFormat
 import com.example.ui.viewmodel.WorkspaceData
 
 private enum class InitialPersonLinkMode {
@@ -421,22 +429,56 @@ fun AddOrEditPersonDialog(
         customInverseLabel: String,
         customSymmetric: Boolean,
         customCategory: String,
+        parentAnniversaryDate: String,
+        linkExistingParentAsSpouseId: String?,
+        spouseRelationshipToUpdate: Relationship?,
+        updatedSpouseAnniversaryDate: String?,
     ) -> Unit,
 ) {
     val context = LocalContext.current
+    val dateFormat = LocalAppDateFormat.current
     val existingContact = editingPerson?.let { ep -> data.privateContacts.firstOrNull { it.personId == ep.id } }
+
+    val existingSpouseRel = remember(editingPerson?.id, data.relationships) {
+        val ep = editingPerson ?: return@remember null
+        data.relationships
+            .filter {
+                it.typeEnum == RelationshipType.PARTNERSHIP &&
+                    (it.personAId == ep.id || it.personBId == ep.id)
+            }
+            .sortedWith(
+                compareByDescending<Relationship> { it.partnershipEnum == PartnershipStatus.MARRIED }
+                    .thenByDescending { it.startDate.isNotBlank() }
+                    .thenByDescending { it.partnershipEnum != PartnershipStatus.NONE }
+            )
+            .firstOrNull()
+    }
+    val spousePartnerPerson = remember(existingSpouseRel, editingPerson?.id, data.persons) {
+        val rel = existingSpouseRel ?: return@remember null
+        val ep = editingPerson ?: return@remember null
+        val partnerId = if (rel.personAId == ep.id) rel.personBId else rel.personAId
+        data.persons.firstOrNull { it.id == partnerId }
+    }
 
     var fullName by remember { mutableStateOf(editingPerson?.fullName.orEmpty()) }
     var nickname by remember { mutableStateOf(editingPerson?.nickname.orEmpty()) }
     var gender by remember { mutableStateOf(editingPerson?.genderEnum ?: Gender.UNKNOWN) }
-    var birthDate by remember { mutableStateOf(editingPerson?.birthDate.orEmpty()) }
+    var birthDate by remember(editingPerson?.id, dateFormat) {
+        mutableStateOf(DateFormatHelper.formatDate(editingPerson?.birthDate.orEmpty(), dateFormat))
+    }
     var birthOrder by remember { mutableStateOf(editingPerson?.birthOrderEnum ?: BirthOrder.UNKNOWN) }
     var birthOrderRank by remember(editingPerson?.id) { mutableLongStateOf(editingPerson?.birthOrderRank ?: 0L) }
     var userEditedRank by remember(editingPerson?.id) { mutableStateOf(editingPerson != null) }
     var living by remember { mutableStateOf(editingPerson?.living ?: true) }
+    var deathDate by remember(editingPerson?.id, dateFormat) {
+        mutableStateOf(DateFormatHelper.formatDate(editingPerson?.deathDate.orEmpty(), dateFormat))
+    }
     var photoUri by remember { mutableStateOf(editingPerson?.photoUri.orEmpty()) }
     var city by remember { mutableStateOf(editingPerson?.city.orEmpty()) }
     var country by remember { mutableStateOf(editingPerson?.country.orEmpty()) }
+    var anniversaryDate by remember(editingPerson?.id, existingSpouseRel?.id, dateFormat) {
+        mutableStateOf(DateFormatHelper.formatDate(existingSpouseRel?.startDate.orEmpty(), dateFormat))
+    }
     var occupation by remember { mutableStateOf(editingPerson?.occupation.orEmpty()) }
     var notes by remember { mutableStateOf(editingPerson?.notes.orEmpty()) }
     var hiddenFromGuests by remember { mutableStateOf(editingPerson?.hiddenFromGuests ?: false) }
@@ -482,6 +524,21 @@ fun AddOrEditPersonDialog(
         spouseId?.let { id -> data.persons.firstOrNull { it.id == id } }
     }
     var linkSpouseAsCoParent by remember(connectPersonId) { mutableStateOf(true) }
+
+    val existingParentOfTarget = remember(connectPersonId, data.persons, data.relationships) {
+        val parentIds = data.relationships
+            .filter { it.typeEnum == RelationshipType.PARENT_CHILD && it.personBId == connectPersonId }
+            .map { it.personAId }
+            .toSet()
+        data.persons.firstOrNull { it.id in parentIds }
+    }
+    var linkNewParentWithExistingParent by remember(connectPersonId) { mutableStateOf(true) }
+
+    val showAnniversaryBelowCityCountry = (editingPerson != null && existingSpouseRel != null) ||
+        (editingPerson == null &&
+            data.persons.isNotEmpty() &&
+            linkMode == InitialPersonLinkMode.FAMILY_LINK &&
+            (connectRole == "SPOUSE_OF" || connectRole == "PARENT_OF"))
 
     LaunchedEffect(editingPerson?.id, linkMode, connectPersonId, connectRole) {
         if (editingPerson == null && !userEditedRank) {
@@ -535,6 +592,73 @@ fun AddOrEditPersonDialog(
         text = {
             LazyColumn(modifier = Modifier.height(420.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 item {
+                    if (photoUri.isBlank()) {
+                        OutlinedButton(
+                            onClick = { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                            modifier = Modifier.fillMaxWidth().testTag("person_add_photo_button")
+                        ) {
+                            Icon(Icons.Filled.AddPhotoAlternate, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Add Profile Photo")
+                        }
+                    } else {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
+                            modifier = Modifier.fillMaxWidth().testTag("person_photo_preview_card")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                AsyncImage(
+                                    model = photoUri,
+                                    contentDescription = "Selected profile photo",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .size(46.dp)
+                                        .clip(CircleShape)
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Profile Photo",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = "Attached",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                                OutlinedButton(
+                                    onClick = { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                                    modifier = Modifier.testTag("person_change_photo_button")
+                                ) {
+                                    Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(15.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Change")
+                                }
+                                TextButton(
+                                    onClick = { photoUri = "" },
+                                    modifier = Modifier.testTag("person_remove_photo_button")
+                                ) {
+                                    Icon(
+                                        Icons.Filled.DeleteOutline,
+                                        contentDescription = "Remove profile photo",
+                                        tint = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(Modifier.width(2.dp))
+                                    Text("Remove", color = MaterialTheme.colorScheme.error)
+                                }
+                            }
+                        }
+                    }
+                }
+                item {
                     OutlinedTextField(
                         value = fullName,
                         onValueChange = { fullName = it },
@@ -567,7 +691,20 @@ fun AddOrEditPersonDialog(
                     }
                 }
                 item {
-                    OutlinedTextField(value = birthDate, onValueChange = { birthDate = it }, label = { Text("Birth Date (YYYY or YYYY-MM-DD)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(
+                        value = birthDate,
+                        onValueChange = { birthDate = it },
+                        label = {
+                            Text(
+                                text = "Birth Date (optional, ${dateFormat.patternLabel})",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        placeholder = { Text("e.g. ${dateFormat.example}") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("person_birth_date_input")
+                    )
                 }
                 item {
                     Text("Birth Order (for Elder/Younger terms):", style = MaterialTheme.typography.labelSmall)
@@ -644,19 +781,43 @@ fun AddOrEditPersonDialog(
                     }
                 }
                 item {
-                    OutlinedButton(
-                        onClick = { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Icon(Icons.Filled.AddPhotoAlternate, contentDescription = null)
-                        Spacer(Modifier.width(8.dp))
-                        Text(if (photoUri.isBlank()) "Pick Profile Photo" else "Profile Photo Attached ✓")
-                    }
-                }
-                item {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(value = city, onValueChange = { city = it }, label = { Text("City") }, singleLine = true, modifier = Modifier.weight(1f))
                         OutlinedTextField(value = country, onValueChange = { country = it }, label = { Text("Country") }, singleLine = true, modifier = Modifier.weight(1f))
+                    }
+                }
+                if (showAnniversaryBelowCityCountry) {
+                    item {
+                        val annivExample = DateFormatHelper.formatDate("2015-05-20", dateFormat)
+                        val spouseName = spousePartnerPerson?.let {
+                            PersonNameDisambiguator.displayName(it, data.displayNameByPersonId)
+                        }
+                        val otherParentName = existingParentOfTarget?.let {
+                            PersonNameDisambiguator.displayName(it, data.displayNameByPersonId)
+                        }
+                        val annivSupportText: String? = when {
+                            spouseName != null -> "Spouse: $spouseName"
+                            editingPerson == null && connectRole == "PARENT_OF" && otherParentName != null ->
+                                "Optional wedding anniversary (with $otherParentName)"
+                            editingPerson == null && connectRole == "PARENT_OF" ->
+                                "Optional wedding anniversary for this parent"
+                            else -> null
+                        }
+                        OutlinedTextField(
+                            value = anniversaryDate,
+                            onValueChange = { anniversaryDate = it },
+                            label = {
+                                Text(
+                                    text = "Anniversary (opt., ${dateFormat.patternLabel})",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
+                            placeholder = { Text("e.g. $annivExample") },
+                            supportingText = annivSupportText?.let { msg -> { Text(msg) } },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth().testTag("person_anniversary_date_input")
+                        )
                     }
                 }
                 item {
@@ -668,7 +829,23 @@ fun AddOrEditPersonDialog(
                 item {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Text("Living Relative")
-                        Switch(checked = living, onCheckedChange = { living = it })
+                        Switch(
+                            checked = living,
+                            onCheckedChange = { living = it },
+                            modifier = Modifier.testTag("person_living_switch")
+                        )
+                    }
+                    if (!living) {
+                        Spacer(Modifier.height(6.dp))
+                        val deathExample = DateFormatHelper.formatDate("2021-08-14", dateFormat)
+                        OutlinedTextField(
+                            value = deathDate,
+                            onValueChange = { deathDate = it },
+                            label = { Text("Death Date (optional, ${dateFormat.patternLabel})") },
+                            placeholder = { Text("e.g. $deathExample") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth().testTag("person_death_date_input")
+                        )
                     }
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Text("Hide from Guests / Viewers")
@@ -855,24 +1032,28 @@ fun AddOrEditPersonDialog(
                                 }
                             }
                             item {
-                                OutlinedTextField(
-                                    value = relStartDate,
-                                    onValueChange = { relStartDate = it },
-                                    label = { Text(if (connectRole == "SPOUSE_OF") "Marriage / Start Date (optional)" else "Relation Start Date (optional)") },
-                                    singleLine = true,
-                                    modifier = Modifier.fillMaxWidth().testTag("add_person_relation_start_date_input")
-                                )
-                                if (connectRole == "SPOUSE_OF" && relPartnershipStatus != PartnershipStatus.MARRIED) {
+                                if (connectRole != "SPOUSE_OF" && connectRole != "PARENT_OF") {
+                                    val startExample = DateFormatHelper.formatDate("2015-05-20", dateFormat)
+                                    OutlinedTextField(
+                                        value = relStartDate,
+                                        onValueChange = { relStartDate = it },
+                                        label = { Text("Relation Start Date (optional, ${dateFormat.patternLabel})") },
+                                        placeholder = { Text("e.g. $startExample") },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth().testTag("add_person_relation_start_date_input")
+                                    )
                                     Spacer(Modifier.height(6.dp))
+                                }
+                                if (connectRole == "SPOUSE_OF" && relPartnershipStatus != PartnershipStatus.MARRIED) {
                                     OutlinedTextField(
                                         value = relEndDate,
                                         onValueChange = { relEndDate = it },
-                                        label = { Text("End Date (optional)") },
+                                        label = { Text("End Date (optional, ${dateFormat.patternLabel})") },
                                         singleLine = true,
                                         modifier = Modifier.fillMaxWidth()
                                     )
+                                    Spacer(Modifier.height(6.dp))
                                 }
-                                Spacer(Modifier.height(6.dp))
                                 OutlinedTextField(
                                     value = relNotes,
                                     onValueChange = { relNotes = it },
@@ -880,6 +1061,34 @@ fun AddOrEditPersonDialog(
                                     minLines = 2,
                                     modifier = Modifier.fillMaxWidth().testTag("add_person_relation_notes_input")
                                 )
+                            }
+                            if (connectRole == "PARENT_OF" && existingParentOfTarget != null) {
+                                item {
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable { linkNewParentWithExistingParent = !linkNewParentWithExistingParent }
+                                                .padding(horizontal = 8.dp, vertical = 6.dp)
+                                        ) {
+                                            Checkbox(
+                                                checked = linkNewParentWithExistingParent,
+                                                onCheckedChange = { linkNewParentWithExistingParent = it },
+                                                modifier = Modifier.testTag("add_person_link_existing_parent_checkbox")
+                                            )
+                                            Text(
+                                                text = "Also link as married spouse of ${PersonNameDisambiguator.displayName(existingParentOfTarget, data.displayNameByPersonId)}",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                fontWeight = FontWeight.Medium
+                                            )
+                                        }
+                                    }
+                                }
                             }
                             if (connectRole == "CHILD_OF" && bioStatus != BiologicalStatus.STEP && activeSpouseOfAnchor != null) {
                                 item {
@@ -954,14 +1163,26 @@ fun AddOrEditPersonDialog(
                         birthOrderRank > 1L -> BirthOrder.YOUNGER
                         else -> BirthOrder.UNKNOWN
                     }
+                    val normalizedBirthDate = DateFormatHelper.normalizeForStorage(birthDate, dateFormat)
+                    val normalizedDeathDate = if (living) "" else DateFormatHelper.normalizeForStorage(deathDate, dateFormat)
+                    val normalizedAnnivDate = DateFormatHelper.normalizeForStorage(anniversaryDate, dateFormat)
+                    val normalizedRelStart = when {
+                        isLinking && linkMode == InitialPersonLinkMode.FAMILY_LINK && connectRole == "SPOUSE_OF" -> normalizedAnnivDate
+                        isLinking && linkMode == InitialPersonLinkMode.FAMILY_LINK && connectRole == "PARENT_OF" -> ""
+                        isLinking -> DateFormatHelper.normalizeForStorage(relStartDate, dateFormat)
+                        else -> ""
+                    }
+                    val normalizedRelEnd = if (isLinking) DateFormatHelper.normalizeForStorage(relEndDate, dateFormat) else ""
+
                     val personObj = (editingPerson ?: Person()).copy(
                         fullName = fullName.trim(),
                         nickname = nickname.trim(),
                         gender = gender.name,
-                        birthDate = birthDate.trim(),
+                        birthDate = normalizedBirthDate,
                         birthOrder = resolvedBirthOrder.name,
                         birthOrderRank = birthOrderRank.coerceIn(0L, 100L),
                         living = living,
+                        deathDate = normalizedDeathDate,
                         photoUri = photoUri,
                         city = city.trim(),
                         country = country.trim(),
@@ -992,6 +1213,15 @@ fun AddOrEditPersonDialog(
                         activeSpouseOfAnchor?.id
                     } else null
 
+                    val parentSpouseId = if (
+                        isLinking &&
+                        linkMode == InitialPersonLinkMode.FAMILY_LINK &&
+                        connectRole == "PARENT_OF" &&
+                        linkNewParentWithExistingParent
+                    ) {
+                        existingParentOfTarget?.id
+                    } else null
+
                     onSave(
                         personObj,
                         data.activeTree?.id,
@@ -1001,8 +1231,8 @@ fun AddOrEditPersonDialog(
                         aIsExisting,
                         if (linkMode == InitialPersonLinkMode.CUSTOM_LINK) BiologicalStatus.SOCIAL else bioStatus,
                         if (isLinking && linkMode == InitialPersonLinkMode.FAMILY_LINK && connectRole == "SPOUSE_OF") relPartnershipStatus else PartnershipStatus.NONE,
-                        if (isLinking) relStartDate else "",
-                        if (isLinking) relEndDate else "",
+                        normalizedRelStart,
+                        normalizedRelEnd,
                         if (isLinking) relNotes else "",
                         coParentId,
                         if (isLinking && linkMode == InitialPersonLinkMode.CUSTOM_LINK) customForwardLabel.trim() else "",
@@ -1010,7 +1240,11 @@ fun AddOrEditPersonDialog(
                             if (customSymmetric) customForwardLabel.trim() else customInverseLabel.trim().ifBlank { customForwardLabel.trim() }
                         } else "",
                         isLinking && linkMode == InitialPersonLinkMode.CUSTOM_LINK && customSymmetric,
-                        if (isLinking && linkMode == InitialPersonLinkMode.CUSTOM_LINK) customCategory.trim() else ""
+                        if (isLinking && linkMode == InitialPersonLinkMode.CUSTOM_LINK) customCategory.trim() else "",
+                        if (isLinking && linkMode == InitialPersonLinkMode.FAMILY_LINK && connectRole == "PARENT_OF") normalizedAnnivDate else "",
+                        parentSpouseId,
+                        if (editingPerson != null) existingSpouseRel else null,
+                        if (editingPerson != null && existingSpouseRel != null) normalizedAnnivDate else null
                     )
                     onDismiss()
                 },
@@ -1165,6 +1399,7 @@ fun CustomRelationBuilderDialog(
     var category by remember { mutableStateOf("Custom") }
     var colorToken by remember { mutableStateOf(EdgeColorToken.PURPLE) }
     var lineStyle by remember { mutableStateOf(EdgeLineStyle.DASHED) }
+    val dateFormat = LocalAppDateFormat.current
     var startDate by remember { mutableStateOf("") }
     var endDate by remember { mutableStateOf("") }
     var notes by remember { mutableStateOf("") }
@@ -1375,7 +1610,18 @@ fun CustomRelationBuilderDialog(
                                 }
                             }
                             Spacer(Modifier.height(6.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text("Line Form Preview:", style = MaterialTheme.typography.labelSmall)
+                                ConnectionStylePreviewLine(color = Color(colorToken.hex), lineStyle = lineStyle)
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            Row(
+                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
                                 EdgeLineStyle.entries.forEach { ls ->
                                     FilterChip(selected = lineStyle == ls, onClick = { lineStyle = ls }, label = { Text(ls.displayLabel) })
                                 }
@@ -1447,19 +1693,32 @@ fun CustomRelationBuilderDialog(
                     }
 
                     item {
+                        val dateExample = DateFormatHelper.formatDate("2018-06-12", dateFormat)
                         OutlinedTextField(
                             value = startDate,
                             onValueChange = { startDate = it },
-                            label = { Text("Relation Start / Marriage Date (optional)") },
+                            label = {
+                                Text(
+                                    when {
+                                        relType == RelationshipType.PARTNERSHIP && partnershipStatus == PartnershipStatus.MARRIED ->
+                                            "Anniversary / Married Date (optional, ${dateFormat.patternLabel})"
+                                        relType == RelationshipType.PARTNERSHIP ->
+                                            "Marriage / Start Date (optional, ${dateFormat.patternLabel})"
+                                        else ->
+                                            "Relation Start Date (optional, ${dateFormat.patternLabel})"
+                                    }
+                                )
+                            },
+                            placeholder = { Text("e.g. $dateExample") },
                             singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier.fillMaxWidth().testTag("custom_relation_start_date_input")
                         )
                         if (relType == RelationshipType.PARTNERSHIP && partnershipStatus != PartnershipStatus.MARRIED) {
                             Spacer(Modifier.height(6.dp))
                             OutlinedTextField(
                                 value = endDate,
                                 onValueChange = { endDate = it },
-                                label = { Text("End Date (optional)") },
+                                label = { Text("End Date (optional, ${dateFormat.patternLabel})") },
                                 singleLine = true,
                                 modifier = Modifier.fillMaxWidth()
                             )
@@ -1491,8 +1750,8 @@ fun CustomRelationBuilderDialog(
                             relType,
                             bioStatus,
                             if (relType == RelationshipType.PARTNERSHIP) partnershipStatus else PartnershipStatus.NONE,
-                            startDate,
-                            endDate,
+                            DateFormatHelper.normalizeForStorage(startDate, dateFormat),
+                            DateFormatHelper.normalizeForStorage(endDate, dateFormat),
                             forwardLabel,
                             inverseLabel,
                             symmetric,
@@ -1535,12 +1794,19 @@ fun EditRelationshipDialog(
             }
         )
     }
-    var startDate by remember(relationship.id) { mutableStateOf(relationship.startDate) }
-    var endDate by remember(relationship.id) { mutableStateOf(relationship.endDate) }
+    val dateFormat = LocalAppDateFormat.current
+    var startDate by remember(relationship.id, dateFormat) {
+        mutableStateOf(DateFormatHelper.formatDate(relationship.startDate, dateFormat))
+    }
+    var endDate by remember(relationship.id, dateFormat) {
+        mutableStateOf(DateFormatHelper.formatDate(relationship.endDate, dateFormat))
+    }
     var forwardLabel by remember(relationship.id) { mutableStateOf(relationship.customForwardLabel) }
     var inverseLabel by remember(relationship.id) { mutableStateOf(relationship.customInverseLabel) }
     var symmetric by remember(relationship.id) { mutableStateOf(relationship.symmetric) }
     var customCategory by remember(relationship.id) { mutableStateOf(relationship.customCategory) }
+    var colorToken by remember(relationship.id) { mutableStateOf(EdgeColorToken.safeValueOf(relationship.customColorToken)) }
+    var lineStyle by remember(relationship.id) { mutableStateOf(EdgeLineStyle.safeValueOf(relationship.customLineStyle)) }
     var notes by remember(relationship.id) { mutableStateOf(relationship.notes) }
 
     AlertDialog(
@@ -1647,13 +1913,67 @@ fun EditRelationshipDialog(
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()
                         )
+                        Spacer(Modifier.height(8.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text("Connection Form & Color:", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                            ConnectionStylePreviewLine(color = Color(colorToken.hex), lineStyle = lineStyle)
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            EdgeColorToken.entries.forEach { ct ->
+                                Box(
+                                    modifier = Modifier
+                                        .size(28.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(ct.hex))
+                                        .border(
+                                            width = if (colorToken == ct) 2.5.dp else 1.dp,
+                                            color = if (colorToken == ct) MaterialTheme.colorScheme.onSurface else Color.Transparent,
+                                            shape = CircleShape
+                                        )
+                                        .clickable { colorToken = ct }
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            EdgeLineStyle.entries.forEach { ls ->
+                                FilterChip(
+                                    selected = lineStyle == ls,
+                                    onClick = { lineStyle = ls },
+                                    label = { Text(ls.displayLabel) }
+                                )
+                            }
+                        }
                     }
                 }
                 item {
+                    val dateExample = DateFormatHelper.formatDate("2018-06-12", dateFormat)
                     OutlinedTextField(
                         value = startDate,
                         onValueChange = { startDate = it },
-                        label = { Text(if (relType == RelationshipType.PARTNERSHIP) "Marriage / Start Date" else "Start Date (optional)") },
+                        label = {
+                            Text(
+                                when {
+                                    relType == RelationshipType.PARTNERSHIP && partnershipStatus == PartnershipStatus.MARRIED ->
+                                        "Anniversary / Married Date (optional, ${dateFormat.patternLabel})"
+                                    relType == RelationshipType.PARTNERSHIP ->
+                                        "Marriage / Start Date (optional, ${dateFormat.patternLabel})"
+                                    else ->
+                                        "Start Date (optional, ${dateFormat.patternLabel})"
+                                }
+                            )
+                        },
+                        placeholder = { Text("e.g. $dateExample") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth().testTag("edit_relation_start_date_input")
                     )
@@ -1662,7 +1982,7 @@ fun EditRelationshipDialog(
                         OutlinedTextField(
                             value = endDate,
                             onValueChange = { endDate = it },
-                            label = { Text("End Date (optional)") },
+                            label = { Text("End Date (optional, ${dateFormat.patternLabel})") },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth().testTag("edit_relation_end_date_input")
                         )
@@ -1692,12 +2012,16 @@ fun EditRelationshipDialog(
                             } else {
                                 PartnershipStatus.NONE.name
                             },
-                            startDate = startDate.trim(),
-                            endDate = if (relType == RelationshipType.PARTNERSHIP) endDate.trim() else "",
+                            startDate = DateFormatHelper.normalizeForStorage(startDate, dateFormat),
+                            endDate = if (relType == RelationshipType.PARTNERSHIP) {
+                                DateFormatHelper.normalizeForStorage(endDate, dateFormat)
+                            } else "",
                             customForwardLabel = forwardLabel.trim(),
                             customInverseLabel = if (symmetric) forwardLabel.trim() else inverseLabel.trim(),
                             symmetric = symmetric,
                             customCategory = customCategory.trim(),
+                            customColorToken = colorToken.name,
+                            customLineStyle = lineStyle.name,
                             notes = notes.trim()
                         )
                     )

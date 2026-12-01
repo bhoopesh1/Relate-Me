@@ -50,12 +50,15 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Archive
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CallMerge
 import androidx.compose.material.icons.filled.CenterFocusStrong
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FilterVintage
+import androidx.compose.material.icons.filled.Grain
 import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
@@ -132,6 +135,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.domain.engine.CoupleGroupingHelper
+import com.example.domain.engine.DateFormatHelper
 import com.example.domain.engine.FamilyBlockKind
 import com.example.domain.engine.FamilyDisplayUnit
 import com.example.domain.engine.FamilyGraphLayoutHelper
@@ -142,6 +146,7 @@ import com.example.domain.engine.TreeConnectivityHelper
 import com.example.domain.engine.UnitWorldBounds
 import com.example.domain.i18n.CallingNameResolver
 import com.example.domain.model.BiologicalStatus
+import com.example.domain.model.ConnectionStyleConfig
 import com.example.domain.model.EdgeColorToken
 import com.example.domain.model.EdgeLineStyle
 import com.example.domain.model.FamilyTree
@@ -154,13 +159,18 @@ import com.example.domain.model.RelationshipType
 import com.example.domain.model.ResolvedRelation
 import com.example.domain.model.TreeViewMode
 import com.example.domain.model.VisualMode
+import com.example.domain.model.CustomCallingName
 import com.example.ui.components.AvatarBadge
+import com.example.ui.components.ConnectionStylePreviewLine
+import com.example.ui.components.CosmicTreeModesCanvas
 import com.example.ui.components.OtherFamiliesPickerDialog
+import com.example.ui.components.drawStyledConnectionPath
 import com.example.ui.theme.DeceasedAccent
 import com.example.ui.theme.DeceasedSurface
 import com.example.ui.theme.HeritageNavy
 import com.example.ui.theme.LivingAccent
 import com.example.ui.theme.LivingSurface
+import com.example.ui.theme.LocalAppDateFormat
 import com.example.ui.theme.RoseCoral
 import com.example.ui.theme.SageTeal
 import com.example.ui.theme.VioletPlum
@@ -209,6 +219,7 @@ fun FamilyTreesScreen(
         onConnectViaMarriage(aId, bId, status, startDate, notes)
     },
     onSetNoDirectConnection: (String, String) -> Unit = { _, _ -> },
+    connectionStyleConfig: ConnectionStyleConfig = ConnectionStyleConfig(),
     modifier: Modifier = Modifier,
 ) {
     var treeSearch by remember { mutableStateOf("") }
@@ -491,6 +502,8 @@ fun FamilyTreesScreen(
                     persons = visiblePersons,
                     relationships = visibleRels,
                     allPersons = data.persons,
+                    allRelationships = data.relationships,
+                    callingNames = data.callingNames,
                     referencePersonId = graphRootId,
                     highlightedPersonId = highlightedPersonId,
                     relationsByPersonId = graphRelationsByPersonId,
@@ -501,7 +514,8 @@ fun FamilyTreesScreen(
                         onOpenPerson(person.id)
                     },
                     onCreateBlockRelationship = onCreateBlockRelationship,
-                    onSetNoDirectConnection = onSetNoDirectConnection
+                    onSetNoDirectConnection = onSetNoDirectConnection,
+                    connectionStyleConfig = connectionStyleConfig
                 )
             }
 
@@ -529,9 +543,9 @@ fun FamilyTreesScreen(
                     ) {
                         LegendDot("Alive", LivingAccent)
                         LegendDot("Deceased", DeceasedAccent)
-                        LegendDot("Parent-Child", HeritageNavy)
-                        LegendDot("Marriage", RoseCoral)
-                        LegendDot("Custom", VioletPlum)
+                        LegendDot("Parent-Child", Color(connectionStyleConfig.parentChild.colorToken.hex))
+                        LegendDot("Marriage", Color(connectionStyleConfig.partnership.colorToken.hex))
+                        LegendDot("Custom", Color(connectionStyleConfig.customDefault.colorToken.hex))
                     }
                 }
                 Spacer(Modifier.width(8.dp))
@@ -815,24 +829,44 @@ fun FamilyTreesScreen(
                                 }
                             }
 
-                            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                                VisualMode.entries.forEachIndexed { index, mode ->
-                                    SegmentedButton(
+                            Text(
+                                text = "Tree & Connection Style:",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Row(
+                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                VisualMode.entries.forEach { mode ->
+                                    val modeIcon = when (mode) {
+                                        VisualMode.TRADITIONAL_TREE -> Icons.Filled.AccountTree
+                                        VisualMode.NETWORK_GRAPH -> Icons.Filled.Hub
+                                        VisualMode.STAR_ORBIT -> Icons.Filled.AutoAwesome
+                                        VisualMode.CONSTELLATION -> Icons.Filled.Grain
+                                        VisualMode.PETAL_MANDALA -> Icons.Filled.FilterVintage
+                                    }
+                                    FilterChip(
                                         selected = visualMode == mode,
                                         onClick = { onVisualModeChange(mode) },
-                                        shape = SegmentedButtonDefaults.itemShape(index, VisualMode.entries.size),
-                                        icon = {
+                                        leadingIcon = {
                                             Icon(
-                                                imageVector = if (mode == VisualMode.TRADITIONAL_TREE) Icons.Filled.AccountTree else Icons.Filled.Hub,
+                                                imageVector = modeIcon,
                                                 contentDescription = null,
                                                 modifier = Modifier.size(16.dp)
                                             )
-                                        }
-                                    ) {
-                                        Text(mode.displayLabel)
-                                    }
+                                        },
+                                        label = { Text(mode.displayLabel, maxLines = 1, softWrap = false) },
+                                        modifier = Modifier.testTag("tree_visual_mode_${mode.name}")
+                                    )
                                 }
                             }
+                            Text(
+                                text = visualMode.description,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
                         }
 
                         // Pull-up / Collapse Handle Strip
@@ -1103,6 +1137,7 @@ fun FamilyTreesScreen(
         var notes by remember { mutableStateOf("") }
         var expA by remember { mutableStateOf(false) }
         var expB by remember { mutableStateOf(false) }
+        val marriageDateFormat = LocalAppDateFormat.current
         AlertDialog(
             onDismissRequest = { showMarriageBridgeDialog = false },
             title = { Text("Connect Branches via Marriage") },
@@ -1161,9 +1196,18 @@ fun FamilyTreesScreen(
                     OutlinedTextField(
                         value = startDate,
                         onValueChange = { startDate = it },
-                        label = { Text("Marriage / Start Date (optional)") },
+                        label = {
+                            Text(
+                                if (partnershipStatus == PartnershipStatus.MARRIED) {
+                                    "Married Date (optional, ${marriageDateFormat.patternLabel})"
+                                } else {
+                                    "Marriage / Start Date (optional, ${marriageDateFormat.patternLabel})"
+                                }
+                            )
+                        },
+                        placeholder = { Text("e.g. ${marriageDateFormat.example}") },
                         singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth().testTag("connect_marriage_date_input")
                     )
                     OutlinedTextField(
                         value = notes,
@@ -1178,7 +1222,13 @@ fun FamilyTreesScreen(
                 Button(
                     enabled = personA.id != personB.id,
                     onClick = {
-                        onConnectViaMarriage(personA.id, personB.id, partnershipStatus, startDate, notes)
+                        onConnectViaMarriage(
+                            personA.id,
+                            personB.id,
+                            partnershipStatus,
+                            DateFormatHelper.normalizeForStorage(startDate, marriageDateFormat),
+                            notes
+                        )
                         showMarriageBridgeDialog = false
                     }
                 ) { Text("Connect") }
@@ -1236,20 +1286,20 @@ private fun LegendDot(label: String, color: Color) {
 private object GraphMetrics {
     val SingleCardW = 178.dp
     val SingleCardHalfW = 89.dp
-    val SingleCardHalfH = 44.dp
+    val SingleCardHalfH = 52.dp
 
     val BlockCardW = 248.dp
     val BlockCardHalfW = 124.dp
-    val BlockCardHalfH = 52.dp
+    val BlockCardHalfH = 60.dp
 
-    // Crisp ~1.68:1 landscape ratio for every member card in expanded view
+    // Crisp landscape ratio with room for Birthday & Anniversary milestone dates
     val SplitCardW = 188.dp
-    val SplitCardH = 112.dp
+    val SplitCardH = 128.dp
     val SplitCardHalfW = 94.dp
-    val SplitCardHalfH = 56.dp
+    val SplitCardHalfH = 64.dp
 
     val SplitColGap = 218.dp
-    val SplitRowGap = 178.dp
+    val SplitRowGap = 196.dp
     val MergeAboveRow = 94.dp
 
     val BoxPadX = 28.dp
@@ -1267,6 +1317,8 @@ private fun InteractiveGraphCanvas(
     persons: List<Person>,
     relationships: List<Relationship>,
     allPersons: List<Person> = persons,
+    allRelationships: List<Relationship> = relationships,
+    callingNames: List<CustomCallingName> = emptyList(),
     referencePersonId: String?,
     highlightedPersonId: String?,
     relationsByPersonId: Map<String, List<ResolvedRelation>>,
@@ -1288,6 +1340,7 @@ private fun InteractiveGraphCanvas(
         notes: String,
     ) -> Unit = { _, _, _, _, _, _, _, _, _, _, _, _ -> },
     onSetNoDirectConnection: (String, String) -> Unit = { _, _ -> },
+    connectionStyleConfig: ConnectionStyleConfig = ConnectionStyleConfig(),
 ) {
     var zoom by remember { mutableFloatStateOf(1f) }
     var panOffset by remember { mutableStateOf(Offset.Zero) }
@@ -1319,7 +1372,75 @@ private fun InteractiveGraphCanvas(
         }
     }
 
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+    val nonStepParentsByChild = remember(relationships) {
+        relationships
+            .filter { it.typeEnum == RelationshipType.PARENT_CHILD && it.bioEnum != BiologicalStatus.STEP }
+            .groupBy { it.personBId }
+            .mapValues { (_, rels) -> rels.map { it.personAId }.toSet() }
+    }
+
+    val anniversaryByPersonId = remember(allRelationships, relationships) {
+        buildMap {
+            (allRelationships + relationships)
+                .distinctBy { it.id }
+                .forEach { rel ->
+                    if (rel.typeEnum == RelationshipType.PARTNERSHIP &&
+                        rel.partnershipEnum == PartnershipStatus.MARRIED &&
+                        rel.startDate.isNotBlank()
+                    ) {
+                        val date = rel.startDate.trim()
+                        putIfAbsent(rel.personAId, date)
+                        putIfAbsent(rel.personBId, date)
+                    }
+                }
+        }
+    }
+
+    val coupleAnniversaryByPair = remember(allRelationships, relationships) {
+        buildMap {
+            (allRelationships + relationships)
+                .distinctBy { it.id }
+                .forEach { rel ->
+                    if (rel.typeEnum == RelationshipType.PARTNERSHIP &&
+                        rel.partnershipEnum == PartnershipStatus.MARRIED &&
+                        rel.startDate.isNotBlank()
+                    ) {
+                        val key = minOf(rel.personAId, rel.personBId) to maxOf(rel.personAId, rel.personBId)
+                        putIfAbsent(key, rel.startDate.trim())
+                    }
+                }
+        }
+    }
+
+    if (visualMode == VisualMode.STAR_ORBIT ||
+        visualMode == VisualMode.CONSTELLATION ||
+        visualMode == VisualMode.PETAL_MANDALA
+    ) {
+        fun selectionForPerson(person: Person): BlockLinkSelection {
+            val unit = familyBlockByPersonId[person.id] ?: FamilyDisplayUnit.Single(person)
+            return BlockLinkSelection(unit = unit, preferredPersonId = person.id)
+        }
+        CosmicTreeModesCanvas(
+            persons = persons,
+            relationships = relationships,
+            allPersons = allPersons,
+            allRelationships = allRelationships,
+            callingNames = callingNames,
+            referencePersonId = referencePersonId,
+            displayNameByPersonId = displayNameByPersonId,
+            visualMode = visualMode,
+            connectionStyleConfig = connectionStyleConfig,
+            onOpenPerson = { pid ->
+                val found = persons.firstOrNull { it.id == pid } ?: allPersons.firstOrNull { it.id == pid }
+                if (found != null) onNodeClick(found)
+            },
+            onRequestLink = { sourcePerson, targetPerson ->
+                linkPairPending = selectionForPerson(sourcePerson) to targetPerson?.let { selectionForPerson(it) }
+            },
+            modifier = Modifier.fillMaxSize()
+        )
+    } else {
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val density = LocalDensity.current
         val widthPx = with(density) { maxWidth.toPx() }
         val heightPx = with(density) { maxHeight.toPx() }
@@ -1531,70 +1652,141 @@ private fun InteractiveGraphCanvas(
             splitUnitIds = splitUnitIds.filter { it in validUnitIds }.toSet()
             var anchorUnitId: String? = null
 
-            if (visualMode == VisualMode.TRADITIONAL_TREE) {
-                val levels = FamilyGraphLayoutHelper.computeGenerationLevels(persons, relationships, referencePersonId)
-                val visualRows = FamilyGraphLayoutHelper.buildBlockAwareRows(
-                    displayUnits = displayUnits,
-                    relationships = relationships,
-                    levels = levels,
-                    maxIsolatedPerRow = 3
-                )
-                val vGap = with(density) { 185.dp.toPx() }
-                val hGap = with(density) { 286.dp.toPx() }
-                val startY = with(density) { 100.dp.toPx() }
-                visualRows.forEachIndexed { lvlIdx, row ->
-                    val rowWidth = (row.size - 1) * hGap
-                    val startX = (widthPx / 2f) - (rowWidth / 2f)
-                    row.forEachIndexed { colIdx, unit ->
-                        unitPositions[unit.unitId] = Offset(
-                            x = startX + colIdx * hGap,
-                            y = startY + lvlIdx * vGap
-                        )
-                    }
-                }
-            } else {
-                // Network Graph: reference unit at center, others distributed across density-scaled concentric rings
-                val cx = widthPx / 2f
-                val cy = heightPx / 2f
-                val ring1Radius = with(density) { 270.dp.toPx() }
-                val ring2Radius = with(density) { 500.dp.toPx() }
-                val ring3Radius = with(density) { 730.dp.toPx() }
-                val centerUnit = displayUnits.firstOrNull { unit ->
-                    when (unit) {
-                        is FamilyDisplayUnit.Single -> unit.person.id == referencePersonId
-                        is FamilyDisplayUnit.FamilyBlock -> unit.contains(referencePersonId ?: "")
-                    }
-                } ?: displayUnits.firstOrNull()
-                anchorUnitId = centerUnit?.unitId
-                val others = displayUnits.filter { it.unitId != centerUnit?.unitId }
-                if (centerUnit != null) unitPositions[centerUnit.unitId] = Offset(cx, cy)
+            fun placeSurroundingRings(centerPos: Offset, others: List<FamilyDisplayUnit>) {
+                val rx1 = with(density) { 275.dp.toPx() }
+                val ry1 = with(density) { 185.dp.toPx() }
+                val rx2 = with(density) { 510.dp.toPx() }
+                val ry2 = with(density) { 345.dp.toPx() }
+                val rx3 = with(density) { 740.dp.toPx() }
+                val ry3 = with(density) { 500.dp.toPx() }
+
                 others.forEachIndexed { idx, unit ->
                     val countInRing: Int
                     val idxInRing: Int
-                    val radius: Float
+                    val rx: Float
+                    val ry: Float
                     when {
                         idx < 6 -> {
                             countInRing = minOf(6, others.size)
                             idxInRing = idx
-                            radius = ring1Radius
+                            rx = rx1
+                            ry = ry1
                         }
                         idx < 18 -> {
                             countInRing = minOf(12, others.size - 6)
                             idxInRing = idx - 6
-                            radius = ring2Radius
+                            rx = rx2
+                            ry = ry2
                         }
                         else -> {
                             countInRing = maxOf(1, others.size - 18)
                             idxInRing = idx - 18
-                            radius = ring3Radius
+                            rx = rx3
+                            ry = ry3
                         }
                     }
-                    val angle = (2.0 * PI * idxInRing / countInRing) - (PI / 2.0)
+                    val angle = when (countInRing) {
+                        1 -> 0.0
+                        2 -> if (idxInRing == 0) PI else 0.0
+                        4 -> (-3.0 * PI / 4.0) + (idxInRing * PI / 2.0)
+                        else -> (2.0 * PI * idxInRing / countInRing) - (PI / 2.0)
+                    }
                     unitPositions[unit.unitId] = Offset(
-                        x = cx + (radius * cos(angle)).toFloat(),
-                        y = cy + (radius * sin(angle)).toFloat()
+                        x = centerPos.x + (rx * cos(angle)).toFloat(),
+                        y = centerPos.y + (ry * sin(angle)).toFloat()
                     )
                 }
+            }
+
+            if (visualMode == VisualMode.TRADITIONAL_TREE) {
+                val levels = FamilyGraphLayoutHelper.computeGenerationLevels(persons, relationships, referencePersonId)
+                val plan = FamilyGraphLayoutHelper.buildAroundMainLayoutPlan(
+                    displayUnits = displayUnits,
+                    relationships = relationships,
+                    levels = levels,
+                    referencePersonId = referencePersonId
+                )
+                val vGap = with(density) { 185.dp.toPx() }
+                val hGap = with(density) { 286.dp.toPx() }
+                val startY = with(density) { 100.dp.toPx() }
+
+                if (plan.useRadialAroundMain && plan.centerUnit != null) {
+                    val centerPos = Offset(widthPx / 2f, heightPx / 2f)
+                    anchorUnitId = plan.centerUnit.unitId
+                    unitPositions[plan.centerUnit.unitId] = centerPos
+                    placeSurroundingRings(centerPos, plan.surroundingUnits)
+                } else {
+                    anchorUnitId = plan.centerUnit?.unitId
+                    plan.connectedGenerationRows.forEachIndexed { lvlIdx, row ->
+                        val rowWidth = (row.size - 1) * hGap
+                        val startX = (widthPx / 2f) - (rowWidth / 2f)
+                        row.forEachIndexed { colIdx, unit ->
+                            unitPositions[unit.unitId] = Offset(
+                                x = startX + colIdx * hGap,
+                                y = startY + lvlIdx * vGap
+                            )
+                        }
+                    }
+
+                    if (plan.isolatedUnits.isNotEmpty()) {
+                        val connectedPositions = plan.connectedGenerationRows.flatten()
+                            .mapNotNull { unitPositions[it.unitId] }
+                        val minConnX = connectedPositions.minOfOrNull { it.x } ?: (widthPx / 2f)
+                        val maxConnX = connectedPositions.maxOfOrNull { it.x } ?: (widthPx / 2f)
+                        val minConnY = connectedPositions.minOfOrNull { it.y } ?: startY
+                        val maxConnY = connectedPositions.maxOfOrNull { it.y } ?: startY
+                        val midConnY = (minConnY + maxConnY) / 2f
+
+                        val sideFlank = plan.isolatedUnits.take(6)
+                        val bottomOverflow = plan.isolatedUnits.drop(6)
+
+                        val rightFlank = sideFlank.filterIndexed { i, _ -> i % 2 == 0 }
+                        val leftFlank = sideFlank.filterIndexed { i, _ -> i % 2 == 1 }
+                        val flankVGap = vGap * 0.85f
+                        val rightX = maxConnX + hGap * 1.05f
+                        val leftX = minConnX - hGap * 1.05f
+
+                        rightFlank.forEachIndexed { i, unit ->
+                            val yOffset = (i - (rightFlank.size - 1) / 2f) * flankVGap
+                            unitPositions[unit.unitId] = Offset(rightX, midConnY + yOffset)
+                        }
+                        leftFlank.forEachIndexed { i, unit ->
+                            val yOffset = (i - (leftFlank.size - 1) / 2f) * flankVGap
+                            unitPositions[unit.unitId] = Offset(leftX, midConnY + yOffset)
+                        }
+
+                        if (bottomOverflow.isNotEmpty()) {
+                            val chunkSize = if (bottomOverflow.size == 4) 2 else 3
+                            val baseBottomY = maxOf(
+                                maxConnY + vGap,
+                                midConnY + ((maxOf(rightFlank.size, leftFlank.size) - 1) / 2f) * flankVGap + flankVGap
+                            )
+                            bottomOverflow.chunked(chunkSize).forEachIndexed { rIdx, rowUnits ->
+                                val rowWidth = (rowUnits.size - 1) * hGap
+                                val rowStartX = (widthPx / 2f) - (rowWidth / 2f)
+                                rowUnits.forEachIndexed { colIdx, unit ->
+                                    unitPositions[unit.unitId] = Offset(
+                                        x = rowStartX + colIdx * hGap,
+                                        y = baseBottomY + rIdx * vGap
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                // Network Graph: main connected unit at center, others arranged cleanly around it
+                val cx = widthPx / 2f
+                val cy = heightPx / 2f
+                val centerUnit = FamilyGraphLayoutHelper.selectMainConnectedUnit(
+                    displayUnits = displayUnits,
+                    relationships = relationships,
+                    referencePersonId = referencePersonId
+                ) ?: displayUnits.firstOrNull()
+                anchorUnitId = centerUnit?.unitId
+                val others = displayUnits.filter { it.unitId != centerUnit?.unitId }
+                if (centerUnit != null) unitPositions[centerUnit.unitId] = Offset(cx, cy)
+                placeSurroundingRings(Offset(cx, cy), others)
             }
             applyOverlapResolution(splitSet = splitUnitIds, pinnedUnitId = anchorUnitId)
             renderedPositions.putAll(unitPositions)
@@ -1880,11 +2072,6 @@ private fun InteractiveGraphCanvas(
                 }
 
                 // 2B. Draw external / inter-block connections (deduplicated per visual endpoint pair; married couple children originate from midpoint between husband and wife)
-                val nonStepParentsByChild = relationships
-                    .filter { it.typeEnum == RelationshipType.PARENT_CHILD && it.bioEnum != BiologicalStatus.STEP }
-                    .groupBy { it.personBId }
-                    .mapValues { (_, rels) -> rels.map { it.personAId }.toSet() }
-
                 val drawnVisualPairs = mutableSetOf<String>()
                 relationships.forEach { rel ->
                     val blockA = familyBlockByPersonId[rel.personAId]
@@ -1952,32 +2139,23 @@ private fun InteractiveGraphCanvas(
                     if (!drawnVisualPairs.add(pairKey)) return@forEach
 
                     val isHighlighted = rel.id in highlightedEdgeIds
+                    val configSpec = connectionStyleConfig.specFor(rel.typeEnum)
                     val baseColor = when (rel.typeEnum) {
-                        RelationshipType.PARENT_CHILD -> HeritageNavy
-                        RelationshipType.PARTNERSHIP -> RoseCoral
-                        RelationshipType.GUARDIANSHIP -> SageTeal
-                        RelationshipType.SIBLING_FALLBACK -> WarmGold
-                        RelationshipType.CUSTOM -> Color(EdgeColorToken.safeValueOf(rel.customColorToken).hex)
+                        RelationshipType.CUSTOM -> Color(
+                            EdgeColorToken.entries.firstOrNull { it.name == rel.customColorToken }?.hex
+                                ?: configSpec.colorToken.hex
+                        )
+                        else -> Color(configSpec.colorToken.hex)
                     }
-                    val strokeColor = if (isHighlighted) baseColor else baseColor.copy(alpha = 0.76f)
+                    val strokeColor = if (isHighlighted) baseColor else baseColor.copy(alpha = 0.78f)
                     val strokeWidth = ((if (isHighlighted) 6.2f else 4.2f) * zoom).coerceAtLeast(1.8f)
-                    val lineStyle = if (rel.typeEnum == RelationshipType.CUSTOM) {
-                        EdgeLineStyle.safeValueOf(rel.customLineStyle)
-                    } else if (rel.bioEnum != BiologicalStatus.BIOLOGICAL || rel.partnershipEnum == PartnershipStatus.DIVORCED) {
-                        EdgeLineStyle.DASHED
-                    } else {
-                        EdgeLineStyle.SOLID
-                    }
-                    val pathEffect = when (lineStyle) {
-                        EdgeLineStyle.DASHED -> PathEffect.dashPathEffect(
-                            floatArrayOf((18f * zoom).coerceAtLeast(6f), (12f * zoom).coerceAtLeast(4f)),
-                            0f
-                        )
-                        EdgeLineStyle.DOTTED -> PathEffect.dashPathEffect(
-                            floatArrayOf((6f * zoom).coerceAtLeast(2.5f), (10f * zoom).coerceAtLeast(4f)),
-                            0f
-                        )
-                        EdgeLineStyle.SOLID -> null
+                    val lineStyle = when {
+                        rel.typeEnum == RelationshipType.CUSTOM ->
+                            EdgeLineStyle.entries.firstOrNull { it.name == rel.customLineStyle }
+                                ?: configSpec.lineStyle
+                        rel.bioEnum != BiologicalStatus.BIOLOGICAL || rel.partnershipEnum == PartnershipStatus.DIVORCED ->
+                            connectionStyleConfig.nonBioOverrideStyle
+                        else -> configSpec.lineStyle
                     }
 
                     val curvePath = Path().apply {
@@ -2000,15 +2178,14 @@ private fun InteractiveGraphCanvas(
                             quadraticTo(midX - dy * 0.14f, midY + dx * 0.14f, sB.x, sB.y)
                         }
                     }
-                    drawPath(
-                        path = curvePath,
+                    drawStyledConnectionPath(
+                        start = sA,
+                        end = sB,
+                        curvePath = curvePath,
                         color = strokeColor,
-                        style = Stroke(
-                            width = strokeWidth,
-                            cap = StrokeCap.Round,
-                            join = StrokeJoin.Round,
-                            pathEffect = pathEffect
-                        )
+                        strokeWidth = strokeWidth,
+                        lineStyle = lineStyle,
+                        zoom = zoom
                     )
                     drawCircle(
                         color = baseColor,
@@ -2049,11 +2226,18 @@ private fun InteractiveGraphCanvas(
                                 else -> vitalAccent
                             }
 
+                            val isNetworkHub = visualMode == VisualMode.NETWORK_GRAPH
                             Card(
-                                shape = RoundedCornerShape(14.dp),
-                                colors = CardDefaults.cardColors(containerColor = vitalSurface),
+                                shape = if (isNetworkHub) RoundedCornerShape(34.dp) else RoundedCornerShape(14.dp),
+                                colors = CardDefaults.cardColors(
+                                    containerColor = if (isNetworkHub) {
+                                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f)
+                                    } else {
+                                        vitalSurface
+                                    }
+                                ),
                                 border = BorderStroke(
-                                    width = if (isLinkSource || isLinkTargetCandidate || isRef || isHighlighted) 2.5.dp else 1.5.dp,
+                                    width = if (isLinkSource || isLinkTargetCandidate || isRef || isHighlighted) 2.5.dp else 1.6.dp,
                                     color = cardBorderColor
                                 ),
                                 modifier = Modifier
@@ -2141,6 +2325,11 @@ private fun InteractiveGraphCanvas(
                                             )
                                         }
                                     }
+                                    BlockMilestoneDatesBadge(
+                                        birthDate = person.birthDate,
+                                        anniversaryDate = anniversaryByPersonId[person.id].orEmpty(),
+                                        accentColor = vitalAccent
+                                    )
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -2237,11 +2426,18 @@ private fun InteractiveGraphCanvas(
                                     isLinkTargetCandidate -> HeritageNavy
                                     else -> vitalBlockAccent
                                 }
+                                val isNetworkHubBlock = visualMode == VisualMode.NETWORK_GRAPH
                                 Card(
-                                    shape = RoundedCornerShape(16.dp),
-                                    colors = CardDefaults.cardColors(containerColor = vitalBlockSurface),
+                                    shape = if (isNetworkHubBlock) RoundedCornerShape(38.dp) else RoundedCornerShape(16.dp),
+                                    colors = CardDefaults.cardColors(
+                                        containerColor = if (isNetworkHubBlock) {
+                                            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)
+                                        } else {
+                                            vitalBlockSurface
+                                        }
+                                    ),
                                     border = BorderStroke(
-                                        width = if (isLinkSource || isLinkTargetCandidate || containsRef || containsHighlighted) 2.5.dp else 1.5.dp,
+                                        width = if (isLinkSource || isLinkTargetCandidate || containsRef || containsHighlighted) 2.5.dp else 1.6.dp,
                                         color = blockBorderColor
                                     ),
                                     modifier = Modifier
@@ -2346,6 +2542,21 @@ private fun InteractiveGraphCanvas(
                                                 maxLines = 2,
                                                 overflow = TextOverflow.Ellipsis
                                             )
+                                            val blockDateFormat = LocalAppDateFormat.current
+                                            val blockBirthSummary = listOfNotNull(
+                                                headA.birthDate.trim().takeIf { it.isNotBlank() }?.let { DateFormatHelper.formatDate(it, blockDateFormat) },
+                                                headB?.birthDate?.trim()?.takeIf { it.isNotBlank() }?.let { DateFormatHelper.formatDate(it, blockDateFormat) }
+                                            ).joinToString(" & ")
+                                            val blockAnniv = if (headB != null) {
+                                                coupleAnniversaryByPair[minOf(headA.id, headB.id) to maxOf(headA.id, headB.id)].orEmpty()
+                                            } else {
+                                                anniversaryByPersonId[headA.id].orEmpty()
+                                            }
+                                            BlockMilestoneDatesBadge(
+                                                birthDate = blockBirthSummary,
+                                                anniversaryDate = blockAnniv,
+                                                accentColor = vitalBlockAccent
+                                            )
                                             Row(
                                                 modifier = Modifier.fillMaxWidth(),
                                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -2424,6 +2635,7 @@ private fun InteractiveGraphCanvas(
                                             isReference = member.id == referencePersonId,
                                             relations = relationsByPersonId[member.id].orEmpty(),
                                             displayName = PersonNameDisambiguator.displayName(member, displayNameByPersonId),
+                                            anniversaryDate = anniversaryByPersonId[member.id].orEmpty(),
                                             modifier = Modifier
                                                 .unboundedRequiredSize(width = splitCardW, height = splitCardH)
                                                 .graphicsLayer {
@@ -2683,6 +2895,7 @@ private fun InteractiveGraphCanvas(
                 }
             }
         }
+    }
     }
 
     val pendingLink = linkPairPending
@@ -2979,11 +3192,52 @@ private fun computeSplitMemberOffsets(
 }
 
 @Composable
+private fun BlockMilestoneDatesBadge(
+    birthDate: String,
+    anniversaryDate: String,
+    accentColor: Color,
+) {
+    val dateFormat = LocalAppDateFormat.current
+    val rawBirth = birthDate.trim()
+    val b = if (rawBirth.isBlank() || rawBirth.contains(" & ")) {
+        rawBirth
+    } else {
+        DateFormatHelper.formatDate(rawBirth, dateFormat)
+    }
+    val a = DateFormatHelper.formatDate(anniversaryDate, dateFormat)
+    if (b.isBlank() && a.isBlank()) return
+    val text = buildString {
+        if (b.isNotBlank()) append("🎂 $b")
+        if (a.isNotBlank()) {
+            if (isNotEmpty()) append(" • ")
+            append("💍 $a")
+        }
+    }
+    Surface(
+        color = accentColor.copy(alpha = 0.11f),
+        shape = RoundedCornerShape(6.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = accentColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+        )
+    }
+}
+
+@Composable
 private fun SplitGraphPersonCard(
     person: Person,
     isReference: Boolean,
     relations: List<ResolvedRelation>,
     displayName: String = person.fullName,
+    anniversaryDate: String = "",
     modifier: Modifier = Modifier,
 ) {
     val activeRelations = relations.filter { it.kinshipKey != KinshipKey.NO_VISIBLE_CONNECTION }
@@ -2996,7 +3250,6 @@ private fun SplitGraphPersonCard(
 
     val detailsLine = listOfNotNull(
         person.genderEnum.displayLabel.takeIf { person.genderEnum != Gender.UNKNOWN },
-        person.birthDate.takeIf { it.isNotBlank() }?.let { "b. ${it.take(4)}" },
         if (person.living) "Alive" else "Deceased"
     ).joinToString(" • ")
 
@@ -3056,6 +3309,11 @@ private fun SplitGraphPersonCard(
                     )
                 }
             }
+            BlockMilestoneDatesBadge(
+                birthDate = person.birthDate,
+                anniversaryDate = anniversaryDate,
+                accentColor = vitalAccent
+            )
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -3519,7 +3777,18 @@ private fun LinkTwoBlocksDialog(
                             }
                         }
                         Spacer(Modifier.height(6.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text("Preview:", style = MaterialTheme.typography.labelSmall)
+                            ConnectionStylePreviewLine(color = Color(colorToken.hex), lineStyle = lineStyle)
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
                             EdgeLineStyle.entries.forEach { ls ->
                                 FilterChip(
                                     selected = lineStyle == ls,
@@ -3560,12 +3829,22 @@ private fun LinkTwoBlocksDialog(
 
                 if (!noDirectConnection) {
                     item {
+                        val linkDateFormat = LocalAppDateFormat.current
                         OutlinedTextField(
                             value = startDate,
                             onValueChange = { startDate = it },
-                            label = { Text("Date / Year (optional)") },
+                            label = {
+                                Text(
+                                    if (relType == RelationshipType.PARTNERSHIP && partnershipStatus == PartnershipStatus.MARRIED) {
+                                        "Married Date (optional, ${linkDateFormat.patternLabel})"
+                                    } else {
+                                        "Date / Year (optional, ${linkDateFormat.patternLabel})"
+                                    }
+                                )
+                            },
+                            placeholder = { Text("e.g. ${linkDateFormat.example}") },
                             singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier.fillMaxWidth().testTag("link_blocks_date_input")
                         )
                         Spacer(Modifier.height(6.dp))
                         OutlinedTextField(
@@ -3580,6 +3859,7 @@ private fun LinkTwoBlocksDialog(
             }
         },
         confirmButton = {
+            val linkSaveDateFormat = LocalAppDateFormat.current
             val isValid = personAId.isNotBlank() &&
                 personBId.isNotBlank() &&
                 personAId != personBId &&
@@ -3602,7 +3882,7 @@ private fun LinkTwoBlocksDialog(
                             relType,
                             if (relType == RelationshipType.CUSTOM) BiologicalStatus.SOCIAL else bioStatus,
                             if (relType == RelationshipType.PARTNERSHIP) partnershipStatus else PartnershipStatus.NONE,
-                            startDate.trim(),
+                            DateFormatHelper.normalizeForStorage(startDate, linkSaveDateFormat),
                             forwardLabel.trim(),
                             if (symmetric) forwardLabel.trim() else inverseLabel.trim().ifBlank { forwardLabel.trim() },
                             symmetric,

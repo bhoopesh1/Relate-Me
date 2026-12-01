@@ -1,6 +1,11 @@
 package com.example.ui.screens
 
+import android.content.Intent
+import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -33,6 +38,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.PersonPin
+import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
@@ -60,10 +66,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.domain.engine.CoupleGroupingHelper
+import com.example.domain.engine.DateFormatHelper
 import com.example.domain.engine.PersonNameDisambiguator
 import com.example.domain.i18n.CallingNameResolver
 import com.example.domain.i18n.CloseOneRecord
@@ -86,6 +94,7 @@ import com.example.ui.theme.DeceasedSurface
 import com.example.ui.theme.LivingAccent
 import com.example.ui.theme.LivingContainer
 import com.example.ui.theme.LivingSurface
+import com.example.ui.theme.LocalAppDateFormat
 import com.example.ui.theme.SageTeal
 import com.example.ui.theme.SageTealSoft
 import com.example.ui.viewmodel.WorkspaceData
@@ -114,9 +123,26 @@ fun PersonProfileScreen(
     onSaveCustomCallingName: (CallingNameTargetType, String, String, String, String, String, String) -> Unit = { _, _, _, _, _, _, _ -> },
     onDeleteCustomCallingName: (String) -> Unit = {},
     onSaveCloseOne: (ownerPersonId: String, existingEntryId: String?, relativeName: String, relationType: String, note: String) -> Unit = { _, _, _, _, _ -> },
+    onUpdatePersonPhoto: (Person, String) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
 ) {
     BackHandler { onBack() }
+
+    val context = LocalContext.current
+    val dateFormat = LocalAppDateFormat.current
+    val photoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
+            onUpdatePersonPhoto(person, uri.toString())
+        }
+    }
 
     var deletionPreview by remember { mutableStateOf<DeletionImpactPreview?>(null) }
     var showLinkTreeDialog by remember { mutableStateOf(false) }
@@ -265,8 +291,8 @@ fun PersonProfileScreen(
                             }
 
                             val bioFacts = listOfNotNull(
-                                person.birthDate.takeIf { it.isNotBlank() }?.let { "Born: $it" },
-                                person.deathDate.takeIf { it.isNotBlank() }?.let { "Passed: $it" },
+                                person.birthDate.takeIf { it.isNotBlank() }?.let { "Born: ${DateFormatHelper.formatDate(it, dateFormat)}" },
+                                person.deathDate.takeIf { it.isNotBlank() }?.let { "Passed: ${DateFormatHelper.formatDate(it, dateFormat)}" },
                                 listOf(person.city, person.country).filter { it.isNotBlank() }.joinToString(", ").takeIf { it.isNotBlank() }?.let { "Location: $it" },
                                 person.occupation.takeIf { it.isNotBlank() }?.let { "Role: $it" }
                             )
@@ -294,7 +320,10 @@ fun PersonProfileScreen(
                                 Text(text = person.notes, style = MaterialTheme.typography.bodyMedium)
                             }
 
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
                                 if (data.referencePerson?.id != person.id) {
                                     OutlinedButton(
                                         onClick = { onSetAsReference(person.id) },
@@ -304,6 +333,38 @@ fun PersonProfileScreen(
                                         Spacer(Modifier.width(6.dp))
                                         Text("View Family as ${person.fullName.substringBefore(" ")}")
                                     }
+                                }
+                                if (person.photoUri.isNotBlank()) {
+                                    AssistChip(
+                                        onClick = {
+                                            photoPickerLauncher.launch(
+                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                            )
+                                        },
+                                        label = { Text("Change Photo") },
+                                        leadingIcon = {
+                                            Icon(Icons.Filled.PhotoCamera, contentDescription = "Change Photo", modifier = Modifier.size(16.dp))
+                                        },
+                                        modifier = Modifier.testTag("profile_change_photo_button")
+                                    )
+                                    AssistChip(
+                                        onClick = { onUpdatePersonPhoto(person, "") },
+                                        label = { Text("Remove Photo") },
+                                        leadingIcon = {
+                                            Icon(Icons.Filled.DeleteOutline, contentDescription = "Remove Photo", modifier = Modifier.size(16.dp))
+                                        },
+                                        modifier = Modifier.testTag("profile_remove_photo_button")
+                                    )
+                                }
+                                if (!person.living && person.deathDate.isBlank()) {
+                                    AssistChip(
+                                        onClick = { onEditPerson(person) },
+                                        label = { Text("Add Death Date (optional)") },
+                                        leadingIcon = {
+                                            Icon(Icons.Filled.Edit, contentDescription = "Add Death Date", modifier = Modifier.size(14.dp))
+                                        },
+                                        modifier = Modifier.testTag("profile_add_death_date_button")
+                                    )
                                 }
                             }
                         }
@@ -886,8 +947,15 @@ fun PersonProfileScreen(
                                         if (rel.typeEnum != RelationshipType.CUSTOM && rel.bioEnum != BiologicalStatus.BIOLOGICAL) {
                                             add(rel.bioEnum.displayLabel)
                                         }
-                                        if (rel.startDate.isNotBlank()) add("Since ${rel.startDate}")
-                                        if (rel.endDate.isNotBlank()) add("Ended ${rel.endDate}")
+                                        if (rel.startDate.isNotBlank()) {
+                                            val datePrefix = if (rel.typeEnum == RelationshipType.PARTNERSHIP && rel.partnershipEnum == PartnershipStatus.MARRIED) {
+                                                "Married"
+                                            } else {
+                                                "Since"
+                                            }
+                                            add("$datePrefix ${DateFormatHelper.formatDate(rel.startDate, dateFormat)}")
+                                        }
+                                        if (rel.endDate.isNotBlank()) add("Ended ${DateFormatHelper.formatDate(rel.endDate, dateFormat)}")
                                     }
                                     Row(
                                         modifier = Modifier
@@ -973,7 +1041,7 @@ fun PersonProfileScreen(
                             ) {
                                 Text("Events & Memories", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                                 linkedEvents.forEach { evt ->
-                                    Text("• ${evt.title} (${evt.eventDate})", style = MaterialTheme.typography.bodyMedium)
+                                    Text("• ${evt.title} (${DateFormatHelper.formatDate(evt.eventDate, dateFormat)})", style = MaterialTheme.typography.bodyMedium)
                                 }
                                 linkedMemories.forEach { mem ->
                                     Text("• ${mem.title} (${mem.memoryType})", style = MaterialTheme.typography.bodyMedium)

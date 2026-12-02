@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.DeleteOutline
@@ -52,6 +53,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import com.example.domain.engine.PersonNameDisambiguator
 import com.example.domain.engine.RelationshipGraphEngine
@@ -260,8 +262,9 @@ fun DiscoverScreen(
                         value = searchQuery,
                         onValueChange = onSearchQueryChange,
                         leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-                        label = { Text("Search across connected trees (name, city, relation)") },
+                        label = { Text("Search across connected trees (name, city, district, relation)") },
                         singleLine = true,
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("multilingual_search_input")
@@ -306,6 +309,48 @@ fun DiscoverScreen(
                             }
                         }
                     }
+                }
+            }
+
+            // Immediate Search Results directly under the Search Bar when typing a query
+            if (searchQuery.isNotBlank()) {
+                item(key = "discover_search_results_header") {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = "Matches for \"$searchQuery\" (${searchResults.size})",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        if (!includeUnconnectedTreesInSearch && excludedUnconnectedCount > 0) {
+                            Text(
+                                text = "$excludedUnconnectedCount match(es) in unconnected trees hidden (no connection to active tree).",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        if (searchResults.isEmpty()) {
+                            Text(
+                                text = "No profiles matched \"$searchQuery\".",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+
+                items(searchResults, key = { "search_${it.id}" }) { person ->
+                    PersonSummaryCard(
+                        person = person,
+                        relations = data.relationsByPersonId[person.id].orEmpty(),
+                        callingPairs = data.callingNamesByPersonId[person.id].orEmpty(),
+                        branchNames = data.trees.filter { !it.archived && person.id in it.personIds }.map { it.treeName },
+                        displayNameByPersonId = data.displayNameByPersonId,
+                        onClick = { onOpenPerson(person.id) }
+                    )
+                }
+
+                item(key = "discover_search_results_divider") {
+                    HorizontalDivider()
                 }
             }
 
@@ -616,38 +661,27 @@ fun DiscoverScreen(
                 }
             }
 
-            // Multilingual Search Results
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            // Full Profile Directory when search bar is empty
+            if (searchQuery.isBlank()) {
+                item(key = "discover_browse_header") {
                     Text(
-                        text = if (searchQuery.isBlank()) {
-                            if (includeUnconnectedTreesInSearch) "All Profiles (${searchResults.size})"
-                            else "Connected Tree Profiles (${searchResults.size})"
-                        } else {
-                            "Matches for \"$searchQuery\" (${searchResults.size})"
-                        },
+                        text = if (includeUnconnectedTreesInSearch) "All Profiles (${searchResults.size})"
+                        else "Connected Tree Profiles (${searchResults.size})",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold
                     )
-                    if (!includeUnconnectedTreesInSearch && excludedUnconnectedCount > 0 && searchQuery.isNotBlank()) {
-                        Text(
-                            text = "$excludedUnconnectedCount match(es) in unconnected trees hidden (no connection to active tree).",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
                 }
-            }
 
-            items(searchResults, key = { it.id }) { person ->
-                PersonSummaryCard(
-                    person = person,
-                    relations = data.relationsByPersonId[person.id].orEmpty(),
-                    callingPairs = data.callingNamesByPersonId[person.id].orEmpty(),
-                    branchNames = data.trees.filter { !it.archived && person.id in it.personIds }.map { it.treeName },
-                    displayNameByPersonId = data.displayNameByPersonId,
-                    onClick = { onOpenPerson(person.id) }
-                )
+                items(searchResults, key = { "browse_${it.id}" }) { person ->
+                    PersonSummaryCard(
+                        person = person,
+                        relations = data.relationsByPersonId[person.id].orEmpty(),
+                        callingPairs = data.callingNamesByPersonId[person.id].orEmpty(),
+                        branchNames = data.trees.filter { !it.archived && person.id in it.personIds }.map { it.treeName },
+                        displayNameByPersonId = data.displayNameByPersonId,
+                        onClick = { onOpenPerson(person.id) }
+                    )
+                }
             }
         }
     }

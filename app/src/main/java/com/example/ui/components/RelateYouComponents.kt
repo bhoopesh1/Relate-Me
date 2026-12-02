@@ -31,6 +31,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -86,6 +87,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -588,6 +590,7 @@ fun CustomizePairRelationDialog(
                     label = { Text("Custom Relationship Title (e.g. Uncle, Stepson, Mentor)") },
                     placeholder = { Text(baseTitle) },
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("customize_pair_title_input")
@@ -638,6 +641,7 @@ fun CustomizePairRelationDialog(
                     onValueChange = { callingTerm = it },
                     label = { Text("Preferred Calling Term in ${LanguageRegistry.byCode(lang).englishName}") },
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("customize_pair_calling_input")
@@ -662,6 +666,7 @@ fun CustomizePairRelationDialog(
                     onValueChange = { translit = it },
                     label = { Text("Transliteration (optional)") },
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
@@ -669,6 +674,7 @@ fun CustomizePairRelationDialog(
                     onValueChange = { pron = it },
                     label = { Text("Pronunciation Guide (optional)") },
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
@@ -676,6 +682,7 @@ fun CustomizePairRelationDialog(
                     onValueChange = { tradition = it },
                     label = { Text("Family Note / Meaning (optional)") },
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
                     modifier = Modifier.fillMaxWidth()
                 )
 
@@ -1357,7 +1364,12 @@ private fun SplitPersonDetailBlock(
                         )
                     }
                     val locationOccupation = listOfNotNull(
-                        listOfNotNull(person.city.takeIf { it.isNotBlank() }, person.country.takeIf { it.isNotBlank() })
+                        listOfNotNull(
+                            person.city.takeIf { it.isNotBlank() },
+                            person.district.takeIf { it.isNotBlank() },
+                            person.state.takeIf { it.isNotBlank() },
+                            person.country.takeIf { it.isNotBlank() }
+                        )
                             .joinToString(", ")
                             .takeIf { it.isNotBlank() },
                         person.occupation.takeIf { it.isNotBlank() }
@@ -1513,6 +1525,7 @@ fun OtherFamiliesPickerDialog(
                     },
                     placeholder = { Text("Search family name or member...") },
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("other_families_search_input")
@@ -1965,6 +1978,7 @@ fun CreateAlternateSpaceDialog(
                     label = { Text("Alternate Space Name *") },
                     placeholder = { Text("e.g. Friends Circle, Distant Kin") },
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("create_alternate_space_name_input")
@@ -1975,6 +1989,7 @@ fun CreateAlternateSpaceDialog(
                     onValueChange = { selfName = it },
                     label = { Text("Your Starter Block Name") },
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("create_alternate_space_self_input")
@@ -1985,6 +2000,7 @@ fun CreateAlternateSpaceDialog(
                     onValueChange = { groupName = it },
                     label = { Text("First Group / Board Name") },
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("create_alternate_space_group_input")

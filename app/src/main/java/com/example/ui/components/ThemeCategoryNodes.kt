@@ -54,13 +54,13 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
-private val LotusPetalCardShape = GenericShape { size, _ ->
+private val RealTreeLeafCardShape = GenericShape { size, _ ->
     val w = size.width
     val h = size.height
     moveTo(w * 0.5f, 0f)
-    cubicTo(w * 0.96f, h * 0.16f, w * 1.02f, h * 0.66f, w * 0.80f, h * 0.92f)
-    quadraticTo(w * 0.5f, h * 1.03f, w * 0.20f, h * 0.92f)
-    cubicTo(-w * 0.02f, h * 0.66f, w * 0.04f, h * 0.16f, w * 0.5f, 0f)
+    cubicTo(w * 0.94f, h * 0.14f, w * 1.04f, h * 0.58f, w * 0.78f, h * 0.90f)
+    quadraticTo(w * 0.5f, h * 1.02f, w * 0.22f, h * 0.90f)
+    cubicTo(-w * 0.04f, h * 0.58f, w * 0.06f, h * 0.14f, w * 0.5f, 0f)
     close()
 }
 
@@ -764,17 +764,19 @@ fun ConstellationStarNode(
 }
 
 @Composable
-fun LotusCoreFocalNode(
+fun RealTreeTrunkFocalNode(
     person: Person,
     displayName: String,
     anniversaryDate: String,
-    petalCount: Int,
+    branchCount: Int,
     isLinkSource: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val coreAccent = if (isLinkSource) VioletPlum else MaterialTheme.colorScheme.primary
-    val secondaryPetal = MaterialTheme.colorScheme.tertiary
+    val barkDark = if (isLinkSource) VioletPlum else Color(0xFF5D4037)
+    val barkWarm = if (isLinkSource) VioletPlum.copy(alpha = 0.75f) else Color(0xFF8D6E63)
+    val leafGreen = Color(0xFF15803D)
+    val leafMint = Color(0xFF22C55E)
 
     Column(
         modifier = modifier.clickable(onClick = onClick),
@@ -783,35 +785,54 @@ fun LotusCoreFocalNode(
     ) {
         Box(
             contentAlignment = Alignment.Center,
-            modifier = Modifier.size(96.dp)
+            modifier = Modifier.size(98.dp)
         ) {
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val c = Offset(size.width / 2f, size.height / 2f)
-                val r = size.minDimension * 0.46f
+                val r = size.minDimension * 0.45f
 
-                for (i in 0 until 10) {
-                    val ang = (2.0 * PI * i / 10).toFloat()
-                    drawSingleLotusCrownPetal(c, ang, r, coreAccent.copy(alpha = 0.24f), coreAccent.copy(alpha = 0.72f))
+                // Crown of botanical leaves around the top & sides of the trunk heartwood
+                for (i in 0 until 9) {
+                    val ang = (-PI * 0.92 + (PI * 0.84 * i / 8.0)).toFloat()
+                    drawBotanicalCrownLeaf(
+                        center = c,
+                        angleRad = ang,
+                        length = r * 1.04f,
+                        fillColor = if (i % 2 == 0) leafGreen.copy(alpha = 0.30f) else leafMint.copy(alpha = 0.28f),
+                        strokeColor = leafGreen.copy(alpha = 0.78f)
+                    )
                 }
-                for (i in 0 until 10) {
-                    val ang = (2.0 * PI * i / 10 + PI / 10).toFloat()
-                    drawSingleLotusCrownPetal(c, ang, r * 0.82f, secondaryPetal.copy(alpha = 0.28f), WarmGold)
-                }
+                // Warm concentric heartwood growth rings
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(Color(0xFFD7CCC8), barkWarm, barkDark),
+                        center = c,
+                        radius = r * 0.70f
+                    ),
+                    radius = r * 0.70f,
+                    center = c
+                )
+                drawCircle(
+                    color = Color(0xFFFFF8E1).copy(alpha = 0.38f),
+                    radius = r * 0.54f,
+                    center = c,
+                    style = Stroke(width = 1.4f * density)
+                )
             }
             Box(
                 modifier = Modifier
                     .size(50.dp)
                     .clip(CircleShape)
-                    .border(2.5.dp, WarmGold, CircleShape)
+                    .border(2.5.dp, Color(0xFFA1887F), CircleShape)
             ) {
                 AvatarBadge(person = person, size = 50.dp)
             }
         }
 
         Surface(
-            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
-            shape = RoundedCornerShape(18.dp),
-            border = BorderStroke(1.5.dp, coreAccent),
+            color = Color(0xFFFFFBF5),
+            shape = RoundedCornerShape(16.dp),
+            border = BorderStroke(1.8.dp, barkDark),
             shadowElevation = 4.dp
         ) {
             Column(
@@ -819,17 +840,18 @@ fun LotusCoreFocalNode(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text(
-                    text = "✿ $displayName",
+                    text = "🌳 $displayName",
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Bold,
+                    color = Color(0xFF2D1E17),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = "Lotus Core • $petalCount petals • Profile",
+                    text = "Tree Trunk • $branchCount branches • Profile",
                     style = MaterialTheme.typography.labelSmall,
                     fontSize = 10.sp,
-                    color = coreAccent,
+                    color = leafGreen,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1
                 )
@@ -844,90 +866,131 @@ fun LotusCoreFocalNode(
 }
 
 @Composable
-fun LotusPetalNode(
+fun RealTreeLeafNode(
     person: Person,
     displayName: String,
     relationLabel: String,
     anniversaryDate: String,
     neighborCount: Int,
     accentColor: Color,
+    isRootAncestor: Boolean,
     isLinkCandidate: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val petalBorder = if (isLinkCandidate) VioletPlum else accentColor
-    val surfaceBg = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f)
+    val leafBorder = when {
+        isLinkCandidate -> VioletPlum
+        isRootAncestor -> Color(0xFF8D4E2A)
+        else -> Color(0xFF15803D)
+    }
+    val surfaceBg = when {
+        isRootAncestor -> Color(0xFFFAF3EB)
+        else -> Color(0xFFF2FBF4)
+    }
+    val veinColor = leafBorder.copy(alpha = 0.14f)
 
     Box(
         modifier = modifier
-            .widthIn(min = 110.dp, max = 140.dp)
+            .widthIn(min = 112.dp, max = 144.dp)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
         Surface(
-            shape = LotusPetalCardShape,
+            shape = if (isRootAncestor) RoundedCornerShape(18.dp) else RealTreeLeafCardShape,
             color = surfaceBg,
-            border = BorderStroke(1.6.dp, petalBorder),
+            border = BorderStroke(1.8.dp, leafBorder),
             shadowElevation = 3.dp
         ) {
-            Column(
-                modifier = Modifier
-                    .padding(start = 14.dp, end = 14.dp, top = 16.dp, bottom = 10.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                Box(contentAlignment = Alignment.TopEnd) {
-                    AvatarBadge(
-                        person = person,
-                        size = 36.dp,
-                        modifier = Modifier.border(1.5.dp, petalBorder, CircleShape)
+            Box {
+                Canvas(modifier = Modifier.matchParentSize()) {
+                    val midX = size.width * 0.5f
+                    drawLine(
+                        color = veinColor,
+                        start = Offset(midX, size.height * 0.12f),
+                        end = Offset(midX, size.height * 0.90f),
+                        strokeWidth = 1.4f * density,
+                        cap = StrokeCap.Round
                     )
-                    if (neighborCount > 0) {
-                        Surface(
-                            color = petalBorder,
-                            shape = CircleShape
-                        ) {
-                            Text(
-                                text = "$neighborCount✿",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontSize = 8.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White,
-                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
-                            )
+                    drawLine(
+                        color = veinColor,
+                        start = Offset(midX, size.height * 0.42f),
+                        end = Offset(size.width * 0.22f, size.height * 0.30f),
+                        strokeWidth = 1.1f * density,
+                        cap = StrokeCap.Round
+                    )
+                    drawLine(
+                        color = veinColor,
+                        start = Offset(midX, size.height * 0.42f),
+                        end = Offset(size.width * 0.78f, size.height * 0.30f),
+                        strokeWidth = 1.1f * density,
+                        cap = StrokeCap.Round
+                    )
+                }
+                Column(
+                    modifier = Modifier
+                        .padding(
+                            start = 14.dp,
+                            end = 14.dp,
+                            top = if (isRootAncestor) 10.dp else 16.dp,
+                            bottom = 10.dp
+                        ),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Box(contentAlignment = Alignment.TopEnd) {
+                        AvatarBadge(
+                            person = person,
+                            size = 36.dp,
+                            modifier = Modifier.border(1.6.dp, accentColor, CircleShape)
+                        )
+                        if (neighborCount > 0) {
+                            Surface(
+                                color = leafBorder,
+                                shape = CircleShape
+                            ) {
+                                Text(
+                                    text = if (isRootAncestor) "${neighborCount}🌱" else "${neighborCount}🍃",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontSize = 8.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White,
+                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                                )
+                            }
                         }
                     }
+                    Spacer(Modifier.height(1.dp))
+                    Text(
+                        text = displayName,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF1B2E1E),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center
+                    )
+                    Text(
+                        text = if (isLinkCandidate) "Tap to link" else relationLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontSize = 10.sp,
+                        color = leafBorder,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center
+                    )
+                    MilestoneDatesBadgeRow(
+                        birthDate = person.birthDate,
+                        anniversaryDate = anniversaryDate,
+                        darkSurface = false
+                    )
                 }
-                Spacer(Modifier.height(1.dp))
-                Text(
-                    text = displayName,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Center
-                )
-                Text(
-                    text = if (isLinkCandidate) "Tap to link" else relationLabel,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontSize = 10.sp,
-                    color = petalBorder,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Center
-                )
-                MilestoneDatesBadgeRow(
-                    birthDate = person.birthDate,
-                    anniversaryDate = anniversaryDate,
-                    darkSurface = false
-                )
             }
         }
     }
 }
 
-private fun DrawScope.drawSingleLotusCrownPetal(
+private fun DrawScope.drawBotanicalCrownLeaf(
     center: Offset,
     angleRad: Float,
     length: Float,
@@ -936,10 +999,10 @@ private fun DrawScope.drawSingleLotusCrownPetal(
 ) {
     val tipX = center.x + length * cos(angleRad)
     val tipY = center.y + length * sin(angleRad)
-    val perpX = -sin(angleRad) * (length * 0.28f)
-    val perpY = cos(angleRad) * (length * 0.28f)
-    val midX = center.x + length * 0.52f * cos(angleRad)
-    val midY = center.y + length * 0.52f * sin(angleRad)
+    val perpX = -sin(angleRad) * (length * 0.25f)
+    val perpY = cos(angleRad) * (length * 0.25f)
+    val midX = center.x + length * 0.54f * cos(angleRad)
+    val midY = center.y + length * 0.54f * sin(angleRad)
 
     val path = Path().apply {
         moveTo(center.x, center.y)

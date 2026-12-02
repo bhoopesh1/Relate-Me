@@ -249,8 +249,15 @@ object CallingNameResolver {
         }
         val standardEntry = catalogEntries.firstOrNull()
 
+        val customTranslation = if (relation.kinshipKey == KinshipKey.CUSTOM && !relation.customForwardOrInverseLabel.isNullOrBlank()) {
+            CustomRelationTranslations.resolve(relation.customForwardOrInverseLabel, langInfo.code)
+        } else {
+            null
+        }
+
         val allOptions = buildList {
             matchingCustoms.forEach { add("${it.callingName} (Custom)") }
+            customTranslation?.term?.takeIf { it.isNotBlank() }?.let { add("$it (Standard)") }
             regionalEntry?.regionalTerm?.takeIf { it.isNotBlank() }?.let { add("$it (Regional)") }
             standardEntry?.standardTerm?.takeIf { it.isNotBlank() }?.let { add("$it (Standard)") }
         }.distinct()
@@ -270,8 +277,21 @@ object CallingNameResolver {
             )
         }
 
-        // If custom relationship edge without language catalog entry
+        // If custom relationship edge without user override, resolve built-in multilingual preset or fallback label
         if (relation.kinshipKey == KinshipKey.CUSTOM && !relation.customForwardOrInverseLabel.isNullOrBlank()) {
+            if (customTranslation != null) {
+                return ResolvedCallingName(
+                    languageCode = langInfo.code,
+                    languageName = langInfo.nativeName,
+                    displayTerm = customTranslation.term,
+                    transliteration = customTranslation.transliteration,
+                    pronunciation = customTranslation.pronunciation,
+                    layer = TerminologyLayer.STANDARD,
+                    verificationStatus = VerificationStatus.VERIFIED,
+                    culturalNotes = "Localized term for ${relation.customForwardOrInverseLabel}",
+                    allOptionsInLanguage = (allOptions + relation.customForwardOrInverseLabel).distinct()
+                )
+            }
             return ResolvedCallingName(
                 languageCode = langInfo.code,
                 languageName = langInfo.nativeName,
@@ -416,6 +436,8 @@ object CallingNameResolver {
                 displayNameByPersonId[person.id]?.let { add(it) }
                 add(person.nickname)
                 add(person.city)
+                add(person.district)
+                add(person.state)
                 add(person.country)
                 add(person.occupation)
                 memberTrees.forEach {

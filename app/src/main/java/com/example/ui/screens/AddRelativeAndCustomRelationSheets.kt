@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.AutoAwesome
@@ -63,6 +64,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
@@ -227,6 +230,7 @@ fun EditFamilySpaceDialog(
                     onValueChange = { spaceName = it },
                     label = { Text("Family Name / Space Title *") },
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
                     modifier = Modifier.fillMaxWidth().testTag("edit_space_name_input")
                 )
                 if (persons.isNotEmpty()) {
@@ -299,6 +303,7 @@ fun EditFamilyTreeDialog(
                         onValueChange = { name = it },
                         label = { Text("Family Tree Name *") },
                         singleLine = true,
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
                         modifier = Modifier.fillMaxWidth().testTag("edit_tree_name_input")
                     )
                 }
@@ -309,6 +314,7 @@ fun EditFamilyTreeDialog(
                         label = { Text("Family Tree Description & History") },
                         placeholder = { Text("Add ancestral roots, hometown, lineage story, or notes...") },
                         minLines = 3,
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
                         modifier = Modifier.fillMaxWidth().testTag("edit_tree_description_input")
                     )
                 }
@@ -475,6 +481,8 @@ fun AddOrEditPersonDialog(
     }
     var photoUri by remember { mutableStateOf(editingPerson?.photoUri.orEmpty()) }
     var city by remember { mutableStateOf(editingPerson?.city.orEmpty()) }
+    var district by remember { mutableStateOf(editingPerson?.district.orEmpty()) }
+    var state by remember { mutableStateOf(editingPerson?.state.orEmpty()) }
     var country by remember { mutableStateOf(editingPerson?.country.orEmpty()) }
     var anniversaryDate by remember(editingPerson?.id, existingSpouseRel?.id, dateFormat) {
         mutableStateOf(DateFormatHelper.formatDate(existingSpouseRel?.startDate.orEmpty(), dateFormat))
@@ -616,6 +624,7 @@ fun AddOrEditPersonDialog(
                         onValueChange = { fullName = it },
                         label = { Text("Full Name *") },
                         singleLine = true,
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
                         modifier = Modifier.fillMaxWidth().testTag("person_full_name_input")
                     )
                 }
@@ -633,7 +642,14 @@ fun AddOrEditPersonDialog(
                     }
                 }
                 item {
-                    OutlinedTextField(value = nickname, onValueChange = { nickname = it }, label = { Text("Nickname / Pet Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(
+                        value = nickname,
+                        onValueChange = { nickname = it },
+                        label = { Text("Nickname / Pet Name") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
                 item {
                     Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -807,9 +823,43 @@ fun AddOrEditPersonDialog(
                     }
                 }
                 item {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(value = city, onValueChange = { city = it }, label = { Text("City") }, singleLine = true, modifier = Modifier.weight(1f))
-                        OutlinedTextField(value = country, onValueChange = { country = it }, label = { Text("Country") }, singleLine = true, modifier = Modifier.weight(1f))
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(
+                                value = city,
+                                onValueChange = { city = it },
+                                label = { Text("City") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
+                                modifier = Modifier.weight(1f).testTag("person_city_input")
+                            )
+                            OutlinedTextField(
+                                value = district,
+                                onValueChange = { district = it },
+                                label = { Text("District") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
+                                modifier = Modifier.weight(1f).testTag("person_district_input")
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(
+                                value = state,
+                                onValueChange = { state = it },
+                                label = { Text("State") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
+                                modifier = Modifier.weight(1f).testTag("person_state_input")
+                            )
+                            OutlinedTextField(
+                                value = country,
+                                onValueChange = { country = it },
+                                label = { Text("Country") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
+                                modifier = Modifier.weight(1f).testTag("person_country_input")
+                            )
+                        }
                     }
                 }
                 if (showAnniversaryBelowCityCountry) {
@@ -847,10 +897,23 @@ fun AddOrEditPersonDialog(
                     }
                 }
                 item {
-                    OutlinedTextField(value = occupation, onValueChange = { occupation = it }, label = { Text("Occupation / Role") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(
+                        value = occupation,
+                        onValueChange = { occupation = it },
+                        label = { Text("Occupation / Role") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
                 item {
-                    OutlinedTextField(value = notes, onValueChange = { notes = it }, label = { Text("Shared Family Bio / Notes") }, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(
+                        value = notes,
+                        onValueChange = { notes = it },
+                        label = { Text("Shared Family Bio / Notes") },
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
                 item {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -882,9 +945,23 @@ fun AddOrEditPersonDialog(
                 // Private contact
                 item {
                     Text("Private Contact (Owner-Only):", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                    OutlinedTextField(value = phone, onValueChange = { phone = it }, label = { Text("Phone (private)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(
+                        value = phone,
+                        onValueChange = { phone = it },
+                        label = { Text("Phone (private)") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                        modifier = Modifier.fillMaxWidth()
+                    )
                     Spacer(Modifier.height(6.dp))
-                    OutlinedTextField(value = email, onValueChange = { email = it }, label = { Text("Email (private)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(
+                        value = email,
+                        onValueChange = { email = it },
+                        label = { Text("Email (private)") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, capitalization = KeyboardCapitalization.None),
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
 
                 // Quick initial connection for new person
@@ -991,6 +1068,7 @@ fun AddOrEditPersonDialog(
                                     onValueChange = { customForwardLabel = it },
                                     label = { Text("Custom Relation Name (e.g. Friend, Distant Cousin) *") },
                                     singleLine = true,
+                                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .testTag("add_person_custom_forward_input")
@@ -1010,6 +1088,7 @@ fun AddOrEditPersonDialog(
                                         onValueChange = { customInverseLabel = it },
                                         label = { Text("Reverse Label (e.g. Mentee)") },
                                         singleLine = true,
+                                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
                                         modifier = Modifier.fillMaxWidth()
                                     )
                                 }
@@ -1087,6 +1166,7 @@ fun AddOrEditPersonDialog(
                                     onValueChange = { relNotes = it },
                                     label = { Text("Relation Details / Notes (optional)") },
                                     minLines = 2,
+                                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
                                     modifier = Modifier.fillMaxWidth().testTag("add_person_relation_notes_input")
                                 )
                             }
@@ -1213,6 +1293,8 @@ fun AddOrEditPersonDialog(
                         deathDate = normalizedDeathDate,
                         photoUri = photoUri,
                         city = city.trim(),
+                        district = district.trim(),
+                        state = state.trim(),
                         country = country.trim(),
                         occupation = occupation.trim(),
                         notes = notes.trim(),
@@ -1309,6 +1391,7 @@ fun DescribeRelativeDialog(
                     onValueChange = { sentence = it },
                     label = { Text("Describe Relative...") },
                     minLines = 2,
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
                     modifier = Modifier.fillMaxWidth().testTag("nl_description_input")
                 )
                 Row(
@@ -1588,6 +1671,7 @@ fun CustomRelationBuilderDialog(
                                 onValueChange = { forwardLabel = it },
                                 label = { Text("A → B Label (e.g. Friend, Distant Relative, Godfather) *") },
                                 singleLine = true,
+                                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
                                 modifier = Modifier.fillMaxWidth().testTag("custom_forward_label_input")
                             )
                         }
@@ -1608,6 +1692,7 @@ fun CustomRelationBuilderDialog(
                                     onValueChange = { inverseLabel = it },
                                     label = { Text("B → A Inverse Label (e.g. Godchild, Mentee)") },
                                     singleLine = true,
+                                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
                                     modifier = Modifier.fillMaxWidth().testTag("custom_inverse_label_input")
                                 )
                             }
@@ -1618,6 +1703,7 @@ fun CustomRelationBuilderDialog(
                                 onValueChange = { category = it },
                                 label = { Text("Category (e.g. Friends, Distant Kin, Chosen Family)") },
                                 singleLine = true,
+                                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
                                 modifier = Modifier.fillMaxWidth()
                             )
                         }
@@ -1668,6 +1754,7 @@ fun CustomRelationBuilderDialog(
                                     onValueChange = { templateName = it },
                                     label = { Text("Template Name") },
                                     singleLine = true,
+                                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
                                     modifier = Modifier.fillMaxWidth()
                                 )
                             }
@@ -1708,6 +1795,7 @@ fun CustomRelationBuilderDialog(
                             onValueChange = { callingTerm = it },
                             label = { Text("Calling Name in ${LanguageRegistry.byCode(callingLang).englishName}") },
                             singleLine = true,
+                            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
                             modifier = Modifier.fillMaxWidth()
                         )
                         if (callingTerm.isNotBlank()) {
@@ -1717,6 +1805,7 @@ fun CustomRelationBuilderDialog(
                                 onValueChange = { callingTranslit = it },
                                 label = { Text("Transliteration (optional)") },
                                 singleLine = true,
+                                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
                                 modifier = Modifier.fillMaxWidth()
                             )
                         }
@@ -1759,6 +1848,7 @@ fun CustomRelationBuilderDialog(
                             onValueChange = { notes = it },
                             label = { Text("Relationship Details & Notes") },
                             minLines = 2,
+                            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
@@ -1915,6 +2005,7 @@ fun EditRelationshipDialog(
                             onValueChange = { forwardLabel = it },
                             label = { Text("Forward Relation Label *") },
                             singleLine = true,
+                            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
                             modifier = Modifier.fillMaxWidth()
                         )
                         Spacer(Modifier.height(6.dp))
@@ -1932,6 +2023,7 @@ fun EditRelationshipDialog(
                                 onValueChange = { inverseLabel = it },
                                 label = { Text("Inverse Relation Label") },
                                 singleLine = true,
+                                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
                                 modifier = Modifier.fillMaxWidth()
                             )
                         }
@@ -1941,6 +2033,7 @@ fun EditRelationshipDialog(
                             onValueChange = { customCategory = it },
                             label = { Text("Category") },
                             singleLine = true,
+                            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
                             modifier = Modifier.fillMaxWidth()
                         )
                         Spacer(Modifier.height(8.dp))
@@ -2024,6 +2117,7 @@ fun EditRelationshipDialog(
                         label = { Text("Relationship Details & Notes") },
                         placeholder = { Text("Add ceremony location, relation context, or family notes...") },
                         minLines = 3,
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
                         modifier = Modifier.fillMaxWidth().testTag("edit_relation_notes_input")
                     )
                 }

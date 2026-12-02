@@ -27,6 +27,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -69,6 +70,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import com.example.domain.engine.CoupleGroupingHelper
 import com.example.domain.engine.DateFormatHelper
@@ -173,6 +175,16 @@ fun PersonProfileScreen(
         data.relationships.filter { it.personAId == person.id || it.personBId == person.id }
     }
     val personMap = remember(data.persons) { data.persons.associateBy { it.id } }
+    val marriedSpouseEdge = remember(directEdges) {
+        directEdges.firstOrNull {
+            it.typeEnum == RelationshipType.PARTNERSHIP && it.partnershipEnum == PartnershipStatus.MARRIED
+        }
+    }
+    val marriedSpouseName = remember(marriedSpouseEdge, person.id, personMap, data.displayNameByPersonId) {
+        val edge = marriedSpouseEdge ?: return@remember ""
+        val partnerId = if (edge.personAId == person.id) edge.personBId else edge.personAId
+        personMap[partnerId]?.let { PersonNameDisambiguator.displayName(it, data.displayNameByPersonId) }.orEmpty()
+    }
     val linkedMemories = remember(person.id, data.memories) {
         data.memories.filter { person.id in it.linkedPersonIds }
     }
@@ -309,7 +321,7 @@ fun PersonProfileScreen(
                             val bioFacts = listOfNotNull(
                                 person.birthDate.takeIf { it.isNotBlank() }?.let { "Born: ${DateFormatHelper.formatDate(it, dateFormat)}" },
                                 person.deathDate.takeIf { it.isNotBlank() }?.let { "Passed: ${DateFormatHelper.formatDate(it, dateFormat)}" },
-                                listOf(person.city, person.country).filter { it.isNotBlank() }.joinToString(", ").takeIf { it.isNotBlank() }?.let { "Location: $it" },
+                                listOf(person.city, person.district, person.state, person.country).filter { it.isNotBlank() }.joinToString(", ").takeIf { it.isNotBlank() }?.let { "Location: $it" },
                                 person.occupation.takeIf { it.isNotBlank() }?.let { "Role: $it" }
                             )
                             if (bioFacts.isNotEmpty()) {
@@ -387,72 +399,125 @@ fun PersonProfileScreen(
                     }
                 }
 
-                // Dedicated Child Birth Order Card (view & separately edit child's birth order number)
+                // Complete Person Details Card (all saved details + quick Edit & Child Order access)
                 item {
+                    val birthOrderSummary = buildString {
+                        if (person.birthOrderRank > 0L) {
+                            append("#${person.birthOrderRank} (${CoupleGroupingHelper.formatOrdinalChildOrder(person.birthOrderRank)})")
+                        } else {
+                            append("Order not assigned")
+                        }
+                        if (person.birthOrderEnum != com.example.domain.model.BirthOrder.UNKNOWN) {
+                            append(" • ${person.birthOrderEnum.displayLabel}")
+                        }
+                    }
+                    val detailRows = buildList {
+                        add("Full Name" to person.fullName)
+                        if (person.nickname.isNotBlank()) add("Nickname" to person.nickname)
+                        add("Gender" to person.genderEnum.displayLabel)
+                        add("Status" to if (person.living) "Alive" else "Deceased")
+                        add("Birth Order" to birthOrderSummary)
+                        if (person.birthDate.isNotBlank()) {
+                            add("Birth Date" to DateFormatHelper.formatDate(person.birthDate, dateFormat))
+                        }
+                        if (!person.living && person.deathDate.isNotBlank()) {
+                            add("Death Date" to DateFormatHelper.formatDate(person.deathDate, dateFormat))
+                        }
+                        if (marriedSpouseEdge != null && marriedSpouseEdge.startDate.isNotBlank()) {
+                            val annivFormatted = DateFormatHelper.formatDate(marriedSpouseEdge.startDate, dateFormat)
+                            val annivDisplay = if (marriedSpouseName.isNotBlank()) {
+                                "$annivFormatted (with $marriedSpouseName)"
+                            } else {
+                                annivFormatted
+                            }
+                            add("Anniversary" to annivDisplay)
+                        } else if (marriedSpouseName.isNotBlank()) {
+                            add("Spouse" to marriedSpouseName)
+                        }
+                        if (person.city.isNotBlank()) add("City" to person.city)
+                        if (person.district.isNotBlank()) add("District" to person.district)
+                        if (person.state.isNotBlank()) add("State" to person.state)
+                        if (person.country.isNotBlank()) add("Country" to person.country)
+                        if (person.occupation.isNotBlank()) add("Occupation / Role" to person.occupation)
+                        if (person.notes.isNotBlank()) add("Bio / Notes" to person.notes)
+                        if (privateContact != null) {
+                            if (privateContact.phone.isNotBlank()) add("Phone (private)" to privateContact.phone)
+                            if (privateContact.email.isNotBlank()) add("Email (private)" to privateContact.email)
+                            if (privateContact.privateNotes.isNotBlank()) add("Private Notes" to privateContact.privateNotes)
+                        }
+                        add("Visibility" to if (person.hiddenFromGuests) "Hidden from guests" else "Visible to family")
+                    }
+
                     Card(
                         shape = RoundedCornerShape(18.dp),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                        modifier = Modifier.testTag("profile_child_order_card")
+                        modifier = Modifier.testTag("profile_details_card")
                     ) {
-                        Row(
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                                .padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Row(
+                                modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                modifier = Modifier.weight(1f)
+                                horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Surface(
-                                    color = if (person.birthOrderRank > 0L) {
-                                        MaterialTheme.colorScheme.primaryContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.surfaceVariant
-                                    },
-                                    shape = RoundedCornerShape(12.dp)
-                                ) {
+                                Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = if (person.birthOrderRank > 0L) "#${person.birthOrderRank}" else "--",
+                                        text = "Person Details",
                                         style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (person.birthOrderRank > 0L) {
-                                            MaterialTheme.colorScheme.onPrimaryContainer
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                        },
-                                        modifier = Modifier
-                                            .padding(horizontal = 12.dp, vertical = 8.dp)
-                                            .testTag("profile_child_order_number_text")
-                                    )
-                                }
-                                Column {
-                                    Text(
-                                        text = "Child Birth Order",
-                                        style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.Bold
                                     )
                                     Text(
-                                        text = if (person.birthOrderRank > 0L) {
-                                            "${CoupleGroupingHelper.formatOrdinalChildOrder(person.birthOrderRank)} in family"
-                                        } else {
-                                            "Order number not assigned"
-                                        },
+                                        text = "All saved information for ${person.fullName.substringBefore(" ")}",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    OutlinedButton(
+                                        onClick = { showEditChildOrderDialog = true },
+                                        modifier = Modifier.testTag("profile_edit_child_order_button")
+                                    ) {
+                                        Text(if (person.birthOrderRank > 0L) "#${person.birthOrderRank}" else "Order")
+                                    }
+                                    OutlinedButton(
+                                        onClick = { onEditPerson(person) },
+                                        modifier = Modifier.testTag("profile_details_edit_button")
+                                    ) {
+                                        Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(15.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Edit")
+                                    }
+                                }
                             }
-                            OutlinedButton(
-                                onClick = { showEditChildOrderDialog = true },
-                                modifier = Modifier.testTag("profile_edit_child_order_button")
-                            ) {
-                                Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Edit Order")
+
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                detailRows.forEach { (label, value) ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                        verticalAlignment = Alignment.Top
+                                    ) {
+                                        Text(
+                                            text = label,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.width(120.dp)
+                                        )
+                                        Text(
+                                            text = value,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.Medium,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -1347,6 +1412,7 @@ fun PersonProfileScreen(
                         label = { Text("Name *") },
                         placeholder = { Text("e.g. Velusamy") },
                         singleLine = true,
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("close_one_name_input")
@@ -1373,6 +1439,7 @@ fun PersonProfileScreen(
                         onValueChange = { relationType = it },
                         label = { Text("Relation Type * (e.g. Brother, Mother, Cousin)") },
                         singleLine = true,
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("close_one_type_input")
@@ -1382,6 +1449,7 @@ fun PersonProfileScreen(
                         onValueChange = { noteText = it },
                         label = { Text("Note (optional, e.g. Village or Phone)") },
                         singleLine = true,
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("close_one_note_input")

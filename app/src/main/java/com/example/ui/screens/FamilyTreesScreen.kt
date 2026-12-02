@@ -45,6 +45,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountTree
@@ -57,13 +58,13 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.FilterVintage
 import androidx.compose.material.icons.filled.Grain
 import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.OpenInFull
+import androidx.compose.material.icons.filled.Park
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Unarchive
@@ -128,6 +129,8 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
@@ -651,6 +654,7 @@ fun FamilyTreesScreen(
                                         onValueChange = { treeSearch = it },
                                         placeholder = { Text("Search connected trees or members...") },
                                         singleLine = true,
+                                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
                                         modifier = Modifier
                                             .weight(1f)
                                             .testTag("trees_search_input")
@@ -661,26 +665,69 @@ fun FamilyTreesScreen(
                                         label = { Text("Archived") }
                                     )
                                 }
-                                if (treeSearch.isNotBlank() && (excludedUnconnectedTreeCount > 0 || includeUnconnectedInTreeSearch)) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Text(
-                                            text = if (includeUnconnectedInTreeSearch) {
-                                                "Showing all trees (including unconnected)"
-                                            } else {
-                                                "Searching connected trees ($excludedUnconnectedTreeCount unconnected hidden)"
-                                            },
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        FilterChip(
-                                            selected = includeUnconnectedInTreeSearch,
-                                            onClick = { includeUnconnectedInTreeSearch = !includeUnconnectedInTreeSearch },
-                                            label = { Text(if (includeUnconnectedInTreeSearch) "Connected Only" else "Show Unconnected") }
-                                        )
+                                if (treeSearch.isNotBlank()) {
+                                    val memberSearchPool = if (includeUnconnectedInTreeSearch || treeConnectivityScope.connectedPersonIds.isEmpty()) {
+                                        data.persons
+                                    } else {
+                                        data.persons.filter { it.id in treeConnectivityScope.connectedPersonIds }
+                                    }
+                                    val memberMatches = remember(treeSearch, memberSearchPool, data.displayNameByPersonId) {
+                                        val q = treeSearch.trim()
+                                        memberSearchPool.filter { p ->
+                                            p.fullName.contains(q, ignoreCase = true) ||
+                                                data.displayNameByPersonId[p.id]?.contains(q, ignoreCase = true) == true ||
+                                                p.nickname.contains(q, ignoreCase = true) ||
+                                                p.city.contains(q, ignoreCase = true) ||
+                                                p.district.contains(q, ignoreCase = true) ||
+                                                p.state.contains(q, ignoreCase = true) ||
+                                                p.country.contains(q, ignoreCase = true)
+                                        }.take(12)
+                                    }
+                                    if (memberMatches.isNotEmpty()) {
+                                        LazyRow(
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            modifier = Modifier.testTag("trees_member_search_results")
+                                        ) {
+                                            items(memberMatches, key = { "tree_member_${it.id}" }) { member ->
+                                                val display = PersonNameDisambiguator.displayName(member, data.displayNameByPersonId)
+                                                FilterChip(
+                                                    selected = member.id == highlightedPersonId,
+                                                    onClick = {
+                                                        val targetTree = data.activeTree?.takeIf { member.id in it.personIds }
+                                                            ?: filteredTrees.firstOrNull { member.id in it.personIds }
+                                                            ?: allSearchMatchingTrees.firstOrNull { member.id in it.personIds }
+                                                        if (targetTree != null && targetTree.id != data.activeTree?.id) {
+                                                            onSwitchTree(targetTree.id)
+                                                        }
+                                                        highlightedPersonId = member.id
+                                                        isControlsExpanded = false
+                                                    },
+                                                    label = { Text(display, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                                                )
+                                            }
+                                        }
+                                    }
+                                    if (excludedUnconnectedTreeCount > 0 || includeUnconnectedInTreeSearch) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Text(
+                                                text = if (includeUnconnectedInTreeSearch) {
+                                                    "Showing all trees (including unconnected)"
+                                                } else {
+                                                    "Searching connected trees ($excludedUnconnectedTreeCount unconnected hidden)"
+                                                },
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            FilterChip(
+                                                selected = includeUnconnectedInTreeSearch,
+                                                onClick = { includeUnconnectedInTreeSearch = !includeUnconnectedInTreeSearch },
+                                                label = { Text(if (includeUnconnectedInTreeSearch) "Connected Only" else "Show Unconnected") }
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -845,7 +892,7 @@ fun FamilyTreesScreen(
                                         VisualMode.NETWORK_GRAPH -> Icons.Filled.Hub
                                         VisualMode.STAR_ORBIT -> Icons.Filled.AutoAwesome
                                         VisualMode.CONSTELLATION -> Icons.Filled.Grain
-                                        VisualMode.PETAL_MANDALA -> Icons.Filled.FilterVintage
+                                        VisualMode.REAL_TREE -> Icons.Filled.Park
                                     }
                                     FilterChip(
                                         selected = visualMode == mode,
@@ -1214,6 +1261,7 @@ fun FamilyTreesScreen(
                         onValueChange = { notes = it },
                         label = { Text("Details / Notes (optional)") },
                         singleLine = true,
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -1256,6 +1304,7 @@ fun FamilyTreesScreen(
                         onValueChange = { email = it },
                         label = { Text("Collaborator Email (optional)") },
                         singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, capitalization = KeyboardCapitalization.None),
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -1284,27 +1333,27 @@ private fun LegendDot(label: String, color: Color) {
 }
 
 private object GraphMetrics {
-    val SingleCardW = 178.dp
-    val SingleCardHalfW = 89.dp
-    val SingleCardHalfH = 52.dp
+    val SingleCardW = 148.dp
+    val SingleCardHalfW = 74.dp
+    val SingleCardHalfH = 48.dp
 
-    val BlockCardW = 248.dp
-    val BlockCardHalfW = 124.dp
-    val BlockCardHalfH = 60.dp
+    val BlockCardW = 198.dp
+    val BlockCardHalfW = 99.dp
+    val BlockCardHalfH = 54.dp
 
-    // Crisp landscape ratio with room for Birthday & Anniversary milestone dates
-    val SplitCardW = 188.dp
-    val SplitCardH = 128.dp
-    val SplitCardHalfW = 94.dp
-    val SplitCardHalfH = 64.dp
+    // Trim card proportions with milestone dates nestled cleanly below relation
+    val SplitCardW = 150.dp
+    val SplitCardH = 108.dp
+    val SplitCardHalfW = 75.dp
+    val SplitCardHalfH = 54.dp
 
-    val SplitColGap = 218.dp
-    val SplitRowGap = 196.dp
-    val MergeAboveRow = 94.dp
+    val SplitColGap = 172.dp
+    val SplitRowGap = 158.dp
+    val MergeAboveRow = 80.dp
 
-    val BoxPadX = 28.dp
-    val BoxHeaderPadTop = 64.dp
-    val BoxPadBottom = 28.dp
+    val BoxPadX = 16.dp
+    val BoxHeaderPadTop = 54.dp
+    val BoxPadBottom = 16.dp
 }
 
 private data class BlockLinkSelection(
@@ -1414,7 +1463,7 @@ private fun InteractiveGraphCanvas(
 
     if (visualMode == VisualMode.STAR_ORBIT ||
         visualMode == VisualMode.CONSTELLATION ||
-        visualMode == VisualMode.PETAL_MANDALA
+        visualMode == VisualMode.REAL_TREE
     ) {
         fun selectionForPerson(person: Person): BlockLinkSelection {
             val unit = familyBlockByPersonId[person.id] ?: FamilyDisplayUnit.Single(person)
@@ -1653,12 +1702,12 @@ private fun InteractiveGraphCanvas(
             var anchorUnitId: String? = null
 
             fun placeSurroundingRings(centerPos: Offset, others: List<FamilyDisplayUnit>) {
-                val rx1 = with(density) { 275.dp.toPx() }
-                val ry1 = with(density) { 185.dp.toPx() }
-                val rx2 = with(density) { 510.dp.toPx() }
-                val ry2 = with(density) { 345.dp.toPx() }
-                val rx3 = with(density) { 740.dp.toPx() }
-                val ry3 = with(density) { 500.dp.toPx() }
+                val rx1 = with(density) { 225.dp.toPx() }
+                val ry1 = with(density) { 156.dp.toPx() }
+                val rx2 = with(density) { 415.dp.toPx() }
+                val ry2 = with(density) { 285.dp.toPx() }
+                val rx3 = with(density) { 605.dp.toPx() }
+                val ry3 = with(density) { 415.dp.toPx() }
 
                 others.forEachIndexed { idx, unit ->
                     val countInRing: Int
@@ -1706,8 +1755,8 @@ private fun InteractiveGraphCanvas(
                     levels = levels,
                     referencePersonId = referencePersonId
                 )
-                val vGap = with(density) { 185.dp.toPx() }
-                val hGap = with(density) { 286.dp.toPx() }
+                val vGap = with(density) { 156.dp.toPx() }
+                val hGap = with(density) { 224.dp.toPx() }
                 val startY = with(density) { 100.dp.toPx() }
 
                 if (plan.useRadialAroundMain && plan.centerUnit != null) {
@@ -2278,14 +2327,14 @@ private fun InteractiveGraphCanvas(
                                     }
                             ) {
                                 Column(
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
-                                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(3.dp)
                                 ) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
-                                        AvatarBadge(person = person, size = 32.dp)
+                                        AvatarBadge(person = person, size = 28.dp)
                                         Column(modifier = Modifier.weight(1f)) {
                                             Row(
                                                 verticalAlignment = Alignment.CenterVertically,
@@ -2486,22 +2535,22 @@ private fun InteractiveGraphCanvas(
                                         }
                                 ) {
                                     Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
                                         val avatarStripW = when (visibleAvatars.size) {
-                                            1 -> 34.dp
-                                            2 -> 52.dp
-                                            else -> if (extraCount > 0) 80.dp else 68.dp
+                                            1 -> 28.dp
+                                            2 -> 42.dp
+                                            else -> if (extraCount > 0) 64.dp else 56.dp
                                         }
                                         Box(modifier = Modifier.width(avatarStripW), contentAlignment = Alignment.CenterStart) {
                                             visibleAvatars.forEachIndexed { idx, member ->
                                                 AvatarBadge(
                                                     person = member,
-                                                    size = 30.dp,
+                                                    size = 26.dp,
                                                     modifier = Modifier
-                                                        .offset(x = (idx * 17).dp)
+                                                        .offset(x = (idx * 14).dp)
                                                         .border(1.5.dp, MaterialTheme.colorScheme.surface, CircleShape)
                                                 )
                                             }
@@ -2510,8 +2559,8 @@ private fun InteractiveGraphCanvas(
                                                     color = vitalBlockAccent,
                                                     shape = CircleShape,
                                                     modifier = Modifier
-                                                        .offset(x = (visibleAvatars.size * 17).dp)
-                                                        .size(22.dp)
+                                                        .offset(x = (visibleAvatars.size * 14).dp)
+                                                        .size(20.dp)
                                                         .border(1.5.dp, MaterialTheme.colorScheme.surface, CircleShape)
                                                 ) {
                                                     Box(contentAlignment = Alignment.Center) {
@@ -2525,7 +2574,7 @@ private fun InteractiveGraphCanvas(
                                                 }
                                             }
                                         }
-                                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                             Text(
                                                 text = headerText,
                                                 style = MaterialTheme.typography.labelMedium,
@@ -3221,12 +3270,13 @@ private fun BlockMilestoneDatesBadge(
         Text(
             text = text,
             style = MaterialTheme.typography.labelSmall,
-            fontSize = 10.sp,
+            fontSize = 9.5.sp,
+            lineHeight = 12.sp,
             fontWeight = FontWeight.SemiBold,
             color = accentColor,
-            maxLines = 1,
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
         )
     }
 }
@@ -3262,18 +3312,17 @@ private fun SplitGraphPersonCard(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 10.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.SpaceBetween
+                .padding(horizontal = 8.dp, vertical = 7.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                AvatarBadge(person = person, size = 32.dp)
+                AvatarBadge(person = person, size = 28.dp)
                 Column(modifier = Modifier.weight(1f)) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
                         Text(
                             text = displayName,
@@ -3293,7 +3342,7 @@ private fun SplitGraphPersonCard(
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold,
                                     color = vitalAccent,
-                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
                                 )
                             }
                         }
@@ -3301,7 +3350,7 @@ private fun SplitGraphPersonCard(
                     Text(
                         text = primaryRel,
                         style = MaterialTheme.typography.labelSmall,
-                        lineHeight = 13.sp,
+                        lineHeight = 12.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = if (activeRelations.size > 1) WarmGold else vitalAccent,
                         maxLines = 2,
@@ -3309,11 +3358,15 @@ private fun SplitGraphPersonCard(
                     )
                 }
             }
-            BlockMilestoneDatesBadge(
-                birthDate = person.birthDate,
-                anniversaryDate = anniversaryDate,
-                accentColor = vitalAccent
-            )
+            if (person.birthDate.isNotBlank() || anniversaryDate.isNotBlank()) {
+                Spacer(Modifier.height(4.dp))
+                BlockMilestoneDatesBadge(
+                    birthDate = person.birthDate,
+                    anniversaryDate = anniversaryDate,
+                    accentColor = vitalAccent
+                )
+            }
+            Spacer(Modifier.weight(1f))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -3325,7 +3378,7 @@ private fun SplitGraphPersonCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false).padding(end = 6.dp)
+                    modifier = Modifier.weight(1f, fill = false).padding(end = 4.dp)
                 )
                 Text(
                     text = "Profile →",
@@ -3731,6 +3784,7 @@ private fun LinkTwoBlocksDialog(
                             label = { Text("Relation Name (A → B) *") },
                             placeholder = { Text("e.g. Friend, Distant Relative, Godfather") },
                             singleLine = true,
+                            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("link_custom_forward_input")
@@ -3751,6 +3805,7 @@ private fun LinkTwoBlocksDialog(
                                 label = { Text("Reverse Name (B → A)") },
                                 placeholder = { Text("e.g. Godchild, Mentee") },
                                 singleLine = true,
+                                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("link_custom_inverse_input")
@@ -3852,6 +3907,7 @@ private fun LinkTwoBlocksDialog(
                             onValueChange = { notes = it },
                             label = { Text("Notes / Details (optional)") },
                             singleLine = true,
+                            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
                             modifier = Modifier.fillMaxWidth()
                         )
                     }

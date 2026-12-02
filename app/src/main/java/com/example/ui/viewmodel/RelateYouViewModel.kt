@@ -15,6 +15,7 @@ import com.example.domain.ai.RelativeDescriptionParser
 import com.example.domain.engine.CoupleGroupingHelper
 import com.example.domain.engine.PersonNameDisambiguator
 import com.example.domain.engine.RelationshipGraphEngine
+import com.example.domain.engine.TreeConnectivityHelper
 import com.example.domain.i18n.CallingNameResolver
 import com.example.domain.i18n.ResolvedCallingName
 import com.example.domain.model.AppDateFormat
@@ -169,6 +170,8 @@ class RelateYouViewModel(application: Application) : AndroidViewModel(applicatio
                 val migratedCount = repo.migrateGuestWorkspaceIfPresent(user.uid, pair.second)
                     .getOrDefault(0)
                 _session.value = pair
+                prefsRepo.setActiveSpaceId(pair.second.id)
+                prefsRepo.setActiveTreeId("")
                 val currentRef = localPrefs.value.referencePersonId
                 if ((currentRef.isBlank() || currentRef == "person_guest_self") && pair.second.selfPersonId.isNotBlank()) {
                     prefsRepo.setReferencePersonId(pair.second.selfPersonId)
@@ -192,6 +195,8 @@ class RelateYouViewModel(application: Application) : AndroidViewModel(applicatio
             val res = repo.ensureGuestWorkspace(localPrefs.value)
             res.onSuccess { pair ->
                 _session.value = pair
+                prefsRepo.setActiveSpaceId(pair.second.id)
+                prefsRepo.setActiveTreeId("")
                 if (localPrefs.value.referencePersonId.isBlank() && pair.second.selfPersonId.isNotBlank()) {
                     prefsRepo.setReferencePersonId(pair.second.selfPersonId)
                 }
@@ -265,7 +270,13 @@ class RelateYouViewModel(application: Application) : AndroidViewModel(applicatio
 
                         combine(coreFlow, secondaryFlow, localPrefs, _treeViewMode) { core, sec, prefs, viewMode ->
                         val activeTrees = core.trees.sortedWith(compareBy<FamilyTree> { it.archived }.thenBy { it.treeName })
+                        val immediatePrimaryTree = TreeConnectivityHelper.partitionImmediateAndOtherTrees(
+                            trees = activeTrees,
+                            includeArchived = true,
+                            spaceSelfPersonId = space.selfPersonId
+                        ).primaryImmediateTree
                         val activeTree = activeTrees.firstOrNull { it.id == prefs.activeTreeId }
+                            ?: immediatePrimaryTree
                             ?: activeTrees.firstOrNull { !it.archived }
                             ?: activeTrees.firstOrNull()
 
@@ -745,7 +756,12 @@ class RelateYouViewModel(application: Application) : AndroidViewModel(applicatio
         val session = activeSessionPair() ?: return
         viewModelScope.launch {
             repo.deleteFamilyTree(session.second.id, session.first.userId, treeId)
-                .onSuccess { _statusBanner.value = "Deleted group / branch." }
+                .onSuccess {
+                    if (localPrefs.value.activeTreeId == treeId) {
+                        prefsRepo.setActiveTreeId("")
+                    }
+                    _statusBanner.value = "Deleted group / branch."
+                }
         }
     }
 

@@ -32,8 +32,8 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CenterFocusStrong
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.FilterVintage
 import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.Park
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
@@ -292,8 +292,8 @@ fun CosmicTreeModesCanvas(
             closeKinFlankRadiusPx,
             directNeighborCountById
         ) {
-            if (visualMode == VisualMode.CONSTELLATION) {
-                buildCloseFamilyConstellationPlacements(
+            when (visualMode) {
+                VisualMode.CONSTELLATION -> buildCloseFamilyConstellationPlacements(
                     centerPerson = centerFocus,
                     visiblePersons = persons,
                     visibleRels = relationships,
@@ -303,8 +303,17 @@ fun CosmicTreeModesCanvas(
                     outerRingPx = ring2RadiusPx,
                     neighborCounts = directNeighborCountById
                 )
-            } else {
-                buildRadialPlacements(
+                VisualMode.REAL_TREE -> buildRealTreePlacements(
+                    centerPerson = centerFocus,
+                    visiblePersons = persons,
+                    visibleRels = relationships,
+                    nearRadiusPx = ring1RadiusPx * 0.96f,
+                    canopyInnerPx = ring1RadiusPx * 1.15f,
+                    canopyOuterPx = ring2RadiusPx * 1.04f,
+                    canopyFarPx = ring3RadiusPx * 0.92f,
+                    neighborCounts = directNeighborCountById
+                )
+                else -> buildRadialPlacements(
                     centerPerson = centerFocus,
                     visiblePersons = persons,
                     visibleRels = relationships,
@@ -392,11 +401,11 @@ fun CosmicTreeModesCanvas(
             )
         } else {
             Modifier.background(
-                Brush.radialGradient(
+                Brush.verticalGradient(
                     colors = listOf(
-                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.22f),
-                        MaterialTheme.colorScheme.background,
-                        MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.14f)
+                        Color(0xFFE7F6EC),
+                        Color(0xFFF6FBF6),
+                        Color(0xFFF4EDE2)
                     )
                 )
             )
@@ -488,17 +497,7 @@ fun CosmicTreeModesCanvas(
                                 style = Stroke(width = 1f)
                             )
                         }
-                        VisualMode.PETAL_MANDALA -> {
-                            drawCircle(
-                                color = primaryAccent.copy(alpha = 0.14f),
-                                radius = rx,
-                                center = centerScreen,
-                                style = Stroke(
-                                    width = (1.5f * curZoom).coerceAtLeast(1f),
-                                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f * curZoom, 8f * curZoom), 0f)
-                                )
-                            )
-                        }
+                        VisualMode.REAL_TREE -> Unit
                         else -> Unit
                     }
                 }
@@ -511,20 +510,58 @@ fun CosmicTreeModesCanvas(
                     return Offset(w.x * curZoom + curPan.x, w.y * curZoom + curPan.y)
                 }
 
-                if (visualMode == VisualMode.PETAL_MANDALA) {
-                    placements.forEach { placement ->
-                        val nodeScreen = screenPosFor(placement.person.id) ?: return@forEach
-                        val angle = placement.baseAngleRad.toFloat()
-                        val petalColor = if (placement.person.living) primaryAccent else DeceasedAccent
-                        drawLotusPetalSilhouette(
-                            center = centerScreen,
-                            tip = nodeScreen,
-                            angleRad = angle,
-                            color = petalColor.copy(alpha = 0.08f),
-                            borderColor = petalColor.copy(alpha = 0.24f),
-                            zoom = curZoom
+                if (visualMode == VisualMode.REAL_TREE) {
+                    // Earthy root mound & canopy halo for the Real Tree
+                    val soilTopY = centerScreen.y + 42.dp.toPx() * curZoom
+                    drawOval(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                Color(0xFF8D6E63).copy(alpha = 0.22f),
+                                Color(0xFFA1887F).copy(alpha = 0.10f),
+                                Color.Transparent
+                            ),
+                            center = Offset(centerScreen.x, soilTopY + 70.dp.toPx() * curZoom),
+                            radius = (260.dp.toPx() * curZoom).coerceAtLeast(80f)
+                        ),
+                        topLeft = Offset(centerScreen.x - 240.dp.toPx() * curZoom, soilTopY),
+                        size = Size(480.dp.toPx() * curZoom, 210.dp.toPx() * curZoom)
+                    )
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                Color(0xFF22C55E).copy(alpha = 0.14f),
+                                Color(0xFF15803D).copy(alpha = 0.06f),
+                                Color.Transparent
+                            ),
+                            center = Offset(centerScreen.x, centerScreen.y - 110.dp.toPx() * curZoom),
+                            radius = (340.dp.toPx() * curZoom).coerceAtLeast(90f)
+                        ),
+                        radius = (340.dp.toPx() * curZoom).coerceAtLeast(90f),
+                        center = Offset(centerScreen.x, centerScreen.y - 110.dp.toPx() * curZoom)
+                    )
+                    // Tapered central tree trunk base silhouette
+                    val trunkHalfTop = 15.dp.toPx() * curZoom
+                    val trunkHalfBottom = 26.dp.toPx() * curZoom
+                    val trunkBottomY = centerScreen.y + 72.dp.toPx() * curZoom
+                    val trunkTopY = centerScreen.y - 48.dp.toPx() * curZoom
+                    val trunkPath = Path().apply {
+                        moveTo(centerScreen.x - trunkHalfBottom, trunkBottomY)
+                        quadraticTo(
+                            centerScreen.x - trunkHalfTop * 1.05f,
+                            centerScreen.y,
+                            centerScreen.x - trunkHalfTop,
+                            trunkTopY
                         )
+                        lineTo(centerScreen.x + trunkHalfTop, trunkTopY)
+                        quadraticTo(
+                            centerScreen.x + trunkHalfTop * 1.05f,
+                            centerScreen.y,
+                            centerScreen.x + trunkHalfBottom,
+                            trunkBottomY
+                        )
+                        close()
                     }
+                    drawPath(path = trunkPath, color = Color(0xFF6D4C41).copy(alpha = 0.85f))
                 }
 
                 // Connection lines
@@ -571,30 +608,69 @@ fun CosmicTreeModesCanvas(
                         } else {
                             Color(0xFF94A3B8) to EdgeLineStyle.DOTTED
                         }
-                        val dx = sTarget.x - centerScreen.x
-                        val dy = sTarget.y - centerScreen.y
-                        val ctrlX = (centerScreen.x + sTarget.x) / 2f - dy * 0.14f
-                        val ctrlY = (centerScreen.y + sTarget.y) / 2f + dx * 0.14f
-                        val beamPath = Path().apply {
-                            moveTo(centerScreen.x, centerScreen.y)
-                            quadraticTo(ctrlX, ctrlY, sTarget.x, sTarget.y)
-                        }
-                        if (visualMode == VisualMode.STAR_ORBIT && rel != null) {
+                        if (visualMode == VisualMode.REAL_TREE) {
+                            val isRoot = sin(placement.baseAngleRad) > 0.22
+                            val barkOrigin = Offset(
+                                centerScreen.x,
+                                centerScreen.y + (if (isRoot) 36.dp.toPx() else -24.dp.toPx()) * curZoom
+                            )
+                            val ctrlX = (barkOrigin.x + sTarget.x) * 0.5f +
+                                (sTarget.x - barkOrigin.x) * (if (isRoot) -0.14f else 0.08f)
+                            val ctrlY = if (isRoot) {
+                                barkOrigin.y + (sTarget.y - barkOrigin.y) * 0.48f
+                            } else {
+                                barkOrigin.y + (sTarget.y - barkOrigin.y) * 0.35f
+                            }
+                            val branchPath = Path().apply {
+                                moveTo(barkOrigin.x, barkOrigin.y)
+                                quadraticTo(ctrlX, ctrlY, sTarget.x, sTarget.y)
+                            }
+                            // Outer woody bark & inner sapwood highlight
                             drawPath(
-                                path = beamPath,
-                                color = baseColor.copy(alpha = 0.22f),
-                                style = Stroke(width = (8.0f * curZoom).coerceAtLeast(2.6f))
+                                path = branchPath,
+                                color = if (isRoot) Color(0xFF6D4C41).copy(alpha = 0.85f) else Color(0xFF5D4037).copy(alpha = 0.88f),
+                                style = Stroke(width = ((if (isRoot) 7.5f else 9.0f) * curZoom).coerceAtLeast(3f))
+                            )
+                            drawPath(
+                                path = branchPath,
+                                color = Color(0xFFA1887F).copy(alpha = 0.45f),
+                                style = Stroke(width = (3.6f * curZoom).coerceAtLeast(1.5f))
+                            )
+                            drawStyledConnectionPath(
+                                start = barkOrigin,
+                                end = sTarget,
+                                curvePath = branchPath,
+                                color = baseColor.copy(alpha = if (rel != null) 0.72f else 0.40f),
+                                strokeWidth = (2.1f * curZoom).coerceAtLeast(1.1f),
+                                lineStyle = lineStyle,
+                                zoom = curZoom
+                            )
+                        } else {
+                            val dx = sTarget.x - centerScreen.x
+                            val dy = sTarget.y - centerScreen.y
+                            val ctrlX = (centerScreen.x + sTarget.x) / 2f - dy * 0.14f
+                            val ctrlY = (centerScreen.y + sTarget.y) / 2f + dx * 0.14f
+                            val beamPath = Path().apply {
+                                moveTo(centerScreen.x, centerScreen.y)
+                                quadraticTo(ctrlX, ctrlY, sTarget.x, sTarget.y)
+                            }
+                            if (visualMode == VisualMode.STAR_ORBIT && rel != null) {
+                                drawPath(
+                                    path = beamPath,
+                                    color = baseColor.copy(alpha = 0.22f),
+                                    style = Stroke(width = (8.0f * curZoom).coerceAtLeast(2.6f))
+                                )
+                            }
+                            drawStyledConnectionPath(
+                                start = centerScreen,
+                                end = sTarget,
+                                curvePath = beamPath,
+                                color = baseColor.copy(alpha = if (rel != null) 0.90f else 0.45f),
+                                strokeWidth = ((if (rel != null) 3.4f else 2.2f) * curZoom).coerceAtLeast(1.5f),
+                                lineStyle = lineStyle,
+                                zoom = curZoom
                             )
                         }
-                        drawStyledConnectionPath(
-                            start = centerScreen,
-                            end = sTarget,
-                            curvePath = beamPath,
-                            color = baseColor.copy(alpha = if (rel != null) 0.90f else 0.45f),
-                            strokeWidth = ((if (rel != null) 3.4f else 2.2f) * curZoom).coerceAtLeast(1.5f),
-                            lineStyle = lineStyle,
-                            zoom = curZoom
-                        )
                     }
                 }
 
@@ -675,13 +751,14 @@ fun CosmicTreeModesCanvas(
                             onClick = { navigateToStar(person) },
                             modifier = nodeModifier
                         )
-                        VisualMode.PETAL_MANDALA -> LotusPetalNode(
+                        VisualMode.REAL_TREE -> RealTreeLeafNode(
                             person = person,
                             displayName = displayName,
                             relationLabel = relationLabel,
                             anniversaryDate = anniversaryDate,
                             neighborCount = placement.neighborCount,
                             accentColor = starColor,
+                            isRootAncestor = sin(placement.baseAngleRad) > 0.22,
                             isLinkCandidate = isLinkCandidate,
                             onClick = { navigateToStar(person) },
                             modifier = nodeModifier
@@ -728,11 +805,11 @@ fun CosmicTreeModesCanvas(
                         onClick = { navigateToStar(centerFocus) },
                         modifier = centerModifier
                     )
-                    VisualMode.PETAL_MANDALA -> LotusCoreFocalNode(
+                    VisualMode.REAL_TREE -> RealTreeTrunkFocalNode(
                         person = centerFocus,
                         displayName = centerDisplay,
                         anniversaryDate = centerAnniversary,
-                        petalCount = placements.size,
+                        branchCount = placements.size,
                         isLinkSource = isLinkSource,
                         onClick = { navigateToStar(centerFocus) },
                         modifier = centerModifier
@@ -782,13 +859,13 @@ fun CosmicTreeModesCanvas(
                             }
                         } else {
                             Icon(
-                                imageVector = if (visualMode == VisualMode.PETAL_MANDALA) {
-                                    Icons.Filled.FilterVintage
+                                imageVector = if (visualMode == VisualMode.REAL_TREE) {
+                                    Icons.Filled.Park
                                 } else {
                                     Icons.Filled.AutoAwesome
                                 },
                                 contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
+                                tint = if (visualMode == VisualMode.REAL_TREE) Color(0xFF15803D) else MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(18.dp)
                             )
                         }
@@ -802,7 +879,7 @@ fun CosmicTreeModesCanvas(
                             )
                             Text(
                                 text = when (visualMode) {
-                                    VisualMode.PETAL_MANDALA -> "${visualMode.displayLabel} • ${placements.size} petals"
+                                    VisualMode.REAL_TREE -> "${visualMode.displayLabel} • ${placements.size} branches"
                                     VisualMode.CONSTELLATION -> "${visualMode.displayLabel} • ${placements.size} close kin"
                                     else -> "${visualMode.displayLabel} • ${placements.size} planets"
                                 },
@@ -925,8 +1002,10 @@ fun CosmicTreeModesCanvas(
                     Text(
                         text = if (linkSourcePerson != null) {
                             "Tap another node to link with ${PersonNameDisambiguator.displayName(centerFocus, displayNameByPersonId)}"
+                        } else if (visualMode == VisualMode.REAL_TREE) {
+                            "Tap a leaf or root branch to focus • Tap trunk for Profile"
                         } else {
-                            "Tap an outer ${if (visualMode == VisualMode.STAR_ORBIT) "planet" else if (visualMode == VisualMode.PETAL_MANDALA) "petal" else "star"} to focus • Tap center for Profile"
+                            "Tap an outer ${if (visualMode == VisualMode.STAR_ORBIT) "planet" else "star"} to focus • Tap center for Profile"
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1236,12 +1315,11 @@ private fun buildRadialPlacements(
         speedMult = if (visualMode == VisualMode.STAR_ORBIT) 1.0 else 0.0
     )
     if (ring2List.isNotEmpty()) {
-        val stagger = if (visualMode == VisualMode.PETAL_MANDALA) PI / ring2List.size.coerceAtLeast(1) else 0.3
         appendRing(
             list = ring2List,
             ringIdx = 2,
             radius = ring2Px,
-            angleOffsetRad = -PI / 2.0 + stagger,
+            angleOffsetRad = -PI / 2.0 + 0.3,
             speedMult = if (visualMode == VisualMode.STAR_ORBIT) -0.68 else 0.0
         )
     }
@@ -1254,6 +1332,186 @@ private fun buildRadialPlacements(
             speedMult = if (visualMode == VisualMode.STAR_ORBIT) 0.45 else 0.0
         )
     }
+    return placements
+}
+
+/**
+ * Arranges visible family members as an organic botanical tree around [centerPerson]:
+ * Parents/ancestors anchor downward as roots, spouses & siblings sit on mid-trunk boughs,
+ * and children/descendants/extended branches spread across the leafy upper canopy.
+ */
+private fun buildRealTreePlacements(
+    centerPerson: Person,
+    visiblePersons: List<Person>,
+    visibleRels: List<Relationship>,
+    nearRadiusPx: Float,
+    canopyInnerPx: Float,
+    canopyOuterPx: Float,
+    canopyFarPx: Float,
+    neighborCounts: Map<String, Int>,
+): List<RadialNodePlacement> {
+    val others = visiblePersons.filter { it.id != centerPerson.id }
+    if (others.isEmpty()) return emptyList()
+    val personById = visiblePersons.associateBy { it.id }
+
+    val directEdgeByOtherId = mutableMapOf<String, Relationship>()
+    visibleRels.forEach { rel ->
+        when {
+            rel.personAId == centerPerson.id && rel.personBId != centerPerson.id ->
+                directEdgeByOtherId.putIfAbsent(rel.personBId, rel)
+            rel.personBId == centerPerson.id && rel.personAId != centerPerson.id ->
+                directEdgeByOtherId.putIfAbsent(rel.personAId, rel)
+        }
+    }
+
+    val roots = mutableListOf<Person>()
+    val midBoughs = mutableListOf<Person>()
+    val canopy = mutableListOf<Person>()
+    val placed = mutableSetOf(centerPerson.id)
+
+    others.forEach { p ->
+        val rel = directEdgeByOtherId[p.id]
+        when {
+            rel?.typeEnum == RelationshipType.PARENT_CHILD && rel.personBId == centerPerson.id -> {
+                roots.add(p)
+                placed.add(p.id)
+            }
+            rel?.typeEnum == RelationshipType.GUARDIANSHIP && rel.personBId == centerPerson.id -> {
+                roots.add(p)
+                placed.add(p.id)
+            }
+            rel?.typeEnum == RelationshipType.PARTNERSHIP -> {
+                midBoughs.add(p)
+                placed.add(p.id)
+            }
+            rel?.typeEnum == RelationshipType.SIBLING_FALLBACK -> {
+                midBoughs.add(p)
+                placed.add(p.id)
+            }
+            rel?.typeEnum == RelationshipType.PARENT_CHILD && rel.personAId == centerPerson.id -> {
+                canopy.add(p)
+                placed.add(p.id)
+            }
+        }
+    }
+
+    // Siblings via shared parents belong on the trunk boughs; remaining members go into the upper canopy
+    val parentIds = roots.map { it.id }.toSet()
+    if (parentIds.isNotEmpty()) {
+        visibleRels.forEach { rel ->
+            if (rel.typeEnum == RelationshipType.PARENT_CHILD && rel.personAId in parentIds) {
+                val sib = personById[rel.personBId]
+                if (sib != null && placed.add(sib.id)) {
+                    midBoughs.add(sib)
+                }
+            }
+        }
+    }
+    others.filter { it.id !in placed }.sortedBy { it.fullName.lowercase() }.forEach { p ->
+        if (directEdgeByOtherId[p.id]?.typeEnum == RelationshipType.CUSTOM) {
+            midBoughs.add(p)
+        } else {
+            canopy.add(p)
+        }
+        placed.add(p.id)
+    }
+
+    val placements = mutableListOf<RadialNodePlacement>()
+
+    fun spreadArc(
+        items: List<Person>,
+        centerAngle: Double,
+        arcSpan: Double,
+        baseRadius: Float,
+        ringIdx: Int,
+        closeFlag: Boolean,
+    ) {
+        val count = items.size
+        if (count == 0) return
+        items.forEachIndexed { i, p ->
+            val t = if (count == 1) 0.0 else (i.toDouble() / (count - 1)) - 0.5
+            val angle = centerAngle + t * arcSpan
+            val rJitter = if (i % 2 == 0) 1.0f else 1.12f
+            placements.add(
+                RadialNodePlacement(
+                    person = p,
+                    ringIndex = ringIdx,
+                    radiusPx = baseRadius * rJitter,
+                    baseAngleRad = angle,
+                    orbitSpeedMultiplier = 0.0,
+                    directEdge = directEdgeByOtherId[p.id],
+                    neighborCount = neighborCounts[p.id] ?: 0,
+                    isCloseFamily = closeFlag || p.id in directEdgeByOtherId
+                )
+            )
+        }
+    }
+
+    // Roots downward (+PI/2)
+    spreadArc(
+        items = roots,
+        centerAngle = PI / 2.0,
+        arcSpan = PI * 0.56,
+        baseRadius = nearRadiusPx * 1.05f,
+        ringIdx = 1,
+        closeFlag = true
+    )
+
+    // Mid-trunk boughs on left and right
+    if (midBoughs.isNotEmpty()) {
+        val rightBoughs = mutableListOf<Person>()
+        val leftBoughs = mutableListOf<Person>()
+        midBoughs.forEachIndexed { idx, p ->
+            val isSpouse = directEdgeByOtherId[p.id]?.typeEnum == RelationshipType.PARTNERSHIP
+            if (isSpouse || idx % 2 == 0) rightBoughs.add(p) else leftBoughs.add(p)
+        }
+        spreadArc(
+            items = rightBoughs,
+            centerAngle = -0.10,
+            arcSpan = PI * 0.28,
+            baseRadius = nearRadiusPx * 0.96f,
+            ringIdx = 1,
+            closeFlag = true
+        )
+        spreadArc(
+            items = leftBoughs,
+            centerAngle = PI + 0.10,
+            arcSpan = PI * 0.28,
+            baseRadius = nearRadiusPx * 1.02f,
+            ringIdx = 1,
+            closeFlag = true
+        )
+    }
+
+    // Upper leafy canopy arches (-PI/2)
+    val canopyRing1 = canopy.take(5)
+    val canopyRing2 = canopy.drop(5).take(9)
+    val canopyRing3 = canopy.drop(14)
+    spreadArc(
+        items = canopyRing1,
+        centerAngle = -PI / 2.0,
+        arcSpan = PI * 0.72,
+        baseRadius = canopyInnerPx,
+        ringIdx = 1,
+        closeFlag = true
+    )
+    spreadArc(
+        items = canopyRing2,
+        centerAngle = -PI / 2.0,
+        arcSpan = PI * 0.84,
+        baseRadius = canopyOuterPx,
+        ringIdx = 2,
+        closeFlag = false
+    )
+    spreadArc(
+        items = canopyRing3,
+        centerAngle = -PI / 2.0,
+        arcSpan = PI * 0.92,
+        baseRadius = canopyFarPx,
+        ringIdx = 3,
+        closeFlag = false
+    )
+
     return placements
 }
 
@@ -1278,32 +1536,6 @@ private fun resolveEdgeVisualSpec(
         else -> configSpec.lineStyle
     }
     return color to lineStyle
-}
-
-private fun DrawScope.drawLotusPetalSilhouette(
-    center: Offset,
-    tip: Offset,
-    angleRad: Float,
-    color: Color,
-    borderColor: Color,
-    zoom: Float,
-) {
-    val dx = tip.x - center.x
-    val dy = tip.y - center.y
-    val dist = hypot(dx, dy).coerceAtLeast(20f)
-    val perpX = (-sin(angleRad)) * (dist * 0.24f)
-    val perpY = (cos(angleRad)) * (dist * 0.24f)
-    val midX = center.x + dx * 0.56f
-    val midY = center.y + dy * 0.56f
-
-    val petalPath = Path().apply {
-        moveTo(center.x, center.y)
-        quadraticTo(midX + perpX, midY + perpY, tip.x, tip.y)
-        quadraticTo(midX - perpX, midY - perpY, center.x, center.y)
-        close()
-    }
-    drawPath(path = petalPath, color = color)
-    drawPath(path = petalPath, color = borderColor, style = Stroke(width = (1.2f * zoom).coerceAtLeast(0.8f)))
 }
 
 private fun Modifier.unboundedNodeWidth(width: Dp): Modifier = layout { measurable, constraints ->

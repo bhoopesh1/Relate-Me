@@ -25,6 +25,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Login
 import androidx.compose.material.icons.automirrored.filled.Logout
@@ -38,11 +39,11 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Diversity3
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.FilterVintage
 import androidx.compose.material.icons.filled.Grain
 import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Park
 import androidx.compose.material.icons.filled.SyncProblem
 import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material3.AlertDialog
@@ -80,6 +81,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.local.BackupImportPreview
@@ -748,7 +750,7 @@ fun ProfileAndSettingsScreen(
                             )
                         }
                         Text(
-                            text = "Switch between Classic Tree, Network Ring, orbiting Stars, Constellations, and Lotus Bloom. In celestial styles, tapping any star reveals its own revolving connections.",
+                            text = "Switch between Classic Tree, Network Ring, orbiting Stars, Constellations, and Real Tree. In Star Orbit, Constellation, and Real Tree styles, tapping any node reveals its own connected branches.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -759,7 +761,7 @@ fun ProfileAndSettingsScreen(
                                 VisualMode.NETWORK_GRAPH -> Icons.Filled.Hub
                                 VisualMode.STAR_ORBIT -> Icons.Filled.AutoAwesome
                                 VisualMode.CONSTELLATION -> Icons.Filled.Grain
-                                VisualMode.PETAL_MANDALA -> Icons.Filled.FilterVintage
+                                VisualMode.REAL_TREE -> Icons.Filled.Park
                             }
                             Surface(
                                 color = if (selected) {
@@ -1403,6 +1405,7 @@ fun ProfileAndSettingsScreen(
                             label = { Text("Form Name *") },
                             placeholder = { Text("e.g. Childhood Friend, Godparent") },
                             singleLine = true,
+                            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
                             modifier = Modifier.fillMaxWidth().testTag("settings_template_name_input")
                         )
                     }
@@ -1412,6 +1415,7 @@ fun ProfileAndSettingsScreen(
                             onValueChange = { fwdLabel = it },
                             label = { Text("Forward Label (A → B) *") },
                             singleLine = true,
+                            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
                             modifier = Modifier.fillMaxWidth().testTag("settings_template_forward_input")
                         )
                     }
@@ -1430,6 +1434,7 @@ fun ProfileAndSettingsScreen(
                                 onValueChange = { invLabel = it },
                                 label = { Text("Reverse Label (B → A)") },
                                 singleLine = true,
+                                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
                                 modifier = Modifier.fillMaxWidth().testTag("settings_template_inverse_input")
                             )
                         }
@@ -1440,6 +1445,7 @@ fun ProfileAndSettingsScreen(
                             onValueChange = { categoryTag = it },
                             label = { Text("Category") },
                             singleLine = true,
+                            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
                             modifier = Modifier.fillMaxWidth()
                         )
                     }

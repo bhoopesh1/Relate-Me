@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [
@@ -19,13 +21,20 @@ import androidx.room.RoomDatabase
         PendingMutationEntity::class,
         SyncConflictEntity::class,
     ],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 abstract class RelateYouDatabase : RoomDatabase() {
     abstract fun dao(): RelateYouDao
 
     companion object {
+        private val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE cached_persons ADD COLUMN state TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE cached_persons ADD COLUMN district TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         @Volatile
         private var INSTANCE: RelateYouDatabase? = null
 
@@ -35,7 +44,10 @@ abstract class RelateYouDatabase : RoomDatabase() {
                     context.applicationContext,
                     RelateYouDatabase::class.java,
                     "relate_you_cache.db"
-                ).build().also { INSTANCE = it }
+                )
+                    .addMigrations(MIGRATION_1_2)
+                    .build()
+                    .also { INSTANCE = it }
             }
     }
 }

@@ -978,6 +978,8 @@ class FamilyRepository(private val context: Context) {
                         "living" to normalized.living,
                         "photoUri" to normalized.photoUri.take(1000),
                         "country" to normalized.country.take(100),
+                        "state" to normalized.state.take(100),
+                        "district" to normalized.district.take(100),
                         "city" to normalized.city.take(100),
                         "occupation" to normalized.occupation.take(120),
                         "languagesSpoken" to normalized.languagesSpoken.take(25),

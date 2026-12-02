@@ -17,6 +17,7 @@ import com.example.domain.model.Person
 import com.example.domain.model.Relationship
 import com.example.domain.model.RelationshipType
 import com.example.domain.model.ResolvedRelation
+import com.example.domain.model.VisualMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -336,6 +337,111 @@ class MultilingualAndBackupTest {
             regionCode = "IN-TN"
         )
         assertEquals(listOf(pavayii), matches)
+    }
+
+    @Test
+    fun `friend best friend known person and known relative translate across all 25 languages`() {
+        val customLabels = listOf("Friend", "Best Friend", "Known Person", "Known Relative")
+        for (label in customLabels) {
+            val rel = ResolvedRelation(
+                kinshipKey = KinshipKey.CUSTOM,
+                displayTitle = label,
+                chainDescription = "Self -> ($label) Target",
+                explanation = label,
+                steps = emptyList(),
+                customForwardOrInverseLabel = label
+            )
+            for (lang in LanguageRegistry.allLanguages) {
+                val resolved = CallingNameResolver.resolveForLanguage(
+                    relation = rel,
+                    targetPersonId = "p_friend",
+                    languageCode = lang.code,
+                    regionCode = "GLOBAL",
+                    customNames = emptyList()
+                )
+                assertTrue(
+                    "Missing translation for '$label' in ${lang.code}",
+                    resolved.displayTerm.isNotBlank() && !resolved.displayTerm.startsWith("[Description]")
+                )
+                if (lang.code != "en") {
+                    assertTrue(
+                        "Expected non-English translation for '$label' in ${lang.code}, got '${resolved.displayTerm}'",
+                        !resolved.displayTerm.equals(label, ignoreCase = true)
+                    )
+                }
+            }
+        }
+
+        val manoj = Person(id = "m1", fullName = "Manoj", gender = Gender.MALE.name)
+        val bestFriendRel = ResolvedRelation(
+            kinshipKey = KinshipKey.CUSTOM,
+            displayTitle = "Best Friend",
+            chainDescription = "Me -> (Best Friend) Manoj",
+            explanation = "Best Friend",
+            steps = emptyList(),
+            customForwardOrInverseLabel = "Best Friend"
+        )
+        val tamilMatches = CallingNameResolver.searchPersonsMultilingual(
+            query = "சிறந்த நண்பர்",
+            persons = listOf(manoj),
+            trees = emptyList(),
+            customNames = emptyList(),
+            relationsByPersonId = mapOf("m1" to listOf(bestFriendRel)),
+            activeLanguages = listOf("en", "ta"),
+            regionCode = "IN-TN"
+        )
+        assertEquals(listOf(manoj), tamilMatches)
+    }
+
+    @Test
+    fun `district and state persist in backup roundtrip and match search, and Real Tree replaces Lotus Bloom`() {
+        val personWithFullAddress = Person(
+            id = "p_loc",
+            fullName = "Nithya Kumar",
+            city = "Pollachi",
+            district = "Coimbatore",
+            state = "Tamil Nadu",
+            country = "India"
+        )
+        val json = BackupManager.exportToJson(
+            emptyList(),
+            listOf(personWithFullAddress),
+            emptyList(),
+            emptyList(),
+            emptyList(),
+            emptyList(),
+            emptyList()
+        )
+        val imported = BackupManager.parseAndPreviewImport(json, emptyList()).getOrThrow().payload.persons.single()
+        assertEquals("Pollachi", imported.city)
+        assertEquals("Coimbatore", imported.district)
+        assertEquals("Tamil Nadu", imported.state)
+        assertEquals("India", imported.country)
+
+        val districtMatch = CallingNameResolver.searchPersonsMultilingual(
+            query = "Coimbatore",
+            persons = listOf(imported),
+            trees = emptyList(),
+            customNames = emptyList(),
+            relationsByPersonId = emptyMap(),
+            activeLanguages = listOf("en"),
+            regionCode = "GLOBAL"
+        )
+        val stateMatch = CallingNameResolver.searchPersonsMultilingual(
+            query = "Tamil Nadu",
+            persons = listOf(imported),
+            trees = emptyList(),
+            customNames = emptyList(),
+            relationsByPersonId = emptyMap(),
+            activeLanguages = listOf("en"),
+            regionCode = "GLOBAL"
+        )
+        assertEquals(listOf(imported), districtMatch)
+        assertEquals(listOf(imported), stateMatch)
+
+        assertEquals(VisualMode.REAL_TREE, VisualMode.safeValueOf("PETAL_MANDALA"))
+        assertEquals("Real Tree", VisualMode.REAL_TREE.displayLabel)
+        assertTrue(VisualMode.entries.none { it.displayLabel.contains("Lotus", ignoreCase = true) })
     }
 }
 

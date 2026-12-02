@@ -151,18 +151,34 @@ fun PersonProfileScreen(
     var showCloseOneDialog by remember { mutableStateOf(false) }
     var editingCloseOne by remember { mutableStateOf<CloseOneRecord?>(null) }
 
-    val relations = data.relationsByPersonId[person.id].orEmpty()
-    val callingPairs = data.callingNamesByPersonId[person.id].orEmpty()
+    val relations = remember(person.id, data.relationsByPersonId) {
+        data.relationsByPersonId[person.id].orEmpty()
+    }
+    val callingPairs = remember(person.id, data.callingNamesByPersonId) {
+        data.callingNamesByPersonId[person.id].orEmpty()
+    }
     val closeOnes = remember(person.id, data.callingNames) {
         CallingNameResolver.closeOnesForPerson(person.id, data.callingNames)
     }
-    val privateContact = data.privateContacts.firstOrNull { it.personId == person.id }
-    val memberTrees = data.trees.filter { person.id in it.personIds }
-    val unlinkedTrees = data.trees.filter { !it.archived && person.id !in it.personIds }
-    val directEdges = data.relationships.filter { it.personAId == person.id || it.personBId == person.id }
+    val privateContact = remember(person.id, data.privateContacts) {
+        data.privateContacts.firstOrNull { it.personId == person.id }
+    }
+    val memberTrees = remember(person.id, data.trees) {
+        data.trees.filter { person.id in it.personIds }
+    }
+    val unlinkedTrees = remember(person.id, data.trees) {
+        data.trees.filter { !it.archived && person.id !in it.personIds }
+    }
+    val directEdges = remember(person.id, data.relationships) {
+        data.relationships.filter { it.personAId == person.id || it.personBId == person.id }
+    }
     val personMap = remember(data.persons) { data.persons.associateBy { it.id } }
-    val linkedMemories = data.memories.filter { person.id in it.linkedPersonIds }
-    val linkedEvents = data.events.filter { it.personId == person.id }
+    val linkedMemories = remember(person.id, data.memories) {
+        data.memories.filter { person.id in it.linkedPersonIds }
+    }
+    val linkedEvents = remember(person.id, data.events) {
+        data.events.filter { it.personId == person.id }
+    }
 
     val personDisplayName = PersonNameDisambiguator.displayName(person, data.displayNameByPersonId)
     val refDisplayName = data.referencePerson?.let {
@@ -481,7 +497,11 @@ fun PersonProfileScreen(
                                     Triple("CHILD_OF", "+ Child", "profile_quick_add_child"),
                                     Triple("PARENT_OF", "+ Parent", "profile_quick_add_parent"),
                                     Triple("SPOUSE_OF", "+ Spouse", "profile_quick_add_spouse"),
-                                    Triple("SIBLING_OF", "+ Sibling", "profile_quick_add_sibling")
+                                    Triple("SIBLING_OF", "+ Sibling", "profile_quick_add_sibling"),
+                                    Triple("CUSTOM_FRIEND", "+ Friend", "profile_quick_add_friend"),
+                                    Triple("CUSTOM_BEST_FRIEND", "+ Best Friend", "profile_quick_add_best_friend"),
+                                    Triple("CUSTOM_KNOWN_PERSON", "+ Known Person", "profile_quick_add_known_person"),
+                                    Triple("CUSTOM_KNOWN_RELATIVE", "+ Known Relative", "profile_quick_add_known_relative")
                                 ).forEach { (roleCode, label, tag) ->
                                     AssistChip(
                                         onClick = { onAddDirectRelative(person.id, roleCode) },
@@ -530,7 +550,7 @@ fun PersonProfileScreen(
                                             fontWeight = FontWeight.Bold
                                         )
                                         Text(
-                                            text = "Relatives for $shortName without creating a separate tree block",
+                                            text = "Relatives, friends, or known contacts for $shortName without creating a separate tree block",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -1291,7 +1311,10 @@ fun PersonProfileScreen(
             "Aunt",
             "Cousin",
             "Grandparent",
-            "Close Friend"
+            "Friend",
+            "Best Friend",
+            "Known Person",
+            "Known Relative"
         )
 
         AlertDialog(

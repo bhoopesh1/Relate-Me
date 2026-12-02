@@ -487,11 +487,22 @@ fun AddOrEditPersonDialog(
     var email by remember { mutableStateOf(existingContact?.email.orEmpty()) }
     var privateNotes by remember { mutableStateOf(existingContact?.privateNotes.orEmpty()) }
 
+    val presetCustomRole = remember(initialConnectRole) {
+        when (initialConnectRole) {
+            "CUSTOM_FRIEND" -> Triple("Friend", true, "Friends")
+            "CUSTOM_BEST_FRIEND" -> Triple("Best Friend", true, "Friends")
+            "CUSTOM_KNOWN_PERSON" -> Triple("Known Person", true, "Known")
+            "CUSTOM_KNOWN_RELATIVE" -> Triple("Known Relative", true, "Distant Kin")
+            else -> null
+        }
+    }
+
     // Initial connection when adding new person
-    var linkMode by remember(editingPerson?.id, data.persons.isNotEmpty(), data.isAlternateSpace, initialConnectToPersonId) {
+    var linkMode by remember(editingPerson?.id, data.persons.isNotEmpty(), data.isAlternateSpace, initialConnectToPersonId, initialConnectRole) {
         mutableStateOf(
             when {
                 editingPerson != null || data.persons.isEmpty() -> InitialPersonLinkMode.NO_CONNECTION
+                presetCustomRole != null -> InitialPersonLinkMode.CUSTOM_LINK
                 initialConnectToPersonId != null -> InitialPersonLinkMode.FAMILY_LINK
                 data.isAlternateSpace -> InitialPersonLinkMode.NO_CONNECTION
                 else -> InitialPersonLinkMode.FAMILY_LINK
@@ -502,12 +513,20 @@ fun AddOrEditPersonDialog(
         mutableStateOf(initialConnectToPersonId ?: data.referencePerson?.id ?: data.persons.firstOrNull()?.id.orEmpty())
     }
     var connectRole by remember(initialConnectRole) {
-        mutableStateOf(initialConnectRole)
+        mutableStateOf(if (initialConnectRole.startsWith("CUSTOM_")) "CHILD_OF" else initialConnectRole)
     } // PARENT_OF, CHILD_OF, SPOUSE_OF, SIBLING_OF
-    var customForwardLabel by remember { mutableStateOf("") }
-    var customInverseLabel by remember { mutableStateOf("") }
-    var customSymmetric by remember { mutableStateOf(true) }
-    var customCategory by remember { mutableStateOf(if (data.isAlternateSpace) "Friends & Custom" else "Custom") }
+    var customForwardLabel by remember(editingPerson?.id, initialConnectRole, initialConnectToPersonId) {
+        mutableStateOf(presetCustomRole?.first.orEmpty())
+    }
+    var customInverseLabel by remember(editingPerson?.id, initialConnectRole, initialConnectToPersonId) {
+        mutableStateOf(presetCustomRole?.first.orEmpty())
+    }
+    var customSymmetric by remember(editingPerson?.id, initialConnectRole, initialConnectToPersonId) {
+        mutableStateOf(presetCustomRole?.second ?: true)
+    }
+    var customCategory by remember(editingPerson?.id, initialConnectRole, initialConnectToPersonId, data.isAlternateSpace) {
+        mutableStateOf(presetCustomRole?.third ?: if (data.isAlternateSpace) "Friends & Custom" else "Custom")
+    }
     var bioStatus by remember { mutableStateOf(BiologicalStatus.BIOLOGICAL) }
     var relPartnershipStatus by remember { mutableStateOf(PartnershipStatus.MARRIED) }
     var relStartDate by remember { mutableStateOf("") }
@@ -591,73 +610,6 @@ fun AddOrEditPersonDialog(
         },
         text = {
             LazyColumn(modifier = Modifier.height(420.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                item {
-                    if (photoUri.isBlank()) {
-                        OutlinedButton(
-                            onClick = { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                            modifier = Modifier.fillMaxWidth().testTag("person_add_photo_button")
-                        ) {
-                            Icon(Icons.Filled.AddPhotoAlternate, contentDescription = null)
-                            Spacer(Modifier.width(8.dp))
-                            Text("Add Profile Photo")
-                        }
-                    } else {
-                        Surface(
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                            shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
-                            modifier = Modifier.fillMaxWidth().testTag("person_photo_preview_card")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                AsyncImage(
-                                    model = photoUri,
-                                    contentDescription = "Selected profile photo",
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier
-                                        .size(46.dp)
-                                        .clip(CircleShape)
-                                )
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "Profile Photo",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                    Text(
-                                        text = "Attached",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                }
-                                OutlinedButton(
-                                    onClick = { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                                    modifier = Modifier.testTag("person_change_photo_button")
-                                ) {
-                                    Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(15.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("Change")
-                                }
-                                TextButton(
-                                    onClick = { photoUri = "" },
-                                    modifier = Modifier.testTag("person_remove_photo_button")
-                                ) {
-                                    Icon(
-                                        Icons.Filled.DeleteOutline,
-                                        contentDescription = "Remove profile photo",
-                                        tint = MaterialTheme.colorScheme.error,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(Modifier.width(2.dp))
-                                    Text("Remove", color = MaterialTheme.colorScheme.error)
-                                }
-                            }
-                        }
-                    }
-                }
                 item {
                     OutlinedTextField(
                         value = fullName,
@@ -778,6 +730,80 @@ fun AddOrEditPersonDialog(
                             },
                             modifier = Modifier.testTag("dialog_child_order_inc")
                         ) { Text("+") }
+                    }
+                }
+                item {
+                    if (photoUri.isBlank()) {
+                        OutlinedButton(
+                            onClick = { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                            modifier = Modifier.fillMaxWidth().testTag("person_add_photo_button")
+                        ) {
+                            Icon(Icons.Filled.AddPhotoAlternate, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Add Profile Photo")
+                        }
+                    } else {
+                        val photoRequest = remember(photoUri, context) {
+                            coil.request.ImageRequest.Builder(context)
+                                .data(photoUri)
+                                .crossfade(true)
+                                .size(192)
+                                .build()
+                        }
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
+                            modifier = Modifier.fillMaxWidth().testTag("person_photo_preview_card")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                AsyncImage(
+                                    model = photoRequest,
+                                    contentDescription = "Selected profile photo",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .size(46.dp)
+                                        .clip(CircleShape)
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Profile Photo",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = "Attached",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                                OutlinedButton(
+                                    onClick = { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                                    modifier = Modifier.testTag("person_change_photo_button")
+                                ) {
+                                    Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(15.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Change")
+                                }
+                                TextButton(
+                                    onClick = { photoUri = "" },
+                                    modifier = Modifier.testTag("person_remove_photo_button")
+                                ) {
+                                    Icon(
+                                        Icons.Filled.DeleteOutline,
+                                        contentDescription = "Remove profile photo",
+                                        tint = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(Modifier.width(2.dp))
+                                    Text("Remove", color = MaterialTheme.colorScheme.error)
+                                }
+                            }
+                        }
                     }
                 }
                 item {
@@ -935,6 +961,8 @@ fun AddOrEditPersonDialog(
                                 val customPresets = listOf(
                                     listOf("Friend", "Friend", "true", "Friends"),
                                     listOf("Best Friend", "Best Friend", "true", "Friends"),
+                                    listOf("Known Person", "Known Person", "true", "Known"),
+                                    listOf("Known Relative", "Known Relative", "true", "Distant Kin"),
                                     listOf("Distant Relative", "Distant Relative", "true", "Distant Kin"),
                                     listOf("Classmate", "Classmate", "true", "Friends"),
                                     listOf("Colleague", "Colleague", "true", "Work"),
@@ -1536,6 +1564,8 @@ fun CustomRelationBuilderDialog(
                                 listOf(
                                     listOf("Friend", "Friend", "true", "Friends"),
                                     listOf("Best Friend", "Best Friend", "true", "Friends"),
+                                    listOf("Known Person", "Known Person", "true", "Known"),
+                                    listOf("Known Relative", "Known Relative", "true", "Distant Kin"),
                                     listOf("Distant Relative", "Distant Relative", "true", "Distant Kin"),
                                     listOf("Classmate", "Classmate", "true", "Friends"),
                                     listOf("Colleague", "Colleague", "true", "Work"),

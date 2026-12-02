@@ -83,12 +83,14 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.example.domain.engine.DateFormatHelper
 import com.example.domain.engine.FamilyBlockKind
 import com.example.domain.engine.FamilyDisplayUnit
@@ -133,12 +135,14 @@ fun AvatarBadge(
 ) {
     val bgColor = if (person.living) LivingContainer else DeceasedContainer
     val fgColor = if (person.living) LivingAccent else DeceasedAccent
-    val initials = person.fullName
-        .split(" ")
-        .filter { it.isNotBlank() }
-        .take(2)
-        .joinToString("") { it.first().uppercase() }
-        .ifBlank { "?" }
+    val initials = remember(person.fullName) {
+        person.fullName
+            .split(" ")
+            .filter { it.isNotBlank() }
+            .take(2)
+            .joinToString("") { it.first().uppercase() }
+            .ifBlank { "?" }
+    }
 
     Box(
         modifier = modifier
@@ -148,8 +152,16 @@ fun AvatarBadge(
         contentAlignment = Alignment.Center
     ) {
         if (person.photoUri.isNotBlank()) {
+            val context = LocalContext.current
+            val photoRequest = remember(person.photoUri, context) {
+                ImageRequest.Builder(context)
+                    .data(person.photoUri)
+                    .crossfade(true)
+                    .size(192)
+                    .build()
+            }
             AsyncImage(
-                model = person.photoUri,
+                model = photoRequest,
                 contentDescription = "Photo of ${person.fullName}",
                 contentScale = ContentScale.Crop,
                 modifier = Modifier

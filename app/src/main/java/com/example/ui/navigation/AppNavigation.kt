@@ -1,5 +1,11 @@
 package com.example.ui.navigation
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -152,11 +158,19 @@ fun RelateYouAppShell(
             val data: WorkspaceData = current.data
             val selectedPerson = selectedPersonId?.let { id -> data.persons.firstOrNull { it.id == id } }
 
-            if (selectedPerson != null) {
-                PersonProfileScreen(
-                    person = selectedPerson,
-                    data = data,
-                    onBack = { viewModel.selectPerson(null) },
+            AnimatedContent(
+                targetState = selectedPerson?.id,
+                transitionSpec = {
+                    fadeIn(animationSpec = tween(180)) togetherWith fadeOut(animationSpec = tween(140))
+                },
+                label = "profile_or_shell_transition"
+            ) { targetPersonId ->
+                val targetPerson = targetPersonId?.let { id -> data.persons.firstOrNull { it.id == id } }
+                if (targetPerson != null) {
+                    PersonProfileScreen(
+                        person = targetPerson,
+                        data = data,
+                        onBack = { viewModel.selectPerson(null) },
                     onEditPerson = { p ->
                         editingPerson = p
                         addRelativeTargetPersonId = null
@@ -247,7 +261,12 @@ fun RelateYouAppShell(
                             }
 
                             Box(modifier = Modifier.weight(1f).fillMaxSize()) {
-                                when (currentTab) {
+                                Crossfade(
+                                    targetState = currentTab,
+                                    animationSpec = tween(160),
+                                    label = "main_tab_crossfade"
+                                ) { activeTab ->
+                                when (activeTab) {
                                     MainTab.HOME -> HomeDashboardScreen(
                                         data = data,
                                         primaryLang = prefs.primaryLanguage,
@@ -411,10 +430,12 @@ fun RelateYouAppShell(
                                         onDeleteAlternateSpace = viewModel::deleteAlternateSpace
                                     )
                                 }
+                                }
                             }
                         }
                     }
                 }
+            }
             }
 
             // Modals accessible from anywhere in the app

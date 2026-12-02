@@ -126,6 +126,11 @@ fun EventsAndMemoriesScreen(
     val filteredMilestones = remember(allMilestones, selectedMilestoneFilter) {
         MilestoneEventsHelper.filterMilestones(allMilestones, selectedMilestoneFilter)
     }
+    val filterCounts = remember(allMilestones) {
+        MilestoneFilter.entries.associateWith { filter ->
+            MilestoneEventsHelper.filterMilestones(allMilestones, filter).size
+        }
+    }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -184,7 +189,7 @@ fun EventsAndMemoriesScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         MilestoneFilter.entries.forEach { filter ->
-                            val count = MilestoneEventsHelper.filterMilestones(allMilestones, filter).size
+                            val count = filterCounts[filter] ?: 0
                             FilterChip(
                                 selected = selectedMilestoneFilter == filter,
                                 onClick = { selectedMilestoneFilter = filter },

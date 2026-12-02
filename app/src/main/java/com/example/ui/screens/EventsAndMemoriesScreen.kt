@@ -110,6 +110,7 @@ fun EventsAndMemoriesScreen(
     var selectedMilestoneFilter by remember { mutableStateOf(MilestoneFilter.ALL) }
     var showAddEventDialog by remember { mutableStateOf(false) }
     var showAddMemoryDialog by remember { mutableStateOf(false) }
+    var pendingDeleteEvent by remember { mutableStateOf<com.example.domain.model.FamilyEvent?>(null) }
 
     val context = LocalContext.current
     val dateFormat = LocalAppDateFormat.current
@@ -365,7 +366,10 @@ fun EventsAndMemoriesScreen(
                                             modifier = Modifier.size(18.dp)
                                         )
                                     }
-                                    IconButton(onClick = { onDeleteEvent(manualEvt.id) }) {
+                                    IconButton(
+                                        onClick = { pendingDeleteEvent = manualEvt },
+                                        modifier = Modifier.testTag("delete_event_${manualEvt.id}")
+                                    ) {
                                         Icon(Icons.Filled.DeleteOutline, contentDescription = "Delete event", tint = MaterialTheme.colorScheme.error)
                                     }
                                 } else if (rel != null) {
@@ -697,6 +701,17 @@ fun EventsAndMemoriesScreen(
                 ) { Text("Save Memory") }
             },
             dismissButton = { TextButton(onClick = { showAddMemoryDialog = false }) { Text("Cancel") } }
+        )
+    }
+
+    pendingDeleteEvent?.let { evt ->
+        com.example.ui.components.ConfirmDeleteDialog(
+            title = "Delete Event?",
+            message = "Delete \"${evt.title}\"? This event and its reminder will be permanently removed.",
+            confirmLabel = "Delete Event",
+            confirmTestTag = "confirm_delete_event_button",
+            onConfirm = { onDeleteEvent(evt.id) },
+            onDismiss = { pendingDeleteEvent = null }
         )
     }
 }

@@ -100,6 +100,7 @@ fun DiscoverScreen(
 
     var smartQueryType by remember { mutableStateOf<String?>(null) }
     var customizingRelation by remember { mutableStateOf<ResolvedRelation?>(null) }
+    var pendingDeleteCustomCalling by remember { mutableStateOf<Pair<String, String>?>(null) }
 
     val activeLanguages = remember(primaryLang, secondaryLang, comparisonLangs) {
         (listOf(primaryLang, secondaryLang) + comparisonLangs).distinct()
@@ -639,7 +640,9 @@ fun DiscoverScreen(
                                                 ) {
                                                     if (resolved.layer == TerminologyLayer.CUSTOM && !resolved.customEntryId.isNullOrBlank()) {
                                                         IconButton(
-                                                            onClick = { onDeleteCustomCallingName(resolved.customEntryId) },
+                                                            onClick = {
+                                                                pendingDeleteCustomCalling = resolved.customEntryId to resolved.displayTerm
+                                                            },
                                                             modifier = Modifier.testTag("discover_reset_calling_${resolved.customEntryId}")
                                                         ) {
                                                             Icon(
@@ -709,6 +712,17 @@ fun DiscoverScreen(
                     onEditRelationship(edge)
                 }
             }
+        )
+    }
+
+    pendingDeleteCustomCalling?.let { (entryId, label) ->
+        com.example.ui.components.ConfirmDeleteDialog(
+            title = "Remove Custom Calling Name?",
+            message = "Remove \"$label\" and revert to the default calling name?",
+            confirmLabel = "Remove",
+            confirmTestTag = "confirm_discover_delete_calling_button",
+            onConfirm = { onDeleteCustomCallingName(entryId) },
+            onDismiss = { pendingDeleteCustomCalling = null }
         )
     }
 }

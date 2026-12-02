@@ -54,6 +54,7 @@ import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenuItem
@@ -538,6 +539,8 @@ fun CustomizePairRelationDialog(
         )
     }
 
+    var pendingDeleteLabel by remember { mutableStateOf<CustomCallingName?>(null) }
+
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
@@ -724,7 +727,7 @@ fun CustomizePairRelationDialog(
                                     )
                                 }
                                 IconButton(
-                                    onClick = { onDeleteCustomLabel(entry.id) },
+                                    onClick = { pendingDeleteLabel = entry },
                                     modifier = Modifier.testTag("delete_custom_label_${entry.id}")
                                 ) {
                                     Icon(
@@ -785,6 +788,18 @@ fun CustomizePairRelationDialog(
             TextButton(onClick = onDismiss) { Text("Close") }
         }
     )
+
+    val labelToDelete = pendingDeleteLabel
+    if (labelToDelete != null) {
+        ConfirmDeleteDialog(
+            title = "Remove Custom Label?",
+            message = "Remove \"${labelToDelete.callingName}\" and revert to the default calling name?",
+            confirmLabel = "Remove",
+            confirmTestTag = "confirm_delete_custom_label_button",
+            onConfirm = { onDeleteCustomLabel(labelToDelete.id) },
+            onDismiss = { pendingDeleteLabel = null }
+        )
+    }
 }
 
 @Composable
@@ -1903,6 +1918,7 @@ fun SpacesManagerDialog(
                         onDeleteAlternateSpace(toDelete.id)
                         pendingDeleteSpace = null
                     },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
                     modifier = Modifier.testTag("confirm_delete_alternate_space_button")
                 ) { Text("Delete Space") }
             },
@@ -2021,6 +2037,54 @@ fun CreateAlternateSpaceDialog(
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
+}
+
+@Composable
+fun ConfirmDeleteDialog(
+    title: String,
+    message: String,
+    confirmLabel: String = "Delete",
+    confirmTestTag: String = "confirm_delete_dialog_button",
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = {
+            Icon(
+                imageVector = Icons.Filled.DeleteOutline,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.error
+            )
+        },
+        title = { Text(title) },
+        text = {
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodyMedium
+            )
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    onConfirm()
+                    onDismiss()
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                modifier = Modifier.testTag(confirmTestTag)
+            ) {
+                Text(confirmLabel)
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.testTag("cancel_delete_dialog_button")
+            ) {
+                Text("Cancel")
+            }
         }
     )
 }

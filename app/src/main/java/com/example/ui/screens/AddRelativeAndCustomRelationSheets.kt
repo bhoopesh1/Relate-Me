@@ -603,6 +603,7 @@ fun AddOrEditPersonDialog(
     val anchorTargetPerson = remember(initialConnectToPersonId, data.persons) {
         initialConnectToPersonId?.let { id -> data.persons.firstOrNull { it.id == id } }
     }
+    var showRemovePhotoConfirm by remember { mutableStateOf(false) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -806,7 +807,7 @@ fun AddOrEditPersonDialog(
                                     Text("Change")
                                 }
                                 TextButton(
-                                    onClick = { photoUri = "" },
+                                    onClick = { showRemovePhotoConfirm = true },
                                     modifier = Modifier.testTag("person_remove_photo_button")
                                 ) {
                                     Icon(
@@ -1363,6 +1364,17 @@ fun AddOrEditPersonDialog(
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )
+
+    if (showRemovePhotoConfirm) {
+        com.example.ui.components.ConfirmDeleteDialog(
+            title = "Remove Profile Photo?",
+            message = "Remove the attached profile photo from ${fullName.trim().ifBlank { "this profile" }}?",
+            confirmLabel = "Remove Photo",
+            confirmTestTag = "confirm_dialog_remove_photo_button",
+            onConfirm = { photoUri = "" },
+            onDismiss = { showRemovePhotoConfirm = false }
+        )
+    }
 }
 
 @Composable

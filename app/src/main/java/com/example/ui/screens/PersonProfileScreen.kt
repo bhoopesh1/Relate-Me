@@ -152,6 +152,9 @@ fun PersonProfileScreen(
     var customizingRelation by remember { mutableStateOf<ResolvedRelation?>(null) }
     var showCloseOneDialog by remember { mutableStateOf(false) }
     var editingCloseOne by remember { mutableStateOf<CloseOneRecord?>(null) }
+    var showRemovePhotoConfirm by remember { mutableStateOf(false) }
+    var pendingDeleteCloseOne by remember { mutableStateOf<CloseOneRecord?>(null) }
+    var pendingDeleteRelationship by remember { mutableStateOf<Pair<Relationship, String>?>(null) }
 
     val relations = remember(person.id, data.relationsByPersonId) {
         data.relationsByPersonId[person.id].orEmpty()
@@ -376,7 +379,7 @@ fun PersonProfileScreen(
                                         modifier = Modifier.testTag("profile_change_photo_button")
                                     )
                                     AssistChip(
-                                        onClick = { onUpdatePersonPhoto(person, "") },
+                                        onClick = { showRemovePhotoConfirm = true },
                                         label = { Text("Remove Photo") },
                                         leadingIcon = {
                                             Icon(Icons.Filled.DeleteOutline, contentDescription = "Remove Photo", modifier = Modifier.size(16.dp))
@@ -709,7 +712,7 @@ fun PersonProfileScreen(
                                                         )
                                                     }
                                                     IconButton(
-                                                        onClick = { onDeleteCustomCallingName(entry.id) },
+                                                        onClick = { pendingDeleteCloseOne = entry },
                                                         modifier = Modifier.testTag("delete_close_one_${entry.id}")
                                                     ) {
                                                         Icon(
@@ -1078,7 +1081,10 @@ fun PersonProfileScreen(
                                                     tint = MaterialTheme.colorScheme.primary
                                                 )
                                             }
-                                            IconButton(onClick = { onDeleteRelationship(rel.id) }) {
+                                            IconButton(
+                                                onClick = { pendingDeleteRelationship = rel to otherName },
+                                                modifier = Modifier.testTag("profile_delete_relation_${rel.id}")
+                                            ) {
                                                 Icon(Icons.Filled.DeleteOutline, contentDescription = "Remove link", tint = MaterialTheme.colorScheme.error)
                                             }
                                         }
@@ -1483,6 +1489,39 @@ fun PersonProfileScreen(
                     }
                 ) { Text("Cancel") }
             }
+        )
+    }
+
+    if (showRemovePhotoConfirm) {
+        com.example.ui.components.ConfirmDeleteDialog(
+            title = "Remove Profile Photo?",
+            message = "Remove the profile photo for $personDisplayName?",
+            confirmLabel = "Remove Photo",
+            confirmTestTag = "confirm_remove_photo_button",
+            onConfirm = { onUpdatePersonPhoto(person, "") },
+            onDismiss = { showRemovePhotoConfirm = false }
+        )
+    }
+
+    pendingDeleteCloseOne?.let { entry ->
+        com.example.ui.components.ConfirmDeleteDialog(
+            title = "Remove Close One?",
+            message = "Remove ${entry.relativeName} (${entry.relationType}) from close ones?",
+            confirmLabel = "Remove",
+            confirmTestTag = "confirm_delete_close_one_button",
+            onConfirm = { onDeleteCustomCallingName(entry.id) },
+            onDismiss = { pendingDeleteCloseOne = null }
+        )
+    }
+
+    pendingDeleteRelationship?.let { (rel, otherName) ->
+        com.example.ui.components.ConfirmDeleteDialog(
+            title = "Remove Connection Link?",
+            message = "Remove the direct relationship link between $personDisplayName and $otherName?",
+            confirmLabel = "Remove Link",
+            confirmTestTag = "confirm_delete_relation_button",
+            onConfirm = { onDeleteRelationship(rel.id) },
+            onDismiss = { pendingDeleteRelationship = null }
         )
     }
 }

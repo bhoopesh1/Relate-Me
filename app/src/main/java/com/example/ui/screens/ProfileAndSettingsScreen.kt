@@ -180,6 +180,8 @@ fun ProfileAndSettingsScreen(
     var editingNonBioStyle by remember { mutableStateOf(false) }
     var showTemplateEditorDialog by remember { mutableStateOf(false) }
     var editingTemplate by remember { mutableStateOf<CustomRelationTemplate?>(null) }
+    var pendingDeleteSpace by remember { mutableStateOf<com.example.domain.model.FamilySpace?>(null) }
+    var pendingDeleteTemplate by remember { mutableStateOf<CustomRelationTemplate?>(null) }
 
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         LazyColumn(
@@ -372,7 +374,7 @@ fun ProfileAndSettingsScreen(
                                     }
                                     if (isAlt) {
                                         IconButton(
-                                            onClick = { onDeleteAlternateSpace(sp.id) },
+                                            onClick = { pendingDeleteSpace = sp },
                                             modifier = Modifier.testTag("settings_delete_space_${sp.id}")
                                         ) {
                                             Icon(
@@ -1041,7 +1043,7 @@ fun ProfileAndSettingsScreen(
                                             Icon(Icons.Filled.Edit, contentDescription = "Edit ${tpl.templateName}", tint = MaterialTheme.colorScheme.primary)
                                         }
                                         IconButton(
-                                            onClick = { onDeleteCustomTemplate(tpl.id) },
+                                            onClick = { pendingDeleteTemplate = tpl },
                                             modifier = Modifier.testTag("settings_delete_template_${tpl.id}")
                                         ) {
                                             Icon(Icons.Filled.DeleteOutline, contentDescription = "Delete ${tpl.templateName}", tint = MaterialTheme.colorScheme.error)
@@ -1515,6 +1517,28 @@ fun ProfileAndSettingsScreen(
             dismissButton = {
                 TextButton(onClick = { showTemplateEditorDialog = false }) { Text("Cancel") }
             }
+        )
+    }
+
+    pendingDeleteSpace?.let { sp ->
+        com.example.ui.components.ConfirmDeleteDialog(
+            title = "Delete \"${sp.spaceName}\"?",
+            message = "This removes this alternate space and its people, blocks, and custom links. Your primary family space stays safe.",
+            confirmLabel = "Delete Space",
+            confirmTestTag = "confirm_settings_delete_space_button",
+            onConfirm = { onDeleteAlternateSpace(sp.id) },
+            onDismiss = { pendingDeleteSpace = null }
+        )
+    }
+
+    pendingDeleteTemplate?.let { tpl ->
+        com.example.ui.components.ConfirmDeleteDialog(
+            title = "Delete \"${tpl.templateName}\"?",
+            message = "This removes this custom connection form template from your presets. Existing links already on the tree are kept.",
+            confirmLabel = "Delete Form",
+            confirmTestTag = "confirm_settings_delete_template_button",
+            onConfirm = { onDeleteCustomTemplate(tpl.id) },
+            onDismiss = { pendingDeleteTemplate = null }
         )
     }
 }

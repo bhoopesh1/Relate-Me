@@ -234,6 +234,7 @@ fun FamilyTreesScreen(
     var showLinkExistingDialog by remember { mutableStateOf(false) }
     var showShareDialog by remember { mutableStateOf(false) }
     var showOtherFamiliesDialog by remember { mutableStateOf(false) }
+    var pendingDeleteTree by remember { mutableStateOf<FamilyTree?>(null) }
     var highlightedPersonId by remember(data.referencePerson?.id) { mutableStateOf(data.referencePerson?.id) }
 
     var isControlsExpanded by rememberSaveable { mutableStateOf(false) }
@@ -1077,10 +1078,10 @@ fun FamilyTreesScreen(
                     if (data.trees.size > 1) {
                         TextButton(
                             onClick = {
-                                onDeleteTree(activeTree.id)
+                                pendingDeleteTree = activeTree
                                 showTreeActionsDialog = false
                             },
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier.fillMaxWidth().testTag("delete_tree_action_button")
                         ) {
                             Icon(Icons.Filled.DeleteOutline, contentDescription = null, tint = MaterialTheme.colorScheme.error)
                             Spacer(Modifier.width(8.dp))
@@ -1316,6 +1317,17 @@ fun FamilyTreesScreen(
                 }) { Text("Create Invite") }
             },
             dismissButton = { TextButton(onClick = { showShareDialog = false }) { Text("Cancel") } }
+        )
+    }
+
+    pendingDeleteTree?.let { tree ->
+        com.example.ui.components.ConfirmDeleteDialog(
+            title = "Delete \"${tree.treeName}\"?",
+            message = "This removes this tree view and its branch memberships. People profiles stay safely in your family space.",
+            confirmLabel = "Delete Tree",
+            confirmTestTag = "confirm_delete_tree_button",
+            onConfirm = { onDeleteTree(tree.id) },
+            onDismiss = { pendingDeleteTree = null }
         )
     }
 }

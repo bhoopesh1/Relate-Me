@@ -114,17 +114,31 @@ class LendingTrackerHelperTest {
     }
 
     @Test
-    fun `searchPersons matches fullName, nickname, city, and district`() {
+    fun `searchPersons matches fullName, nickname, city, and district and hides all when requireQuery is true`() {
         val p1 = Person(id = "p1", fullName = "Senthil Nathan", district = "Thanjavur")
         val p2 = Person(id = "p2", fullName = "Anitha Raj", nickname = "Ani", city = "Salem")
         val p3 = Person(id = "p3", fullName = "Karthik", occupation = "Electrician")
-        val persons = listOf(p1, p2, p3)
+        val p4 = Person(id = "p4", fullName = "Chandru")
+        val p5 = Person(id = "p5", fullName = "Prakash Cholan")
+        val p6 = Person(id = "p6", fullName = "Meenakshi", nickname = "Meena")
+        val persons = listOf(p1, p2, p3, p4, p5, p6)
 
         assertEquals(listOf("p1"), LendingTrackerHelper.searchPersons(persons, "thanjavur").map { it.id })
         assertEquals(listOf("p2"), LendingTrackerHelper.searchPersons(persons, "ani").map { it.id })
         assertEquals(listOf("p2"), LendingTrackerHelper.searchPersons(persons, "salem").map { it.id })
         assertEquals(listOf("p3"), LendingTrackerHelper.searchPersons(persons, "electric").map { it.id })
-        assertEquals(listOf("p2", "p3", "p1"), LendingTrackerHelper.searchPersons(persons, "").map { it.id })
+        assertEquals(emptyList<String>(), LendingTrackerHelper.searchPersons(persons, "", requireQuery = true).map { it.id })
+        assertEquals(emptyList<String>(), LendingTrackerHelper.searchPersons(persons, "   ", requireQuery = true).map { it.id })
+
+        // Letter-by-letter prefix ("c" / "ch"): startsWith ("Chandru") ranks before second-word prefix ("Prakash Cholan")
+        assertEquals(
+            listOf("p4", "p5"),
+            LendingTrackerHelper.searchPersons(persons, "ch", requireQuery = true).map { it.id }
+        )
+        assertEquals(
+            listOf("p4"),
+            LendingTrackerHelper.searchPersons(persons, "cha", requireQuery = true).map { it.id }
+        )
     }
 
     @Test

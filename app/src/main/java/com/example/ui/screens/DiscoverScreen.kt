@@ -48,8 +48,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -182,7 +185,8 @@ fun DiscoverScreen(
         connectedPersonsForSearch.map { it.id }.toSet()
     }
 
-    val searchIndexByPersonId = remember(
+    val searchIndexByPersonId by produceState(
+        initialValue = emptyMap(),
         data.persons,
         data.trees,
         data.callingNames,
@@ -194,18 +198,20 @@ fun DiscoverScreen(
         data.referencePerson?.id,
         legacyScopeOwnerId
     ) {
-        CallingNameResolver.buildSearchIndex(
-            persons = data.persons,
-            trees = data.trees,
-            customNames = data.callingNames,
-            relationsByPersonId = data.relationsByPersonId,
-            callingNamesByPersonId = data.callingNamesByPersonId,
-            activeLanguages = activeLanguages,
-            regionCode = regionCode,
-            displayNameByPersonId = data.displayNameByPersonId,
-            referencePersonId = data.referencePerson?.id,
-            legacyPersonScopeOwnerId = legacyScopeOwnerId
-        )
+        value = withContext(Dispatchers.Default) {
+            CallingNameResolver.buildSearchIndex(
+                persons = data.persons,
+                trees = data.trees,
+                customNames = data.callingNames,
+                relationsByPersonId = data.relationsByPersonId,
+                callingNamesByPersonId = data.callingNamesByPersonId,
+                activeLanguages = activeLanguages,
+                regionCode = regionCode,
+                displayNameByPersonId = data.displayNameByPersonId,
+                referencePersonId = data.referencePerson?.id,
+                legacyPersonScopeOwnerId = legacyScopeOwnerId
+            )
+        }
     }
 
     val branchNamesByPersonId = remember(data.trees) {
@@ -220,11 +226,33 @@ fun DiscoverScreen(
         }
     }
 
-    val allSearchResults = remember(searchQuery, data.persons, searchIndexByPersonId) {
+    val allSearchResults = remember(searchQuery, data.persons, searchIndexByPersonId, data.displayNameByPersonId) {
         val q = searchQuery.trim().lowercase()
-        val matched = if (q.isEmpty()) data.persons
-        else data.persons.filter { p -> searchIndexByPersonId[p.id]?.contains(q) == true }
-        CoupleGroupingHelper.sortSiblingsByBirthOrder(matched)
+        if (q.isEmpty()) {
+            emptyList()
+        } else {
+            val matched = data.persons.filter { p ->
+                val idxText = searchIndexByPersonId[p.id]
+                if (idxText != null) {
+                    idxText.contains(q)
+                } else {
+                    p.fullName.lowercase().contains(q) ||
+                        p.nickname.lowercase().contains(q) ||
+                        p.city.lowercase().contains(q) ||
+                        p.district.lowercase().contains(q)
+                }
+            }
+            val ordered = CoupleGroupingHelper.sortSiblingsByBirthOrder(matched)
+            ordered.sortedBy { p ->
+                val dispLow = PersonNameDisambiguator.displayName(p, data.displayNameByPersonId).lowercase()
+                val fullLow = p.fullName.lowercase()
+                when {
+                    dispLow.startsWith(q) || fullLow.startsWith(q) -> 0
+                    dispLow.contains(q) || fullLow.contains(q) -> 1
+                    else -> 2
+                }
+            }
+        }
     }
 
     val connectedSearchResults = remember(allSearchResults, connectedPersonIdsForSearch) {

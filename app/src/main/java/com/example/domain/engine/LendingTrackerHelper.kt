@@ -102,25 +102,37 @@ object LendingTrackerHelper {
         persons: List<Person>,
         query: String,
         displayNameByPersonId: Map<String, String> = emptyMap(),
+        requireQuery: Boolean = false,
     ): List<Person> {
         val clean = query.trim().lowercase()
-        val filtered = if (clean.isEmpty()) {
-            persons
-        } else {
-            persons.filter { p ->
-                val disp = PersonNameDisambiguator.displayName(p, displayNameByPersonId)
-                p.fullName.lowercase().contains(clean) ||
-                    disp.lowercase().contains(clean) ||
-                    p.nickname.lowercase().contains(clean) ||
-                    p.city.lowercase().contains(clean) ||
-                    p.district.lowercase().contains(clean) ||
-                    p.state.lowercase().contains(clean) ||
-                    p.occupation.lowercase().contains(clean)
+        if (clean.isEmpty()) {
+            if (requireQuery) return emptyList()
+            return persons.sortedBy {
+                PersonNameDisambiguator.displayName(it, displayNameByPersonId).lowercase()
             }
         }
-        return filtered.sortedBy {
-            PersonNameDisambiguator.displayName(it, displayNameByPersonId).lowercase()
-        }
+        data class RankedPerson(val person: Person, val tier: Int, val sortKey: String)
+        return persons.mapNotNull { p ->
+            val disp = PersonNameDisambiguator.displayName(p, displayNameByPersonId)
+            val dispLow = disp.lowercase()
+            val fullLow = p.fullName.lowercase()
+            val nickLow = p.nickname.lowercase()
+
+            val tier = when {
+                dispLow.startsWith(clean) || fullLow.startsWith(clean) -> 0
+                nickLow.startsWith(clean) ||
+                    dispLow.split(' ', '.', '-', '_').any { it.startsWith(clean) } ||
+                    fullLow.split(' ', '.', '-', '_').any { it.startsWith(clean) } -> 1
+                dispLow.contains(clean) || fullLow.contains(clean) || nickLow.contains(clean) -> 2
+                p.city.lowercase().contains(clean) ||
+                    p.district.lowercase().contains(clean) ||
+                    p.state.lowercase().contains(clean) ||
+                    p.occupation.lowercase().contains(clean) -> 3
+                else -> -1
+            }
+            if (tier >= 0) RankedPerson(p, tier, dispLow) else null
+        }.sortedWith(compareBy<RankedPerson>({ it.tier }, { it.sortKey }))
+            .map { it.person }
     }
 
     fun resolvePersonName(
@@ -173,25 +185,13 @@ object LendingTrackerHelper {
             )
         }
 
-        val targetCal = Calendar.getInstance().apply {
-            set(Calendar.YEAR, y)
-            set(Calendar.MONTH, (m - 1).coerceIn(0, 11))
-            set(Calendar.DAY_OF_MONTH, d.coerceIn(1, 31))
-            set(Calendar.HOUR_OF_DAY, 0)
-            set(Calendar.MINUTE, 0)
-            set(Calendar.SECOND, 0)
-            set(Calendar.MILLISECOND, 0)
-        }
-        val refCal = Calendar.getInstance().apply {
-            set(Calendar.YEAR, referenceDateYmd.first)
-            set(Calendar.MONTH, (referenceDateYmd.second - 1).coerceIn(0, 11))
-            set(Calendar.DAY_OF_MONTH, referenceDateYmd.third.coerceIn(1, 31))
-            set(Calendar.HOUR_OF_DAY, 0)
-            set(Calendar.MINUTE, 0)
-            set(Calendar.SECOND, 0)
-            set(Calendar.MILLISECOND, 0)
-        }
-        val diffDays = TimeUnit.MILLISECONDS.toDays(targetCal.timeInMillis - refCal.timeInMillis).toInt()
+        val targetDay = epochDays(y, m.coerceIn(1, 12), d.coerceIn(1, 31))
+        val refDay = epochDays(
+            referenceDateYmd.first,
+            referenceDateYmd.second.coerceIn(1, 12),
+            referenceDateYmd.third.coerceIn(1, 31)
+        )
+        val diffDays = (targetDay - refDay).toInt()
         return when {
             diffDays < 0 -> ReturnScheduleBadge(
                 label = "Overdue ${-diffDays}d",
@@ -229,6 +229,15 @@ object LendingTrackerHelper {
                 dayDelta = diffDays
             )
         }
+    }
+
+    private fun epochDays(year: Int, month: Int, day: Int): Long {
+        val y = if (month <= 2) year - 1 else year
+        val era = (if (y >= 0) y else y - 399) / 400
+        val yoe = y - era * 400
+        val doy = (153 * (month + (if (month > 2) -3 else 9)) + 2) / 5 + day - 1
+        val doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+        return era * 146097L + doe - 719468L
     }
 
     fun todayIso(): String {

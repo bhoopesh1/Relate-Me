@@ -84,6 +84,7 @@ import com.example.domain.engine.MilestoneFilter
 import com.example.domain.engine.PersonNameDisambiguator
 import com.example.domain.model.EventType
 import com.example.domain.model.Gender
+import com.example.domain.model.LendingDirection
 import com.example.domain.model.LendingRecord
 import com.example.domain.model.MemoryType
 import com.example.domain.model.Person
@@ -158,17 +159,22 @@ fun EventsAndMemoriesScreen(
             dateFormat = dateFormat
         )
     }
-    val lendingFilterCounts = remember(data.lendingRecords, personMap, data.displayNameByPersonId, dateFormat) {
-        LendingFilter.entries.associateWith { filter ->
-            LendingTrackerHelper.filterRecords(
-                records = data.lendingRecords,
-                filter = filter,
-                query = "",
-                personMap = personMap,
-                displayNameByPersonId = data.displayNameByPersonId,
-                dateFormat = dateFormat
-            ).size
+    val lendingFilterCounts = remember(data.lendingRecords) {
+        var active = 0
+        var lent = 0
+        var borrowed = 0
+        var returned = 0
+        data.lendingRecords.forEach { rec ->
+            if (rec.returned) returned++ else active++
+            if (rec.directionEnum == LendingDirection.LENT) lent++ else borrowed++
         }
+        mapOf(
+            LendingFilter.ALL to data.lendingRecords.size,
+            LendingFilter.ACTIVE to active,
+            LendingFilter.LENT to lent,
+            LendingFilter.BORROWED to borrowed,
+            LendingFilter.RETURNED to returned
+        )
     }
 
     val allMilestones = remember(data.persons, data.relationships, data.events, data.displayNameByPersonId, dateFormat) {
@@ -184,9 +190,26 @@ fun EventsAndMemoriesScreen(
         MilestoneEventsHelper.filterMilestones(allMilestones, selectedMilestoneFilter)
     }
     val filterCounts = remember(allMilestones) {
-        MilestoneFilter.entries.associateWith { filter ->
-            MilestoneEventsHelper.filterMilestones(allMilestones, filter).size
+        var birthdays = 0
+        var anniversaries = 0
+        var remembrance = 0
+        var scheduled = 0
+        allMilestones.forEach { m ->
+            when (m.eventType) {
+                EventType.BIRTHDAY -> birthdays++
+                EventType.WEDDING_ANNIVERSARY -> anniversaries++
+                EventType.DEATH_ANNIVERSARY -> remembrance++
+                EventType.FAMILY_FUNCTION, EventType.CUSTOM -> Unit
+            }
+            if (!m.isAutoDerived) scheduled++
         }
+        mapOf(
+            MilestoneFilter.ALL to allMilestones.size,
+            MilestoneFilter.BIRTHDAYS to birthdays,
+            MilestoneFilter.ANNIVERSARIES to anniversaries,
+            MilestoneFilter.REMEMBRANCE to remembrance,
+            MilestoneFilter.SCHEDULED to scheduled
+        )
     }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(

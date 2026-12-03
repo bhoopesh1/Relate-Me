@@ -1,6 +1,7 @@
 package com.example.ui.navigation
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -261,9 +262,14 @@ fun RelateYouAppShell(
                             }
 
                             val tabStateHolder = rememberSaveableStateHolder()
-                            Box(modifier = Modifier.weight(1f).fillMaxSize()) {
-                                tabStateHolder.SaveableStateProvider(currentTab.route) {
-                                when (currentTab) {
+                            Crossfade(
+                                targetState = currentTab,
+                                animationSpec = tween(140),
+                                label = "main_tab_crossfade",
+                                modifier = Modifier.weight(1f).fillMaxSize()
+                            ) { activeTab ->
+                                tabStateHolder.SaveableStateProvider(activeTab.route) {
+                                    when (activeTab) {
                                     MainTab.HOME -> HomeDashboardScreen(
                                         data = data,
                                         primaryLang = prefs.primaryLanguage,
@@ -430,14 +436,14 @@ fun RelateYouAppShell(
                                         onSwitchSpace = viewModel::switchSpace,
                                         onDeleteAlternateSpace = viewModel::deleteAlternateSpace
                                     )
-                                }
+                                    }
                                 }
                             }
                         }
                     }
                 }
             }
-            }
+        }
 
             // Modals accessible from anywhere in the app
             if (showCreateTree) {

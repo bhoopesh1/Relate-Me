@@ -1,5 +1,8 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -11,6 +14,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -226,12 +230,16 @@ fun LazyListScope.lendingMemoriesSectionItems(
         items(filteredRecords, key = { it.id }) { record ->
             val dir = record.directionEnum
             val linkedPerson = personMap[record.personId]
-            val personDisplay = LendingTrackerHelper.resolvePersonName(
-                record = record,
-                personMap = personMap,
-                displayNameByPersonId = data.displayNameByPersonId
-            )
-            val badge = LendingTrackerHelper.computeReturnBadge(record)
+            val personDisplay = remember(record.personId, record.personNameSnapshot, linkedPerson, data.displayNameByPersonId) {
+                LendingTrackerHelper.resolvePersonName(
+                    record = record,
+                    personMap = personMap,
+                    displayNameByPersonId = data.displayNameByPersonId
+                )
+            }
+            val badge = remember(record.id, record.returnDate, record.returned) {
+                LendingTrackerHelper.computeReturnBadge(record)
+            }
             val (badgeBg, iconTint, iconVector) = if (dir == LendingDirection.LENT) {
                 Triple(WarmGoldSoft, WarmGold, Icons.AutoMirrored.Filled.CallMade)
             } else {
@@ -530,9 +538,6 @@ fun AddOrEditLendingDialog(
     var showAddNewPersonPanel by remember(editingRecord?.id, startWithAddPersonExpanded) {
         mutableStateOf(startWithAddPersonExpanded)
     }
-    var showPersonPickerList by remember(editingRecord?.id, startWithAddPersonExpanded) {
-        mutableStateOf(editingRecord == null && !startWithAddPersonExpanded)
-    }
 
     // Inline quick-add person state
     var newFullName by remember(initialPersonQuery) { mutableStateOf(initialPersonQuery) }
@@ -541,13 +546,23 @@ fun AddOrEditLendingDialog(
     var newCity by remember { mutableStateOf("") }
     var newRelationTag by remember { mutableStateOf("Friend") }
 
-    val matchingPersons = remember(data.persons, personSearchQuery, data.displayNameByPersonId) {
+    val matchingCandidates = remember(data.persons, personSearchQuery, data.displayNameByPersonId) {
         LendingTrackerHelper.searchPersons(
             persons = data.persons,
             query = personSearchQuery,
-            displayNameByPersonId = data.displayNameByPersonId
-        )
+            displayNameByPersonId = data.displayNameByPersonId,
+            requireQuery = true
+        ).map { p ->
+            val label = PersonNameDisambiguator.displayName(p, data.displayNameByPersonId)
+            val sub = listOfNotNull(
+                p.nickname.takeIf { it.isNotBlank() },
+                p.city.takeIf { it.isNotBlank() },
+                p.district.takeIf { it.isNotBlank() && !it.equals(p.city, ignoreCase = true) }
+            ).joinToString(" • ")
+            Triple(p, label, sub)
+        }
     }
+    val visibleCandidates = remember(matchingCandidates) { matchingCandidates.take(25) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -564,7 +579,8 @@ fun AddOrEditLendingDialog(
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(440.dp),
+                    .heightIn(min = 240.dp, max = 460.dp)
+                    .animateContentSize(animationSpec = spring(stiffness = Spring.StiffnessMediumLow)),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 item {
@@ -734,9 +750,12 @@ fun AddOrEditLendingDialog(
                                             modifier = Modifier.weight(1f)
                                         )
                                         TextButton(
-                                            onClick = { showPersonPickerList = !showPersonPickerList }
+                                            onClick = {
+                                                selectedPersonId = ""
+                                                selectedPersonName = ""
+                                            }
                                         ) {
-                                            Text(if (showPersonPickerList) "Hide List" else "Change")
+                                            Text("Change")
                                         }
                                     }
                                 }
@@ -817,7 +836,6 @@ fun AddOrEditLendingDialog(
                                             newNickname = ""
                                             newCity = ""
                                             showAddNewPersonPanel = false
-                                            showPersonPickerList = false
                                         }
                                     },
                                     modifier = Modifier
@@ -831,12 +849,9 @@ fun AddOrEditLendingDialog(
                             } else {
                                 OutlinedTextField(
                                     value = personSearchQuery,
-                                    onValueChange = {
-                                        personSearchQuery = it
-                                        showPersonPickerList = true
-                                    },
+                                    onValueChange = { personSearchQuery = it },
                                     label = { Text("Search Existing Person") },
-                                    placeholder = { Text("Type name, nickname, or city...") },
+                                    placeholder = { Text("Start typing a name, nickname, or city...") },
                                     leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                                     trailingIcon = {
                                         if (personSearchQuery.isNotBlank()) {
@@ -851,14 +866,26 @@ fun AddOrEditLendingDialog(
                                         .fillMaxWidth()
                                         .testTag("lending_dialog_person_search")
                                 )
+                                if (personSearchQuery.isBlank() && activeLabel.isBlank()) {
+                                    Text(
+                                        text = if (data.persons.isEmpty()) {
+                                            "No people yet. Tap Add New Person above."
+                                        } else {
+                                            "Type a letter above to compare and show matching names."
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.testTag("lending_person_type_hint")
+                                    )
+                                }
                             }
                         }
                     }
                 }
 
-                if (!showAddNewPersonPanel && (showPersonPickerList || personSearchQuery.isNotBlank() || selectedPersonId.isBlank())) {
-                    if (matchingPersons.isEmpty()) {
-                        item {
+                if (!showAddNewPersonPanel && personSearchQuery.isNotBlank()) {
+                    if (visibleCandidates.isEmpty()) {
+                        item(key = "lending_person_no_match") {
                             Surface(
                                 color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f),
                                 shape = RoundedCornerShape(10.dp),
@@ -872,17 +899,13 @@ fun AddOrEditLendingDialog(
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
                                     Text(
-                                        text = if (personSearchQuery.isBlank()) {
-                                            "No people yet. Add a new person above."
-                                        } else {
-                                            "No match for \"$personSearchQuery\""
-                                        },
+                                        text = "No match for \"$personSearchQuery\"",
                                         style = MaterialTheme.typography.bodySmall,
                                         modifier = Modifier.weight(1f)
                                     )
                                     TextButton(
                                         onClick = {
-                                            newFullName = personSearchQuery
+                                            newFullName = personSearchQuery.trim()
                                             showAddNewPersonPanel = true
                                         }
                                     ) {
@@ -892,9 +915,8 @@ fun AddOrEditLendingDialog(
                             }
                         }
                     } else {
-                        items(matchingPersons, key = { "pick_${it.id}" }) { person ->
+                        items(visibleCandidates, key = { "pick_${it.first.id}" }) { (person, label, sub) ->
                             val isSelected = person.id == selectedPersonId
-                            val label = PersonNameDisambiguator.displayName(person, data.displayNameByPersonId)
                             Surface(
                                 color = if (isSelected) {
                                     MaterialTheme.colorScheme.primaryContainer
@@ -911,7 +933,7 @@ fun AddOrEditLendingDialog(
                                     .clickable {
                                         selectedPersonId = person.id
                                         selectedPersonName = label
-                                        showPersonPickerList = false
+                                        personSearchQuery = ""
                                     }
                                     .testTag("lending_pick_person_${person.id}")
                             ) {
@@ -926,10 +948,6 @@ fun AddOrEditLendingDialog(
                                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                                         modifier = Modifier.weight(1f)
                                     )
-                                    val sub = listOfNotNull(
-                                        person.nickname.takeIf { it.isNotBlank() },
-                                        person.city.takeIf { it.isNotBlank() }
-                                    ).joinToString(" • ")
                                     if (sub.isNotBlank()) {
                                         Text(
                                             text = sub,
@@ -938,6 +956,16 @@ fun AddOrEditLendingDialog(
                                         )
                                     }
                                 }
+                            }
+                        }
+                        if (matchingCandidates.size > visibleCandidates.size) {
+                            item(key = "lending_person_more_hint") {
+                                Text(
+                                    text = "Showing top ${visibleCandidates.size} of ${matchingCandidates.size} matches — keep typing to narrow",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 4.dp)
+                                )
                             }
                         }
                     }

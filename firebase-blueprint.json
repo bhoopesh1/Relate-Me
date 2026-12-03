@@ -75,6 +75,8 @@
         "living": { "type": "boolean" },
         "photoUri": { "type": "string" },
         "country": { "type": "string" },
+        "state": { "type": "string" },
+        "district": { "type": "string" },
         "city": { "type": "string" },
         "occupation": { "type": "string" },
         "languagesSpoken": { "type": "array" },
@@ -214,6 +216,29 @@
       },
       "required": ["spaceId", "ownerId", "memberUids", "title", "memoryType", "linkedPersonIds", "createdAt", "updatedAt"]
     },
+    "LendingRecord": {
+      "title": "LendingRecord",
+      "description": "Record of lent (given) or borrowed (taken) items linked to a person with given/taken and returning dates.",
+      "type": "object",
+      "properties": {
+        "spaceId": { "type": "string" },
+        "ownerId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "personId": { "type": "string" },
+        "personNameSnapshot": { "type": "string" },
+        "direction": { "type": "string", "enum": ["LENT", "BORROWED"] },
+        "itemName": { "type": "string" },
+        "notes": { "type": "string" },
+        "givenOrTakenDate": { "type": "string" },
+        "returnDate": { "type": "string" },
+        "returned": { "type": "boolean" },
+        "version": { "type": "integer" },
+        "updatedBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["spaceId", "ownerId", "memberUids", "direction", "itemName", "returned", "version", "updatedBy", "createdAt", "updatedAt"]
+    },
     "Invitation": {
       "title": "Invitation",
       "description": "Hashed expiring invitation record for sharing a tree.",
@@ -273,6 +298,10 @@
     "/spaces/{spaceId}/memories/{memoryId}": {
       "schema": { "$ref": "#/entities/FamilyMemory" },
       "description": "Family memories, traditions, and photos."
+    },
+    "/spaces/{spaceId}/lendingItems/{lendingId}": {
+      "schema": { "$ref": "#/entities/LendingRecord" },
+      "description": "Lent and borrowed items ordered by return date."
     },
     "/invitations/{inviteId}": {
       "schema": { "$ref": "#/entities/Invitation" },

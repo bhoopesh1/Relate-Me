@@ -95,17 +95,18 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
@@ -179,8 +180,9 @@ import com.example.ui.theme.SageTeal
 import com.example.ui.theme.VioletPlum
 import com.example.ui.theme.WarmGold
 import com.example.ui.viewmodel.WorkspaceData
-import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.roundToInt
@@ -474,7 +476,12 @@ fun FamilyTreesScreen(
                     }) ?: data.referencePerson?.id?.takeIf { it in visibleIdSet }
                         ?: visiblePersons.firstOrNull()?.id
                 }
-                val graphRelationsByPersonId = remember(
+                val graphRelationsByPersonId by produceState(
+                    initialValue = if (graphRootId == null || graphRootId == data.referencePerson?.id) {
+                        data.relationsByPersonId
+                    } else {
+                        emptyMap()
+                    },
                     graphRootId,
                     data.referencePerson?.id,
                     data.relationsByPersonId,
@@ -484,8 +491,10 @@ fun FamilyTreesScreen(
                     data.relationships
                 ) {
                     if (graphRootId == null || graphRootId == data.referencePerson?.id) {
-                        data.relationsByPersonId
-                    } else {
+                        value = data.relationsByPersonId
+                        return@produceState
+                    }
+                    value = withContext(Dispatchers.Default) {
                         val batch = RelationshipGraphEngine.findAllRelationshipsBatch(
                             fromPersonId = graphRootId,
                             targetPersonIds = visibleIdSet,
@@ -513,6 +522,8 @@ fun FamilyTreesScreen(
                     relationsByPersonId = graphRelationsByPersonId,
                     displayNameByPersonId = data.displayNameByPersonId,
                     visualMode = visualMode,
+                    treeViewMode = treeViewMode,
+                    onTreeViewModeChange = onTreeViewModeChange,
                     onNodeClick = { person ->
                         highlightedPersonId = person.id
                         onOpenPerson(person.id)
@@ -667,44 +678,96 @@ fun FamilyTreesScreen(
                                     )
                                 }
                                 if (treeSearch.isNotBlank()) {
-                                    val memberSearchPool = if (includeUnconnectedInTreeSearch || treeConnectivityScope.connectedPersonIds.isEmpty()) {
-                                        data.persons
-                                    } else {
-                                        data.persons.filter { it.id in treeConnectivityScope.connectedPersonIds }
+                                    val memberSearchPool = remember(includeUnconnectedInTreeSearch, data.persons, treeConnectivityScope.connectedPersonIds) {
+                                        if (includeUnconnectedInTreeSearch || treeConnectivityScope.connectedPersonIds.isEmpty()) {
+                                            data.persons
+                                        } else {
+                                            data.persons.filter { it.id in treeConnectivityScope.connectedPersonIds }
+                                        }
                                     }
                                     val memberMatches = remember(treeSearch, memberSearchPool, data.displayNameByPersonId) {
                                         val q = treeSearch.trim()
-                                        memberSearchPool.filter { p ->
-                                            p.fullName.contains(q, ignoreCase = true) ||
-                                                data.displayNameByPersonId[p.id]?.contains(q, ignoreCase = true) == true ||
-                                                p.nickname.contains(q, ignoreCase = true) ||
-                                                p.city.contains(q, ignoreCase = true) ||
-                                                p.district.contains(q, ignoreCase = true) ||
-                                                p.state.contains(q, ignoreCase = true) ||
-                                                p.country.contains(q, ignoreCase = true)
-                                        }.take(12)
+                                        CoupleGroupingHelper.sortSiblingsByBirthOrder(
+                                            memberSearchPool.filter { p ->
+                                                p.fullName.contains(q, ignoreCase = true) ||
+                                                    data.displayNameByPersonId[p.id]?.contains(q, ignoreCase = true) == true ||
+                                                    p.nickname.contains(q, ignoreCase = true) ||
+                                                    p.city.contains(q, ignoreCase = true) ||
+                                                    p.district.contains(q, ignoreCase = true) ||
+                                                    p.state.contains(q, ignoreCase = true) ||
+                                                    p.country.contains(q, ignoreCase = true)
+                                            }
+                                        ).take(12)
                                     }
-                                    if (memberMatches.isNotEmpty()) {
-                                        LazyRow(
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                            modifier = Modifier.testTag("trees_member_search_results")
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                        shape = RoundedCornerShape(12.dp),
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("trees_search_results_panel")
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(8.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
                                         ) {
-                                            items(memberMatches, key = { "tree_member_${it.id}" }) { member ->
-                                                val display = PersonNameDisambiguator.displayName(member, data.displayNameByPersonId)
-                                                FilterChip(
-                                                    selected = member.id == highlightedPersonId,
-                                                    onClick = {
-                                                        val targetTree = data.activeTree?.takeIf { member.id in it.personIds }
-                                                            ?: filteredTrees.firstOrNull { member.id in it.personIds }
-                                                            ?: allSearchMatchingTrees.firstOrNull { member.id in it.personIds }
-                                                        if (targetTree != null && targetTree.id != data.activeTree?.id) {
-                                                            onSwitchTree(targetTree.id)
-                                                        }
-                                                        highlightedPersonId = member.id
-                                                        isControlsExpanded = false
-                                                    },
-                                                    label = { Text(display, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                                            Text(
+                                                text = "Results (${memberMatches.size} members • ${filteredTrees.size} trees)",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                            if (memberMatches.isEmpty() && filteredTrees.isEmpty()) {
+                                                Text(
+                                                    text = "No connected trees or members matched \"$treeSearch\".",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                                 )
+                                            } else {
+                                                if (memberMatches.isNotEmpty()) {
+                                                    LazyRow(
+                                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                        modifier = Modifier.testTag("trees_member_search_results")
+                                                    ) {
+                                                        items(memberMatches, key = { "tree_member_${it.id}" }) { member ->
+                                                            val display = PersonNameDisambiguator.displayName(member, data.displayNameByPersonId)
+                                                            FilterChip(
+                                                                selected = member.id == highlightedPersonId,
+                                                                onClick = {
+                                                                    val targetTree = data.activeTree?.takeIf { member.id in it.personIds }
+                                                                        ?: filteredTrees.firstOrNull { member.id in it.personIds }
+                                                                        ?: allSearchMatchingTrees.firstOrNull { member.id in it.personIds }
+                                                                    if (targetTree != null && targetTree.id != data.activeTree?.id) {
+                                                                        onSwitchTree(targetTree.id)
+                                                                    }
+                                                                    highlightedPersonId = member.id
+                                                                    isControlsExpanded = false
+                                                                },
+                                                                label = { Text(display, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                                if (filteredTrees.isNotEmpty()) {
+                                                    LazyRow(
+                                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                        modifier = Modifier.testTag("trees_branch_search_results")
+                                                    ) {
+                                                        items(filteredTrees, key = { "search_tree_${it.id}" }) { tree ->
+                                                            FilterChip(
+                                                                selected = tree.id == data.activeTree?.id,
+                                                                onClick = { onSwitchTree(tree.id) },
+                                                                label = {
+                                                                    Text(
+                                                                        text = if (tree.archived) "${tree.treeName} (Archived)" else "${tree.treeName} (${tree.personIds.size})",
+                                                                        maxLines = 1,
+                                                                        overflow = TextOverflow.Ellipsis
+                                                                    )
+                                                                }
+                                                            )
+                                                        }
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -740,8 +803,8 @@ fun FamilyTreesScreen(
                                 data.trees.any { it.id != primaryTree?.id }
                             val activeOtherTree = data.activeTree?.takeIf { it.id != primaryTree?.id }
 
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                if (treeSearch.isBlank()) {
+                            if (treeSearch.isBlank()) {
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     if (primaryTree != null) {
                                         item(key = primaryTree.id) {
                                             FilterChip(
@@ -779,37 +842,6 @@ fun FamilyTreesScreen(
                                                         overflow = TextOverflow.Ellipsis
                                                     )
                                                 },
-                                                trailingIcon = {
-                                                    Icon(
-                                                        Icons.Filled.KeyboardArrowDown,
-                                                        contentDescription = "Select or search other families",
-                                                        modifier = Modifier.size(16.dp)
-                                                    )
-                                                },
-                                                modifier = Modifier.testTag("tree_chip_others")
-                                            )
-                                        }
-                                    }
-                                } else {
-                                    items(filteredTrees, key = { it.id }) { tree ->
-                                        FilterChip(
-                                            selected = tree.id == data.activeTree?.id,
-                                            onClick = { onSwitchTree(tree.id) },
-                                            label = {
-                                                Text(
-                                                    text = if (tree.archived) "${tree.treeName} (Archived)" else "${tree.treeName} (${tree.personIds.size})",
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                            }
-                                        )
-                                    }
-                                    if (hasAnyOtherTrees) {
-                                        item(key = "other_families_search_chip") {
-                                            FilterChip(
-                                                selected = false,
-                                                onClick = { showOtherFamiliesDialog = true },
-                                                label = { Text("Others (${otherTrees.size})") },
                                                 trailingIcon = {
                                                     Icon(
                                                         Icons.Filled.KeyboardArrowDown,
@@ -1385,6 +1417,8 @@ private fun InteractiveGraphCanvas(
     relationsByPersonId: Map<String, List<ResolvedRelation>>,
     displayNameByPersonId: Map<String, String> = emptyMap(),
     visualMode: VisualMode,
+    treeViewMode: TreeViewMode = TreeViewMode.SINGLE_BRANCH,
+    onTreeViewModeChange: (TreeViewMode) -> Unit = {},
     onNodeClick: (Person) -> Unit,
     onCreateBlockRelationship: (
         personAId: String,
@@ -1416,6 +1450,7 @@ private fun InteractiveGraphCanvas(
     var canvasCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
     val coroutineScope = rememberCoroutineScope()
     var viewportAnimJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    var overlapAnimJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
 
     val displayUnits = remember(persons, relationships, referencePersonId) {
         CoupleGroupingHelper.buildDisplayUnits(
@@ -1490,6 +1525,9 @@ private fun InteractiveGraphCanvas(
             referencePersonId = referencePersonId,
             displayNameByPersonId = displayNameByPersonId,
             visualMode = visualMode,
+            treeViewMode = treeViewMode,
+            onTreeViewModeChange = onTreeViewModeChange,
+            initialRelationsByPersonId = relationsByPersonId,
             connectionStyleConfig = connectionStyleConfig,
             onOpenPerson = { pid ->
                 val found = persons.firstOrNull { it.id == pid } ?: allPersons.firstOrNull { it.id == pid }
@@ -1517,13 +1555,32 @@ private fun InteractiveGraphCanvas(
         val boxHeaderPadTop = with(density) { GraphMetrics.BoxHeaderPadTop.toPx() }
         val boxPadBottom = with(density) { GraphMetrics.BoxPadBottom.toPx() }
 
-        val splitLayoutsByUnitId = remember(displayUnits, splitColGapPx, splitRowGapPx, mergeAboveRowPx) {
-            displayUnits.filterIsInstance<FamilyDisplayUnit.FamilyBlock>().associate { block ->
+        val familyBlocks = remember(displayUnits) {
+            displayUnits.filterIsInstance<FamilyDisplayUnit.FamilyBlock>()
+        }
+
+        val splitLayoutsByUnitId = remember(
+            familyBlocks,
+            splitColGapPx,
+            splitRowGapPx,
+            mergeAboveRowPx,
+            splitCardHalfW,
+            splitCardHalfH,
+            boxPadX,
+            boxHeaderPadTop,
+            boxPadBottom
+        ) {
+            familyBlocks.associate { block ->
                 block.unitId to computeSplitMemberOffsets(
                     block = block,
                     colGapPx = splitColGapPx,
                     rowGapPx = splitRowGapPx,
-                    mergeAboveRowPx = mergeAboveRowPx
+                    mergeAboveRowPx = mergeAboveRowPx,
+                    cardHalfW = splitCardHalfW,
+                    cardHalfH = splitCardHalfH,
+                    boxPadX = boxPadX,
+                    boxHeaderPadTop = boxHeaderPadTop,
+                    boxPadBottom = boxPadBottom
                 )
             }
         }
@@ -1574,7 +1631,58 @@ private fun InteractiveGraphCanvas(
             }
         }
 
-        fun applyOverlapResolution(splitSet: Set<String>, pinnedUnitId: String? = null) {
+        fun syncRenderedPositions(animate: Boolean) {
+            if (!animate) {
+                overlapAnimJob?.cancel()
+                unitPositions.forEach { (id, target) ->
+                    if (renderedPositions[id] != target) {
+                        renderedPositions[id] = target
+                    }
+                }
+                return
+            }
+            val targets = unitPositions.toMap()
+            val starts = targets.mapValues { (id, target) ->
+                if (id == draggingUnitId) target else (renderedPositions[id] ?: target)
+            }
+            val movingIds = starts.filter { (id, s) ->
+                val t = targets[id] ?: s
+                id != draggingUnitId && (s - t).getDistanceSquared() > 0.25f
+            }.keys
+            if (movingIds.isEmpty()) {
+                targets.forEach { (id, t) ->
+                    if (renderedPositions[id] != t) renderedPositions[id] = t
+                }
+                return
+            }
+            overlapAnimJob?.cancel()
+            overlapAnimJob = coroutineScope.launch {
+                val anim = Animatable(0f)
+                anim.animateTo(
+                    targetValue = 1f,
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = Spring.StiffnessMediumLow
+                    )
+                ) {
+                    val t = value
+                    movingIds.forEach { id ->
+                        val s = starts[id] ?: return@forEach
+                        val e = targets[id] ?: return@forEach
+                        renderedPositions[id] = Offset(
+                            x = s.x + (e.x - s.x) * t,
+                            y = s.y + (e.y - s.y) * t
+                        )
+                    }
+                }
+            }
+        }
+
+        fun applyOverlapResolution(
+            splitSet: Set<String>,
+            pinnedUnitId: String? = null,
+            animateNeighbors: Boolean = false,
+        ) {
             val bounds = buildWorldBoundsList(splitSet)
             if (bounds.size <= 1) return
             val resolved = GraphOverlapHelper.resolveOverlaps(
@@ -1587,6 +1695,7 @@ private fun InteractiveGraphCanvas(
                     unitPositions[id] = Offset(coords.first, coords.second)
                 }
             }
+            syncRenderedPositions(animate = animateNeighbors)
         }
 
         fun animateViewportTo(targetZoom: Float, targetPan: Offset) {
@@ -1845,46 +1954,17 @@ private fun InteractiveGraphCanvas(
                     referencePersonId = referencePersonId
                 ) ?: displayUnits.firstOrNull()
                 anchorUnitId = centerUnit?.unitId
-                val others = displayUnits.filter { it.unitId != centerUnit?.unitId }
+                val others = CoupleGroupingHelper.sortByPersonBirthOrder(
+                    items = displayUnits.filter { it.unitId != centerUnit?.unitId },
+                    personSelector = { it.members.firstOrNull() }
+                )
                 if (centerUnit != null) unitPositions[centerUnit.unitId] = Offset(cx, cy)
                 placeSurroundingRings(Offset(cx, cy), others)
             }
-            applyOverlapResolution(splitSet = splitUnitIds, pinnedUnitId = anchorUnitId)
+            applyOverlapResolution(splitSet = splitUnitIds, pinnedUnitId = anchorUnitId, animateNeighbors = false)
+            renderedPositions.clear()
             renderedPositions.putAll(unitPositions)
             resetToFit(animate = false)
-        }
-
-        // Smooth spring position followers per display unit (neighbors glide while dragged unit stays 1:1 with finger)
-        displayUnits.forEach { unit ->
-            key("anim_${unit.unitId}") {
-                val posAnim = remember { Animatable(unitPositions[unit.unitId] ?: Offset.Zero, Offset.VectorConverter) }
-                LaunchedEffect(unit.unitId) {
-                    snapshotFlow { unitPositions[unit.unitId] }
-                        .collectLatest { target ->
-                            if (target == null) return@collectLatest
-                            if (draggingUnitId == unit.unitId || unit.unitId !in renderedPositions) {
-                                posAnim.snapTo(target)
-                                renderedPositions[unit.unitId] = target
-                            } else {
-                                val distSq = (posAnim.value - target).getDistanceSquared()
-                                if (distSq > 0.25f) {
-                                    posAnim.animateTo(
-                                        targetValue = target,
-                                        animationSpec = spring(
-                                            dampingRatio = Spring.DampingRatioNoBouncy,
-                                            stiffness = Spring.StiffnessMediumLow
-                                        )
-                                    ) {
-                                        renderedPositions[unit.unitId] = value
-                                    }
-                                } else {
-                                    posAnim.snapTo(target)
-                                    renderedPositions[unit.unitId] = target
-                                }
-                            }
-                        }
-                }
-            }
         }
 
         val highlightedEdgeIds = remember(highlightedPersonId, relationsByPersonId) {
@@ -1917,6 +1997,77 @@ private fun InteractiveGraphCanvas(
             applyOverlapResolution(splitSet = splitUnitIds, pinnedUnitId = unitId)
         }
 
+        val precomputedExternalEdges = remember(
+            relationships,
+            displayUnits,
+            splitUnitIds,
+            familyBlockByPersonId,
+            nonStepParentsByChild,
+            connectionStyleConfig
+        ) {
+            val drawnVisualPairs = mutableSetOf<String>()
+            relationships.mapNotNull { rel ->
+                val blockA = familyBlockByPersonId[rel.personAId]
+                val blockB = familyBlockByPersonId[rel.personBId]
+                if (blockA != null && blockA.unitId == blockB?.unitId && rel.typeEnum != RelationshipType.CUSTOM) {
+                    return@mapNotNull null
+                }
+                val belongsSolelyToBlockA = if (blockA != null && blockA.isMarriedUnit) {
+                    val coupleIds = setOfNotNull(blockA.headPartnerA.id, blockA.headPartnerB?.id)
+                    val nonStepParents = nonStepParentsByChild[rel.personBId].orEmpty()
+                    nonStepParents.isEmpty() || nonStepParents.all { it in coupleIds }
+                } else false
+                val useSplitCoupleMidpoint = rel.typeEnum == RelationshipType.PARENT_CHILD &&
+                    blockA != null &&
+                    blockA.isMarriedUnit &&
+                    blockA.unitId in splitUnitIds &&
+                    belongsSolelyToBlockA &&
+                    (rel.personAId == blockA.headPartnerA.id || rel.personAId == blockA.headPartnerB?.id)
+                val unitKeyA = if (
+                    rel.typeEnum == RelationshipType.PARENT_CHILD &&
+                    blockA != null &&
+                    blockA.isMarriedUnit &&
+                    belongsSolelyToBlockA &&
+                    (rel.personAId == blockA.headPartnerA.id || rel.personAId == blockA.headPartnerB?.id)
+                ) {
+                    blockA.unitId
+                } else {
+                    CoupleGroupingHelper.unitIdForPerson(rel.personAId, displayUnits, splitUnitIds)
+                }
+                val unitKeyB = CoupleGroupingHelper.unitIdForPerson(rel.personBId, displayUnits, splitUnitIds)
+                val pairKey = if (rel.typeEnum == RelationshipType.CUSTOM) {
+                    "custom_${rel.id}"
+                } else {
+                    "${rel.typeEnum.name}_${minOf(unitKeyA, unitKeyB)}_${maxOf(unitKeyA, unitKeyB)}"
+                }
+                if (!drawnVisualPairs.add(pairKey)) return@mapNotNull null
+
+                val configSpec = connectionStyleConfig.specFor(rel.typeEnum)
+                val baseColor = when (rel.typeEnum) {
+                    RelationshipType.CUSTOM -> Color(
+                        EdgeColorToken.entries.firstOrNull { it.name == rel.customColorToken }?.hex
+                            ?: configSpec.colorToken.hex
+                    )
+                    else -> Color(configSpec.colorToken.hex)
+                }
+                val lineStyle = when {
+                    rel.typeEnum == RelationshipType.CUSTOM ->
+                        EdgeLineStyle.entries.firstOrNull { it.name == rel.customLineStyle }
+                            ?: configSpec.lineStyle
+                    rel.bioEnum != BiologicalStatus.BIOLOGICAL || rel.partnershipEnum == PartnershipStatus.DIVORCED ->
+                        connectionStyleConfig.nonBioOverrideStyle
+                    else -> configSpec.lineStyle
+                }
+                PrecomputedGraphEdge(
+                    rel = rel,
+                    blockA = blockA,
+                    useSplitCoupleMidpoint = useSplitCoupleMidpoint,
+                    baseColor = baseColor,
+                    lineStyle = lineStyle
+                )
+            }
+        }
+
         Box(
             contentAlignment = androidx.compose.ui.AbsoluteAlignment.TopLeft,
             modifier = Modifier
@@ -1935,14 +2086,14 @@ private fun InteractiveGraphCanvas(
                 }
         ) {
             // Layer 1: Unbounded drag hit-target for expanded Family Enclosure Containers (never clamped to viewport width)
-            displayUnits.filterIsInstance<FamilyDisplayUnit.FamilyBlock>().forEach { unit ->
+            familyBlocks.forEach { unit ->
                 if (unit.unitId !in splitUnitIds) return@forEach
                 val splitLayout = splitLayoutsByUnitId[unit.unitId] ?: return@forEach
                 key("enclosure_${unit.unitId}") {
-                    val minX = (splitLayout.memberOffsets.values.minOfOrNull { it.x } ?: 0f) - splitCardHalfW - boxPadX
-                    val maxX = (splitLayout.memberOffsets.values.maxOfOrNull { it.x } ?: 0f) + splitCardHalfW + boxPadX
-                    val minY = (splitLayout.memberOffsets.values.minOfOrNull { it.y } ?: 0f) - splitCardHalfH - boxHeaderPadTop
-                    val maxY = (splitLayout.memberOffsets.values.maxOfOrNull { it.y } ?: 0f) + splitCardHalfH + boxPadBottom
+                    val minX = splitLayout.minLocalX
+                    val maxX = splitLayout.maxLocalX
+                    val minY = splitLayout.minLocalY
+                    val maxY = splitLayout.maxLocalY
 
                     val boxWpx = maxX - minX
                     val boxHpx = maxY - minY
@@ -1986,23 +2137,19 @@ private fun InteractiveGraphCanvas(
                     cap = StrokeCap.Round,
                     join = StrokeJoin.Round
                 )
+                val cornerPx = with(density) { 24.dp.toPx() } * zoom
 
                 // 2.0. Draw exact symmetric enclosure boxes around every expanded FamilyBlock
-                displayUnits.filterIsInstance<FamilyDisplayUnit.FamilyBlock>().forEach { unit ->
+                familyBlocks.forEach { unit ->
                     if (unit.unitId !in splitUnitIds) return@forEach
                     val splitLayout = splitLayoutsByUnitId[unit.unitId] ?: return@forEach
                     if (splitLayout.memberOffsets.isEmpty()) return@forEach
                     val base = renderedPositions[unit.unitId] ?: unitPositions[unit.unitId] ?: return@forEach
-                    val minX = splitLayout.memberOffsets.values.minOf { it.x } - splitCardHalfW - boxPadX
-                    val maxX = splitLayout.memberOffsets.values.maxOf { it.x } + splitCardHalfW + boxPadX
-                    val minY = splitLayout.memberOffsets.values.minOf { it.y } - splitCardHalfH - boxHeaderPadTop
-                    val maxY = splitLayout.memberOffsets.values.maxOf { it.y } + splitCardHalfH + boxPadBottom
 
-                    val left = (base.x + minX) * zoom + panOffset.x
-                    val top = (base.y + minY) * zoom + panOffset.y
-                    val right = (base.x + maxX) * zoom + panOffset.x
-                    val bottom = (base.y + maxY) * zoom + panOffset.y
-                    val cornerPx = with(density) { 24.dp.toPx() } * zoom
+                    val left = (base.x + splitLayout.minLocalX) * zoom + panOffset.x
+                    val top = (base.y + splitLayout.minLocalY) * zoom + panOffset.y
+                    val right = (base.x + splitLayout.maxLocalX) * zoom + panOffset.x
+                    val bottom = (base.y + splitLayout.maxLocalY) * zoom + panOffset.y
 
                     drawRoundRect(
                         color = HeritageNavy.copy(alpha = 0.045f),
@@ -2020,7 +2167,7 @@ private fun InteractiveGraphCanvas(
                 }
 
                 // 2A. Draw clean internal pedigree T-connectors inside every expanded (Split) FamilyBlock
-                displayUnits.filterIsInstance<FamilyDisplayUnit.FamilyBlock>().forEach { block ->
+                familyBlocks.forEach { block ->
                     if (block.unitId !in splitUnitIds) return@forEach
 
                     val posHeadA = screenPosForPerson(block.headPartnerA.id) ?: return@forEach
@@ -2132,35 +2279,15 @@ private fun InteractiveGraphCanvas(
                     }
                 }
 
-                // 2B. Draw external / inter-block connections (deduplicated per visual endpoint pair; married couple children originate from midpoint between husband and wife)
-                val drawnVisualPairs = mutableSetOf<String>()
-                relationships.forEach { rel ->
-                    val blockA = familyBlockByPersonId[rel.personAId]
-                    val blockB = familyBlockByPersonId[rel.personBId]
-                    // Internal edges of a FamilyBlock are either hidden (merged) or already drawn by the pedigree T-rail above
-                    if (blockA != null && blockA.unitId == blockB?.unitId) {
-                        if (rel.typeEnum != RelationshipType.CUSTOM) return@forEach
-                    }
-
+                // 2B. Draw external / inter-block connections using precomputed visual metadata
+                precomputedExternalEdges.forEach { edge ->
+                    val rel = edge.rel
                     val sARaw = screenPosForPerson(rel.personAId) ?: return@forEach
                     val sB = screenPosForPerson(rel.personBId) ?: return@forEach
                     if (sARaw == sB) return@forEach
 
-                    val belongsSolelyToBlockA = if (blockA != null && blockA.isMarriedUnit) {
-                        val coupleIds = setOfNotNull(blockA.headPartnerA.id, blockA.headPartnerB?.id)
-                        val nonStepParents = nonStepParentsByChild[rel.personBId].orEmpty()
-                        nonStepParents.isEmpty() || nonStepParents.all { it in coupleIds }
-                    } else false
-
-                    // If parent is in a split married couple and child belongs to that couple, root from midpoint BETWEEN husband & wife
-                    val sA = if (
-                        rel.typeEnum == RelationshipType.PARENT_CHILD &&
-                        blockA != null &&
-                        blockA.isMarriedUnit &&
-                        blockA.unitId in splitUnitIds &&
-                        belongsSolelyToBlockA &&
-                        (rel.personAId == blockA.headPartnerA.id || rel.personAId == blockA.headPartnerB?.id)
-                    ) {
+                    val blockA = edge.blockA
+                    val sA = if (edge.useSplitCoupleMidpoint && blockA != null) {
                         val posA = screenPosForPerson(blockA.headPartnerA.id)
                         val posB = blockA.headPartnerB?.let { screenPosForPerson(it.id) }
                         if (posA != null && posB != null) {
@@ -2180,44 +2307,10 @@ private fun InteractiveGraphCanvas(
                         sARaw
                     }
 
-                    val unitKeyA = if (
-                        rel.typeEnum == RelationshipType.PARENT_CHILD &&
-                        blockA != null &&
-                        blockA.isMarriedUnit &&
-                        belongsSolelyToBlockA &&
-                        (rel.personAId == blockA.headPartnerA.id || rel.personAId == blockA.headPartnerB?.id)
-                    ) {
-                        blockA.unitId
-                    } else {
-                        CoupleGroupingHelper.unitIdForPerson(rel.personAId, displayUnits, splitUnitIds)
-                    }
-                    val unitKeyB = CoupleGroupingHelper.unitIdForPerson(rel.personBId, displayUnits, splitUnitIds)
-                    val pairKey = if (rel.typeEnum == RelationshipType.CUSTOM) {
-                        "custom_${rel.id}"
-                    } else {
-                        "${rel.typeEnum.name}_${minOf(unitKeyA, unitKeyB)}_${maxOf(unitKeyA, unitKeyB)}"
-                    }
-                    if (!drawnVisualPairs.add(pairKey)) return@forEach
-
                     val isHighlighted = rel.id in highlightedEdgeIds
-                    val configSpec = connectionStyleConfig.specFor(rel.typeEnum)
-                    val baseColor = when (rel.typeEnum) {
-                        RelationshipType.CUSTOM -> Color(
-                            EdgeColorToken.entries.firstOrNull { it.name == rel.customColorToken }?.hex
-                                ?: configSpec.colorToken.hex
-                        )
-                        else -> Color(configSpec.colorToken.hex)
-                    }
+                    val baseColor = edge.baseColor
                     val strokeColor = if (isHighlighted) baseColor else baseColor.copy(alpha = 0.78f)
                     val strokeWidth = ((if (isHighlighted) 6.2f else 4.2f) * zoom).coerceAtLeast(1.8f)
-                    val lineStyle = when {
-                        rel.typeEnum == RelationshipType.CUSTOM ->
-                            EdgeLineStyle.entries.firstOrNull { it.name == rel.customLineStyle }
-                                ?: configSpec.lineStyle
-                        rel.bioEnum != BiologicalStatus.BIOLOGICAL || rel.partnershipEnum == PartnershipStatus.DIVORCED ->
-                            connectionStyleConfig.nonBioOverrideStyle
-                        else -> configSpec.lineStyle
-                    }
 
                     val curvePath = Path().apply {
                         moveTo(sA.x, sA.y)
@@ -2245,7 +2338,7 @@ private fun InteractiveGraphCanvas(
                         curvePath = curvePath,
                         color = strokeColor,
                         strokeWidth = strokeWidth,
-                        lineStyle = lineStyle,
+                        lineStyle = edge.lineStyle,
                         zoom = zoom
                     )
                     drawCircle(
@@ -2541,7 +2634,7 @@ private fun InteractiveGraphCanvas(
                                                 }
                                                 val nextSplit = splitUnitIds + unitId
                                                 splitUnitIds = nextSplit
-                                                applyOverlapResolution(splitSet = nextSplit, pinnedUnitId = unitId)
+                                                applyOverlapResolution(splitSet = nextSplit, pinnedUnitId = unitId, animateNeighbors = true)
                                                 frameExpandedUnitIfNeeded(unitId)
                                             }
                                         }
@@ -2839,9 +2932,10 @@ private fun InteractiveGraphCanvas(
                                                         if (nextSplit.isEmpty() && !didManualDragWhileSplit && preSplitPositions.isNotEmpty()) {
                                                             unitPositions.putAll(preSplitPositions)
                                                             preSplitPositions.clear()
+                                                            syncRenderedPositions(animate = true)
                                                             resetToFit(animate = true)
                                                         } else {
-                                                            applyOverlapResolution(splitSet = nextSplit, pinnedUnitId = nextSplit.firstOrNull())
+                                                            applyOverlapResolution(splitSet = nextSplit, pinnedUnitId = nextSplit.firstOrNull(), animateNeighbors = true)
                                                         }
                                                     }
                                             ) {
@@ -3070,7 +3164,9 @@ private fun GraphZoomControlsBar(
     onResetFit: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val currentZoom = zoomProvider()
+    val zoomPercent by remember(zoomProvider) { derivedStateOf { (zoomProvider() * 100f).roundToInt() } }
+    val canZoomOut by remember(zoomProvider, minZoom) { derivedStateOf { zoomProvider() > minZoom + 0.01f } }
+    val canZoomIn by remember(zoomProvider, maxZoom) { derivedStateOf { zoomProvider() < maxZoom - 0.01f } }
     Surface(
         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
         shape = RoundedCornerShape(12.dp),
@@ -3083,14 +3179,14 @@ private fun GraphZoomControlsBar(
             horizontalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             IconButton(
-                enabled = currentZoom > minZoom + 0.01f,
+                enabled = canZoomOut,
                 onClick = onZoomOut,
                 modifier = Modifier.testTag("graph_zoom_out")
             ) {
                 Icon(Icons.Filled.ZoomOut, contentDescription = "Zoom out")
             }
             Text(
-                text = "${(currentZoom * 100f).roundToInt()}%",
+                text = "$zoomPercent%",
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -3099,7 +3195,7 @@ private fun GraphZoomControlsBar(
                     .testTag("graph_zoom_label")
             )
             IconButton(
-                enabled = currentZoom < maxZoom - 0.01f,
+                enabled = canZoomIn,
                 onClick = onZoomIn,
                 modifier = Modifier.testTag("graph_zoom_in")
             ) {
@@ -3199,9 +3295,21 @@ private fun computeFitTransform(
     return fitZoom to fitPan
 }
 
+private data class PrecomputedGraphEdge(
+    val rel: Relationship,
+    val blockA: FamilyDisplayUnit.FamilyBlock?,
+    val useSplitCoupleMidpoint: Boolean,
+    val baseColor: Color,
+    val lineStyle: EdgeLineStyle,
+)
+
 private data class SplitBlockLayout(
     val memberOffsets: Map<String, Offset>,
     val mergePillOffsetY: Float,
+    val minLocalX: Float,
+    val maxLocalX: Float,
+    val minLocalY: Float,
+    val maxLocalY: Float,
 )
 
 private fun computeSplitMemberOffsets(
@@ -3209,6 +3317,11 @@ private fun computeSplitMemberOffsets(
     colGapPx: Float,
     rowGapPx: Float,
     mergeAboveRowPx: Float,
+    cardHalfW: Float = 0f,
+    cardHalfH: Float = 0f,
+    boxPadX: Float = 0f,
+    boxHeaderPadTop: Float = 0f,
+    boxPadBottom: Float = 0f,
 ): SplitBlockLayout {
     fun childColsForCount(count: Int): Int = when {
         count <= 1 -> 1
@@ -3217,38 +3330,59 @@ private fun computeSplitMemberOffsets(
         else -> 3
     }
 
+    val orderedDependents = CoupleGroupingHelper.sortSiblingsByBirthOrder(block.unmarriedDependents)
     val rows: List<List<Person>> = when {
         block.isMarriedUnit && block.headPartnerB != null -> {
             val heads = listOf(block.headPartnerA, block.headPartnerB)
-            if (block.unmarriedDependents.isEmpty()) {
+            if (orderedDependents.isEmpty()) {
                 listOf(heads)
             } else {
-                val childCols = childColsForCount(block.unmarriedDependents.size)
-                listOf(heads) + block.unmarriedDependents.chunked(childCols)
+                val childCols = childColsForCount(orderedDependents.size)
+                listOf(heads) + orderedDependents.chunked(childCols)
             }
         }
         block.blockKind == FamilyBlockKind.SINGLE_PARENT_FAMILY -> {
-            val childCols = childColsForCount(block.unmarriedDependents.size)
-            listOf(listOf(block.headPartnerA)) + block.unmarriedDependents.chunked(childCols)
+            val childCols = childColsForCount(orderedDependents.size)
+            listOf(listOf(block.headPartnerA)) + orderedDependents.chunked(childCols)
         }
         else -> {
-            val cols = childColsForCount(block.members.size)
-            block.members.chunked(cols)
+            val orderedSiblings = CoupleGroupingHelper.sortSiblingsByBirthOrder(block.members)
+            val cols = childColsForCount(orderedSiblings.size)
+            orderedSiblings.chunked(cols)
         }
     }
 
     val offsets = mutableMapOf<String, Offset>()
     val firstRowY = -((rows.size - 1) * rowGapPx) / 2f
+    var rawMinX = Float.POSITIVE_INFINITY
+    var rawMaxX = Float.NEGATIVE_INFINITY
+    var rawMinY = Float.POSITIVE_INFINITY
+    var rawMaxY = Float.NEGATIVE_INFINITY
     rows.forEachIndexed { rowIdx, rowMembers ->
         val y = firstRowY + rowIdx * rowGapPx
         val startX = -((rowMembers.size - 1) * colGapPx) / 2f
         rowMembers.forEachIndexed { colIdx, person ->
-            offsets[person.id] = Offset(startX + colIdx * colGapPx, y)
+            val x = startX + colIdx * colGapPx
+            offsets[person.id] = Offset(x, y)
+            if (x < rawMinX) rawMinX = x
+            if (x > rawMaxX) rawMaxX = x
+            if (y < rawMinY) rawMinY = y
+            if (y > rawMaxY) rawMaxY = y
         }
+    }
+    if (offsets.isEmpty()) {
+        rawMinX = 0f
+        rawMaxX = 0f
+        rawMinY = 0f
+        rawMaxY = 0f
     }
     return SplitBlockLayout(
         memberOffsets = offsets,
-        mergePillOffsetY = firstRowY - mergeAboveRowPx
+        mergePillOffsetY = firstRowY - mergeAboveRowPx,
+        minLocalX = rawMinX - cardHalfW - boxPadX,
+        maxLocalX = rawMaxX + cardHalfW + boxPadX,
+        minLocalY = rawMinY - cardHalfH - boxHeaderPadTop,
+        maxLocalY = rawMaxY + cardHalfH + boxPadBottom
     )
 }
 

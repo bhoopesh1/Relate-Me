@@ -103,6 +103,21 @@ enum class MemoryType(val displayLabel: String) {
     }
 }
 
+enum class LendingDirection(
+    val displayLabel: String,
+    val shortLabel: String,
+    val dateActionLabel: String,
+    val personPreposition: String,
+) {
+    LENT("Lent (Given)", "Lent", "Date Given", "Given to"),
+    BORROWED("Borrowed (Taken)", "Borrowed", "Date Taken", "Taken from");
+
+    companion object {
+        fun safeValueOf(raw: String?): LendingDirection =
+            entries.firstOrNull { it.name == raw } ?: LENT
+    }
+}
+
 enum class ThemeMode(val displayLabel: String) {
     SYSTEM("System Default"),
     LIGHT("Light Mode"),

@@ -60,6 +60,7 @@ import androidx.compose.ui.unit.dp
 import com.example.domain.engine.CoupleGroupingHelper
 import com.example.domain.engine.DateFormatHelper
 import com.example.domain.engine.FamilyDisplayUnit
+import com.example.domain.engine.FamilyGraphLayoutHelper
 import com.example.domain.engine.MilestoneEventsHelper
 import com.example.domain.engine.PersonNameDisambiguator
 import com.example.domain.engine.TreeConnectivityHelper
@@ -109,11 +110,32 @@ fun HomeDashboardScreen(
         )
     }
     val displayUnits = remember(data.persons, data.relationships, data.referencePerson?.id) {
-        CoupleGroupingHelper.buildDisplayUnits(
+        val units = CoupleGroupingHelper.buildDisplayUnits(
             persons = data.persons,
             relationships = data.relationships,
             referencePersonId = data.referencePerson?.id
         )
+        val levels = FamilyGraphLayoutHelper.computeGenerationLevels(
+            persons = data.persons,
+            relationships = data.relationships,
+            referencePersonId = data.referencePerson?.id
+        )
+        FamilyGraphLayoutHelper.buildOrderedGenerationRows(
+            displayUnits = units,
+            relationships = data.relationships,
+            levels = levels
+        ).flatMap { it.second }
+    }
+    val branchNamesByPersonId = remember(data.trees) {
+        buildMap<String, MutableList<String>> {
+            data.trees.forEach { tree ->
+                if (!tree.archived) {
+                    tree.personIds.forEach { pid ->
+                        getOrPut(pid) { mutableListOf() }.add(tree.treeName)
+                    }
+                }
+            }
+        }
     }
 
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
@@ -718,7 +740,7 @@ fun HomeDashboardScreen(
                         val person = unit.person
                         val rels = data.relationsByPersonId[person.id].orEmpty()
                         val calling = data.callingNamesByPersonId[person.id].orEmpty()
-                        val branches = data.trees.filter { !it.archived && person.id in it.personIds }.map { it.treeName }
+                        val branches = branchNamesByPersonId[person.id].orEmpty()
                         PersonSummaryCard(
                             person = person,
                             relations = rels,
@@ -738,7 +760,7 @@ fun HomeDashboardScreen(
                             relationsByPersonId = data.relationsByPersonId,
                             callingNamesByPersonId = data.callingNamesByPersonId,
                             branchNamesForPerson = { pid ->
-                                data.trees.filter { !it.archived && pid in it.personIds }.map { it.treeName }
+                                branchNamesByPersonId[pid].orEmpty()
                             },
                             displayNameByPersonId = data.displayNameByPersonId,
                             onToggleSplit = {

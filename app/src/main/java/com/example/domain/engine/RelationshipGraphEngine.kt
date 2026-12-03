@@ -1579,10 +1579,13 @@ object RelationshipGraphEngine {
         )
         val candidates = persons.filter { it.id != referencePersonId }
         val batch = findAllRelationshipsBatch(referencePersonId, candidates.map { it.id }, persons, relationships, includeHidden)
-        return candidates.mapNotNull { candidate ->
-            val rels = batch[candidate.id].orEmpty()
-            if (rels.any { it.kinshipKey in cousinKeys }) candidate to rels else null
-        }
+        return CoupleGroupingHelper.sortByPersonBirthOrder(
+            items = candidates.mapNotNull { candidate ->
+                val rels = batch[candidate.id].orEmpty()
+                if (rels.any { it.kinshipKey in cousinKeys }) candidate to rels else null
+            },
+            personSelector = { it.first }
+        )
     }
 
     fun findMothersSiblings(
@@ -1599,10 +1602,13 @@ object RelationshipGraphEngine {
         )
         val candidates = persons.filter { it.id != referencePersonId }
         val batch = findAllRelationshipsBatch(referencePersonId, candidates.map { it.id }, persons, relationships, includeHidden)
-        return candidates.mapNotNull { candidate ->
-            val rels = batch[candidate.id].orEmpty()
-            if (rels.any { it.kinshipKey in targetKeys }) candidate to rels else null
-        }
+        return CoupleGroupingHelper.sortByPersonBirthOrder(
+            items = candidates.mapNotNull { candidate ->
+                val rels = batch[candidate.id].orEmpty()
+                if (rels.any { it.kinshipKey in targetKeys }) candidate to rels else null
+            },
+            personSelector = { it.first }
+        )
     }
 
     fun findConnectedThroughAncestor(

@@ -8,6 +8,7 @@ import com.example.domain.model.FamilyEvent
 import com.example.domain.model.FamilyMemory
 import com.example.domain.model.FamilySpace
 import com.example.domain.model.FamilyTree
+import com.example.domain.model.LendingRecord
 import com.example.domain.model.Person
 import com.example.domain.model.PersonPrivateContact
 import com.example.domain.model.Relationship
@@ -459,6 +460,60 @@ data class CachedMemoryEntity(
             mediaUri = m.mediaUri,
             voiceNoteUri = m.voiceNoteUri,
             linkedPersonIdsJoined = m.linkedPersonIds.joinToString("|")
+        )
+    }
+}
+
+@Entity(tableName = "cached_lending_records")
+data class CachedLendingRecordEntity(
+    @PrimaryKey val id: String,
+    val spaceId: String,
+    val ownerId: String,
+    val memberUidsJoined: String,
+    val personId: String,
+    val personNameSnapshot: String,
+    val direction: String,
+    val itemName: String,
+    val notes: String,
+    val givenOrTakenDate: String,
+    val returnDate: String,
+    val returned: Boolean,
+    val version: Long,
+    val updatedBy: String,
+) {
+    fun toDomain() = LendingRecord(
+        id = id,
+        spaceId = spaceId,
+        ownerId = ownerId,
+        memberUids = memberUidsJoined.split("|").filter { it.isNotBlank() },
+        personId = personId,
+        personNameSnapshot = personNameSnapshot,
+        direction = direction,
+        itemName = itemName,
+        notes = notes,
+        givenOrTakenDate = givenOrTakenDate,
+        returnDate = returnDate,
+        returned = returned,
+        version = version,
+        updatedBy = updatedBy
+    )
+
+    companion object {
+        fun fromDomain(r: LendingRecord) = CachedLendingRecordEntity(
+            id = r.id,
+            spaceId = r.spaceId,
+            ownerId = r.ownerId,
+            memberUidsJoined = r.memberUids.joinToString("|"),
+            personId = r.personId,
+            personNameSnapshot = r.personNameSnapshot,
+            direction = r.direction,
+            itemName = r.itemName,
+            notes = r.notes,
+            givenOrTakenDate = r.givenOrTakenDate,
+            returnDate = r.returnDate,
+            returned = r.returned,
+            version = r.version,
+            updatedBy = r.updatedBy
         )
     }
 }

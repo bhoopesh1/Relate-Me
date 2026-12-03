@@ -77,11 +77,16 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.domain.engine.DateFormatHelper
+import com.example.domain.engine.LendingFilter
+import com.example.domain.engine.LendingTrackerHelper
 import com.example.domain.engine.MilestoneEventsHelper
 import com.example.domain.engine.MilestoneFilter
 import com.example.domain.engine.PersonNameDisambiguator
 import com.example.domain.model.EventType
+import com.example.domain.model.Gender
+import com.example.domain.model.LendingRecord
 import com.example.domain.model.MemoryType
+import com.example.domain.model.Person
 import com.example.domain.model.Relationship
 import com.example.ui.theme.DeceasedAccent
 import com.example.ui.theme.DeceasedContainer
@@ -102,20 +107,69 @@ fun EventsAndMemoriesScreen(
     onSaveEvent: (String, String, EventType, String, String, String, Boolean) -> Unit,
     onDeleteEvent: (String) -> Unit,
     onSaveMemory: (String, String, MemoryType, String, String, List<String>) -> Unit,
+    onSaveLendingRecord: (LendingRecord) -> Unit = {},
+    onToggleLendingReturned: (LendingRecord) -> Unit = {},
+    onDeleteLendingRecord: (String) -> Unit = {},
+    onQuickAddPersonForLending: (
+        fullName: String,
+        nickname: String,
+        gender: Gender,
+        city: String,
+        relationTag: String,
+        onCreated: (Person) -> Unit,
+    ) -> Unit = { _, _, _, _, _, _ -> },
     onOpenPerson: (String) -> Unit,
     onEditRelationship: (Relationship) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var selectedTab by remember { mutableIntStateOf(0) } // 0 = Events, 1 = Memories
+    var memoriesSubTab by remember { mutableIntStateOf(0) } // 0 = Stories & Photos, 1 = Lent & Borrowed
     var selectedMilestoneFilter by remember { mutableStateOf(MilestoneFilter.ALL) }
+    var lendingFilter by remember { mutableStateOf(LendingFilter.ALL) }
+    var lendingSearchQuery by remember { mutableStateOf("") }
     var showAddEventDialog by remember { mutableStateOf(false) }
     var showAddMemoryDialog by remember { mutableStateOf(false) }
+    var showAddLendingDialog by remember { mutableStateOf(false) }
+    var editingLendingRecord by remember { mutableStateOf<LendingRecord?>(null) }
+    var lendingPrefillQuery by remember { mutableStateOf("") }
+    var lendingStartInAddPerson by remember { mutableStateOf(false) }
     var pendingDeleteEvent by remember { mutableStateOf<com.example.domain.model.FamilyEvent?>(null) }
+    var pendingDeleteLending by remember { mutableStateOf<LendingRecord?>(null) }
 
     val context = LocalContext.current
     val dateFormat = LocalAppDateFormat.current
     val personMap = remember(data.persons) { data.persons.associateBy { it.id } }
     val relationshipMap = remember(data.relationships) { data.relationships.associateBy { it.id } }
+
+    val filteredLendingRecords = remember(
+        data.lendingRecords,
+        lendingFilter,
+        lendingSearchQuery,
+        personMap,
+        data.displayNameByPersonId,
+        dateFormat
+    ) {
+        LendingTrackerHelper.filterRecords(
+            records = data.lendingRecords,
+            filter = lendingFilter,
+            query = lendingSearchQuery,
+            personMap = personMap,
+            displayNameByPersonId = data.displayNameByPersonId,
+            dateFormat = dateFormat
+        )
+    }
+    val lendingFilterCounts = remember(data.lendingRecords, personMap, data.displayNameByPersonId, dateFormat) {
+        LendingFilter.entries.associateWith { filter ->
+            LendingTrackerHelper.filterRecords(
+                records = data.lendingRecords,
+                filter = filter,
+                query = "",
+                personMap = personMap,
+                displayNameByPersonId = data.displayNameByPersonId,
+                dateFormat = dateFormat
+            ).size
+        }
+    }
 
     val allMilestones = remember(data.persons, data.relationships, data.events, data.displayNameByPersonId, dateFormat) {
         MilestoneEventsHelper.buildMilestones(
@@ -160,13 +214,28 @@ fun EventsAndMemoriesScreen(
                     )
                     Button(
                         onClick = {
-                            if (selectedTab == 0) showAddEventDialog = true else showAddMemoryDialog = true
+                            when {
+                                selectedTab == 0 -> showAddEventDialog = true
+                                memoriesSubTab == 0 -> showAddMemoryDialog = true
+                                else -> {
+                                    editingLendingRecord = null
+                                    lendingPrefillQuery = ""
+                                    lendingStartInAddPerson = false
+                                    showAddLendingDialog = true
+                                }
+                            }
                         },
                         modifier = Modifier.testTag("add_event_or_memory_button")
                     ) {
                         Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text(if (selectedTab == 0) "Add Event" else "Add Memory")
+                        Text(
+                            when {
+                                selectedTab == 0 -> "Add Event"
+                                memoriesSubTab == 0 -> "Add Memory"
+                                else -> "Add Item"
+                            }
+                        )
                     }
                 }
             }
@@ -389,80 +458,130 @@ fun EventsAndMemoriesScreen(
                     }
                 }
             } else {
-                if (data.memories.isEmpty()) {
-                    item {
-                        Card(
-                            shape = RoundedCornerShape(16.dp),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                item(key = "memories_sub_tabs") {
+                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                        SegmentedButton(
+                            selected = memoriesSubTab == 0,
+                            onClick = { memoriesSubTab = 0 },
+                            shape = SegmentedButtonDefaults.itemShape(0, 2),
+                            modifier = Modifier.testTag("memories_subtab_stories")
                         ) {
-                            Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text("No family memories yet.", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                                Text("Preserve family stories, traditions, and photos with the Android Photo Picker.", style = MaterialTheme.typography.bodySmall)
+                            Text("Stories & Photos (${data.memories.size})", maxLines = 1)
+                        }
+                        SegmentedButton(
+                            selected = memoriesSubTab == 1,
+                            onClick = { memoriesSubTab = 1 },
+                            shape = SegmentedButtonDefaults.itemShape(1, 2),
+                            modifier = Modifier.testTag("memories_subtab_lending")
+                        ) {
+                            Text("Lent & Borrowed (${data.lendingRecords.size})", maxLines = 1)
+                        }
+                    }
+                }
+
+                if (memoriesSubTab == 0) {
+                    if (data.memories.isEmpty()) {
+                        item {
+                            Card(
+                                shape = RoundedCornerShape(16.dp),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                            ) {
+                                Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text("No family memories yet.", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                                    Text("Preserve family stories, traditions, and photos with the Android Photo Picker.", style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                        }
+                    } else {
+                        items(data.memories, key = { it.id }) { mem ->
+                            Card(
+                                shape = RoundedCornerShape(18.dp),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    if (mem.mediaUri.isNotBlank()) {
+                                        AsyncImage(
+                                            model = mem.mediaUri,
+                                            contentDescription = mem.title,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(190.dp)
+                                                .clip(RoundedCornerShape(12.dp))
+                                        )
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(mem.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                                        Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = RoundedCornerShape(8.dp)) {
+                                            Text(
+                                                text = mem.memoryType,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                            )
+                                        }
+                                    }
+                                    if (mem.eventDate.isNotBlank()) {
+                                        Text(
+                                            text = DateFormatHelper.formatDate(mem.eventDate, dateFormat),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                    if (mem.description.isNotBlank()) {
+                                        Text(mem.description, style = MaterialTheme.typography.bodyMedium)
+                                    }
+                                    if (mem.linkedPersonIds.isNotEmpty()) {
+                                        val names = mem.linkedPersonIds.mapNotNull { id ->
+                                            personMap[id]?.let { PersonNameDisambiguator.displayName(it, data.displayNameByPersonId) }
+                                        }
+                                        if (names.isNotEmpty()) {
+                                            Text(
+                                                text = "Featuring: ${names.joinToString(", ")}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
                 } else {
-                    items(data.memories, key = { it.id }) { mem ->
-                        Card(
-                            shape = RoundedCornerShape(18.dp),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                if (mem.mediaUri.isNotBlank()) {
-                                    AsyncImage(
-                                        model = mem.mediaUri,
-                                        contentDescription = mem.title,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(190.dp)
-                                            .clip(RoundedCornerShape(12.dp))
-                                    )
-                                }
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(mem.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                                    Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = RoundedCornerShape(8.dp)) {
-                                        Text(
-                                            text = mem.memoryType,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                        )
-                                    }
-                                }
-                                if (mem.eventDate.isNotBlank()) {
-                                    Text(
-                                        text = DateFormatHelper.formatDate(mem.eventDate, dateFormat),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                }
-                                if (mem.description.isNotBlank()) {
-                                    Text(mem.description, style = MaterialTheme.typography.bodyMedium)
-                                }
-                                if (mem.linkedPersonIds.isNotEmpty()) {
-                                    val names = mem.linkedPersonIds.mapNotNull { id ->
-                                        personMap[id]?.let { PersonNameDisambiguator.displayName(it, data.displayNameByPersonId) }
-                                    }
-                                    if (names.isNotEmpty()) {
-                                        Text(
-                                            text = "Featuring: ${names.joinToString(", ")}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    lendingMemoriesSectionItems(
+                        data = data,
+                        personMap = personMap,
+                        dateFormat = dateFormat,
+                        searchQuery = lendingSearchQuery,
+                        onSearchQueryChange = { lendingSearchQuery = it },
+                        selectedFilter = lendingFilter,
+                        onFilterChange = { lendingFilter = it },
+                        filteredRecords = filteredLendingRecords,
+                        filterCounts = lendingFilterCounts,
+                        onAddClick = { prefillQuery, startInAddPerson ->
+                            editingLendingRecord = null
+                            lendingPrefillQuery = prefillQuery.orEmpty()
+                            lendingStartInAddPerson = startInAddPerson
+                            showAddLendingDialog = true
+                        },
+                        onEditRecord = { rec ->
+                            editingLendingRecord = rec
+                            lendingPrefillQuery = ""
+                            lendingStartInAddPerson = false
+                            showAddLendingDialog = true
+                        },
+                        onToggleReturned = onToggleLendingReturned,
+                        onRequestDeleteRecord = { rec -> pendingDeleteLending = rec },
+                        onOpenPerson = onOpenPerson
+                    )
                 }
             }
         }
@@ -704,6 +823,21 @@ fun EventsAndMemoriesScreen(
         )
     }
 
+    if (showAddLendingDialog) {
+        AddOrEditLendingDialog(
+            data = data,
+            editingRecord = editingLendingRecord,
+            initialPersonQuery = lendingPrefillQuery,
+            startWithAddPersonExpanded = lendingStartInAddPerson,
+            onDismiss = {
+                showAddLendingDialog = false
+                editingLendingRecord = null
+            },
+            onSave = onSaveLendingRecord,
+            onQuickAddPerson = onQuickAddPersonForLending
+        )
+    }
+
     pendingDeleteEvent?.let { evt ->
         com.example.ui.components.ConfirmDeleteDialog(
             title = "Delete Event?",
@@ -712,6 +846,17 @@ fun EventsAndMemoriesScreen(
             confirmTestTag = "confirm_delete_event_button",
             onConfirm = { onDeleteEvent(evt.id) },
             onDismiss = { pendingDeleteEvent = null }
+        )
+    }
+
+    pendingDeleteLending?.let { rec ->
+        com.example.ui.components.ConfirmDeleteDialog(
+            title = "Delete Record?",
+            message = "Remove \"${rec.itemName}\" (${rec.directionEnum.displayLabel}) from Lent & Borrowed?",
+            confirmLabel = "Delete",
+            confirmTestTag = "confirm_delete_lending_button",
+            onConfirm = { onDeleteLendingRecord(rec.id) },
+            onDismiss = { pendingDeleteLending = null }
         )
     }
 }

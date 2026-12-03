@@ -13,6 +13,7 @@ import com.example.data.repository.LocalAppPreferences
 import com.example.data.repository.UserPreferencesRepository
 import com.example.domain.ai.RelativeDescriptionParser
 import com.example.domain.engine.CoupleGroupingHelper
+import com.example.domain.engine.LendingTrackerHelper
 import com.example.domain.engine.PersonNameDisambiguator
 import com.example.domain.engine.RelationshipGraphEngine
 import com.example.domain.engine.TreeConnectivityHelper
@@ -34,7 +35,10 @@ import com.example.domain.model.FamilyEvent
 import com.example.domain.model.FamilyMemory
 import com.example.domain.model.FamilySpace
 import com.example.domain.model.FamilyTree
+import com.example.domain.model.Gender
 import com.example.domain.model.Invitation
+import com.example.domain.model.LendingDirection
+import com.example.domain.model.LendingRecord
 import com.example.domain.model.MemoryType
 import com.example.domain.model.PartnershipStatus
 import com.example.domain.model.Person
@@ -81,6 +85,7 @@ data class WorkspaceData(
     val callingNames: List<CustomCallingName>,
     val events: List<FamilyEvent>,
     val memories: List<FamilyMemory>,
+    val lendingRecords: List<LendingRecord> = emptyList(),
     val invitations: List<Invitation>,
     val activeTree: FamilyTree?,
     val referencePerson: Person?,
@@ -253,6 +258,7 @@ class RelateYouViewModel(application: Application) : AndroidViewModel(applicatio
                             repo.observeCallingNames(space.id, uid),
                             repo.observeEvents(space.id, uid),
                             repo.observeMemories(space.id, uid),
+                            repo.observeLendingRecords(space.id, uid),
                             repo.observeInvitations(uid),
                             repo.observePendingMutations(),
                             repo.observeConflicts()
@@ -262,13 +268,28 @@ class RelateYouViewModel(application: Application) : AndroidViewModel(applicatio
                                 callingNames = args[0] as List<CustomCallingName>,
                                 events = args[1] as List<FamilyEvent>,
                                 memories = args[2] as List<FamilyMemory>,
-                                invitations = args[3] as List<Invitation>,
-                                pending = args[4] as List<PendingMutationEntity>,
-                                conflicts = args[5] as List<SyncConflictEntity>
+                                lendingRecords = args[3] as List<LendingRecord>,
+                                invitations = args[4] as List<Invitation>,
+                                pending = args[5] as List<PendingMutationEntity>,
+                                conflicts = args[6] as List<SyncConflictEntity>
                             )
                         }
 
-                        combine(coreFlow, secondaryFlow, localPrefs, _treeViewMode) { core, sec, prefs, viewMode ->
+                        val computePrefsFlow = localPrefs
+                            .map { p ->
+                                WorkspaceComputePrefs(
+                                    primaryLanguage = p.primaryLanguage,
+                                    secondaryLanguage = p.secondaryLanguage,
+                                    comparisonLanguages = p.comparisonLanguages,
+                                    regionCode = p.regionCode,
+                                    activeTreeId = p.activeTreeId,
+                                    referencePersonId = p.referencePersonId,
+                                    includeHiddenForSelf = p.includeHiddenForSelf
+                                )
+                            }
+                            .distinctUntilChanged()
+
+                        combine(coreFlow, secondaryFlow, computePrefsFlow, _treeViewMode) { core, sec, prefs, viewMode ->
                         val activeTrees = core.trees.sortedWith(compareBy<FamilyTree> { it.archived }.thenBy { it.treeName })
                         val immediatePrimaryTree = TreeConnectivityHelper.partitionImmediateAndOtherTrees(
                             trees = activeTrees,
@@ -357,6 +378,7 @@ class RelateYouViewModel(application: Application) : AndroidViewModel(applicatio
                                 callingNames = sec.callingNames,
                                 events = sec.events.sortedBy { it.eventDate },
                                 memories = sec.memories.sortedByDescending { it.eventDate },
+                                lendingRecords = LendingTrackerHelper.sortByReturnDate(sec.lendingRecords),
                                 invitations = sec.invitations,
                                 activeTree = activeTree,
                                 referencePerson = refPerson,
@@ -392,9 +414,20 @@ class RelateYouViewModel(application: Application) : AndroidViewModel(applicatio
         val callingNames: List<CustomCallingName>,
         val events: List<FamilyEvent>,
         val memories: List<FamilyMemory>,
+        val lendingRecords: List<LendingRecord>,
         val invitations: List<Invitation>,
         val pending: List<PendingMutationEntity>,
         val conflicts: List<SyncConflictEntity>,
+    )
+
+    private data class WorkspaceComputePrefs(
+        val primaryLanguage: String,
+        val secondaryLanguage: String,
+        val comparisonLanguages: List<String>,
+        val regionCode: String,
+        val activeTreeId: String,
+        val referencePersonId: String,
+        val includeHiddenForSelf: Boolean,
     )
 
     private fun computePersonsInViewMode(
@@ -413,20 +446,27 @@ class RelateYouViewModel(application: Application) : AndroidViewModel(applicatio
             }
             TreeViewMode.ANCESTOR_TREE -> {
                 val startId = referencePerson?.id ?: return persons
+                val parentsByChild = mutableMapOf<String, MutableList<String>>()
+                relationships.forEach { rel ->
+                    if (rel.typeEnum == RelationshipType.PARENT_CHILD) {
+                        parentsByChild.getOrPut(rel.personBId) { mutableListOf() }.add(rel.personAId)
+                    }
+                }
                 val resultIds = linkedSetOf(startId)
                 val queue = ArrayDeque<String>().apply { add(startId) }
                 while (queue.isNotEmpty()) {
                     val cur = queue.removeFirst()
-                    relationships.filter { it.typeEnum == RelationshipType.PARENT_CHILD && it.personBId == cur }
-                        .forEach { rel ->
-                            if (resultIds.add(rel.personAId)) queue.add(rel.personAId)
-                        }
+                    parentsByChild[cur].orEmpty().forEach { parentId ->
+                        if (resultIds.add(parentId)) queue.add(parentId)
+                    }
                 }
                 // Include active married spouses of ancestors so couples & co-parents stay intact
                 val ancestorIds = resultIds.toSet()
-                relationships.filter { CoupleGroupingHelper.isActiveMarriage(it) }.forEach { mar ->
-                    if (mar.personAId in ancestorIds && mar.personBId in map) resultIds.add(mar.personBId)
-                    if (mar.personBId in ancestorIds && mar.personAId in map) resultIds.add(mar.personAId)
+                relationships.forEach { mar ->
+                    if (CoupleGroupingHelper.isActiveMarriage(mar)) {
+                        if (mar.personAId in ancestorIds && mar.personBId in map) resultIds.add(mar.personBId)
+                        if (mar.personBId in ancestorIds && mar.personAId in map) resultIds.add(mar.personAId)
+                    }
                 }
                 resultIds.mapNotNull { map[it] }
             }
@@ -1332,6 +1372,111 @@ class RelateYouViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    fun saveLendingRecord(record: LendingRecord) {
+        val session = activeSessionPair() ?: return
+        viewModelScope.launch {
+            repo.saveLendingRecord(
+                space = session.second,
+                uid = session.first.userId,
+                record = record
+            ).onSuccess { saved ->
+                val verb = if (saved.directionEnum == LendingDirection.LENT) "lent" else "borrowed"
+                _statusBanner.value = "Saved $verb item \"${saved.itemName}\"."
+            }.onFailure { err ->
+                _statusBanner.value = err.localizedMessage ?: "Failed to save item."
+            }
+        }
+    }
+
+    fun toggleLendingReturned(record: LendingRecord) {
+        val session = activeSessionPair() ?: return
+        val nextReturned = !record.returned
+        viewModelScope.launch {
+            repo.saveLendingRecord(
+                space = session.second,
+                uid = session.first.userId,
+                record = record.copy(returned = nextReturned)
+            ).onSuccess { saved ->
+                _statusBanner.value = if (nextReturned) {
+                    "Marked \"${saved.itemName}\" as returned."
+                } else {
+                    "Marked \"${saved.itemName}\" as pending return."
+                }
+            }.onFailure { err ->
+                _statusBanner.value = err.localizedMessage ?: "Failed to update item status."
+            }
+        }
+    }
+
+    fun deleteLendingRecord(recordId: String) {
+        val session = activeSessionPair() ?: return
+        viewModelScope.launch {
+            repo.deleteLendingRecord(session.second.id, session.first.userId, recordId)
+                .onSuccess { _statusBanner.value = "Removed lending/borrowed record." }
+                .onFailure { _statusBanner.value = it.localizedMessage ?: "Unable to remove record." }
+        }
+    }
+
+    fun quickAddPersonForLending(
+        fullName: String,
+        nickname: String,
+        gender: Gender,
+        city: String,
+        relationTag: String,
+        onCreated: (Person) -> Unit,
+    ) {
+        val cleanName = fullName.trim()
+        if (cleanName.isBlank()) return
+        val session = activeSessionPair() ?: return
+        val currentData = (workspaceState.value as? UiState.Success)?.data ?: return
+        viewModelScope.launch {
+            val newPerson = Person(
+                fullName = cleanName,
+                nickname = nickname.trim(),
+                gender = gender.name,
+                city = city.trim(),
+                living = true
+            )
+            repo.savePerson(
+                space = session.second,
+                uid = session.first.userId,
+                person = newPerson,
+                treeIdToAttach = currentData.activeTree?.id,
+                allTrees = currentData.trees,
+                privateContact = null
+            ).onSuccess { savedPerson ->
+                val refId = currentData.referencePerson?.id ?: session.second.selfPersonId
+                val cleanTag = relationTag.trim()
+                if (cleanTag.isNotBlank() && refId.isNotBlank() && refId != savedPerson.id) {
+                    repo.createRelationship(
+                        space = session.second,
+                        uid = session.first.userId,
+                        existingRelationships = currentData.relationships,
+                        personAId = refId,
+                        personBId = savedPerson.id,
+                        type = RelationshipType.CUSTOM,
+                        biologicalStatus = BiologicalStatus.SOCIAL,
+                        partnershipStatus = PartnershipStatus.NONE,
+                        startDate = "",
+                        endDate = "",
+                        customForwardLabel = cleanTag,
+                        customInverseLabel = cleanTag,
+                        symmetric = true,
+                        customCategory = if (cleanTag.contains("Friend", ignoreCase = true)) "Friends" else "Known",
+                        customColorToken = EdgeColorToken.TEAL,
+                        customLineStyle = EdgeLineStyle.DASHED,
+                        customTemplateId = "",
+                        notes = "Added from Lent & Borrowed tracker"
+                    )
+                }
+                _statusBanner.value = "Added ${savedPerson.fullName}."
+                onCreated(savedPerson)
+            }.onFailure { err ->
+                _statusBanner.value = err.localizedMessage ?: "Failed to add person."
+            }
+        }
+    }
+
     fun createInvitation(treeId: String, role: String, email: String) {
         val session = activeSessionPair() ?: return
         viewModelScope.launch {
@@ -1365,7 +1510,8 @@ class RelateYouViewModel(application: Application) : AndroidViewModel(applicatio
             customTemplates = data.customTemplates,
             callingNames = data.callingNames,
             events = data.events,
-            memories = data.memories
+            memories = data.memories,
+            lendingRecords = data.lendingRecords
         )
     }
 

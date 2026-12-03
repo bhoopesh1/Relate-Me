@@ -18,10 +18,11 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         CachedCallingNameEntity::class,
         CachedEventEntity::class,
         CachedMemoryEntity::class,
+        CachedLendingRecordEntity::class,
         PendingMutationEntity::class,
         SyncConflictEntity::class,
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class RelateYouDatabase : RoomDatabase() {
@@ -35,6 +36,32 @@ abstract class RelateYouDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `cached_lending_records` (
+                        `id` TEXT NOT NULL,
+                        `spaceId` TEXT NOT NULL,
+                        `ownerId` TEXT NOT NULL,
+                        `memberUidsJoined` TEXT NOT NULL,
+                        `personId` TEXT NOT NULL,
+                        `personNameSnapshot` TEXT NOT NULL,
+                        `direction` TEXT NOT NULL,
+                        `itemName` TEXT NOT NULL,
+                        `notes` TEXT NOT NULL,
+                        `givenOrTakenDate` TEXT NOT NULL,
+                        `returnDate` TEXT NOT NULL,
+                        `returned` INTEGER NOT NULL,
+                        `version` INTEGER NOT NULL,
+                        `updatedBy` TEXT NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         @Volatile
         private var INSTANCE: RelateYouDatabase? = null
 
@@ -45,7 +72,7 @@ abstract class RelateYouDatabase : RoomDatabase() {
                     RelateYouDatabase::class.java,
                     "relate_you_cache.db"
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { INSTANCE = it }
             }

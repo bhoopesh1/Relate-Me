@@ -174,10 +174,29 @@ fun PersonProfileScreen(
     val unlinkedTrees = remember(person.id, data.trees) {
         data.trees.filter { !it.archived && person.id !in it.personIds }
     }
-    val directEdges = remember(person.id, data.relationships) {
-        data.relationships.filter { it.personAId == person.id || it.personBId == person.id }
-    }
     val personMap = remember(data.persons) { data.persons.associateBy { it.id } }
+    val directEdges = remember(person.id, data.relationships, personMap) {
+        val raw = data.relationships.filter { it.personAId == person.id || it.personBId == person.id }
+        fun edgeCategory(rel: Relationship): Int = when (rel.typeEnum) {
+            RelationshipType.PARENT_CHILD -> if (rel.personBId == person.id) 0 else 3
+            RelationshipType.PARTNERSHIP -> 1
+            RelationshipType.SIBLING_FALLBACK -> 2
+            RelationshipType.GUARDIANSHIP -> 4
+            RelationshipType.CUSTOM -> 5
+        }
+        raw.groupBy { edgeCategory(it) }
+            .toSortedMap()
+            .values
+            .flatMap { bucket ->
+                CoupleGroupingHelper.sortByPersonBirthOrder(
+                    items = bucket,
+                    personSelector = { rel ->
+                        val otherId = if (rel.personAId == person.id) rel.personBId else rel.personAId
+                        personMap[otherId]
+                    }
+                )
+            }
+    }
     val marriedSpouseEdge = remember(directEdges) {
         directEdges.firstOrNull {
             it.typeEnum == RelationshipType.PARTNERSHIP && it.partnershipEnum == PartnershipStatus.MARRIED
@@ -1188,9 +1207,9 @@ fun PersonProfileScreen(
                     .map { it.personBId }
                     .toSet()
             } else emptySet()
-            data.persons
-                .filter { it.id in peerIds && it.id != person.id }
-                .sortedWith(compareBy({ if (it.birthOrderRank > 0L) 0 else 1 }, { it.birthOrderRank }, { it.fullName }))
+            CoupleGroupingHelper.sortSiblingsByBirthOrder(
+                data.persons.filter { it.id in peerIds && it.id != person.id }
+            )
         }
 
         AlertDialog(

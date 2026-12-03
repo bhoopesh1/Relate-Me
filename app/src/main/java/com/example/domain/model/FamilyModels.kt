@@ -398,6 +398,47 @@ data class FamilyMemory(
 
 @Keep
 @IgnoreExtraProperties
+data class LendingRecord(
+    @DocumentId val id: String = "",
+    val spaceId: String = "",
+    val ownerId: String = "",
+    val memberUids: List<String> = emptyList(),
+    val personId: String = "",
+    val personNameSnapshot: String = "",
+    val direction: String = LendingDirection.LENT.name,
+    val itemName: String = "",
+    val notes: String = "",
+    val givenOrTakenDate: String = "",
+    val returnDate: String = "",
+    val returned: Boolean = false,
+    val version: Long = 1L,
+    val updatedBy: String = "",
+    val createdAt: Timestamp? = null,
+    val updatedAt: Timestamp? = null,
+) {
+    val directionEnum: LendingDirection get() = LendingDirection.safeValueOf(direction)
+
+    fun toCreateMap(): Map<String, Any> = mapOf(
+        "spaceId" to spaceId,
+        "ownerId" to ownerId,
+        "memberUids" to memberUids.distinct().take(25),
+        "personId" to personId.take(128),
+        "personNameSnapshot" to personNameSnapshot.take(140),
+        "direction" to direction,
+        "itemName" to itemName.take(160),
+        "notes" to notes.take(1000),
+        "givenOrTakenDate" to givenOrTakenDate.take(32),
+        "returnDate" to returnDate.take(32),
+        "returned" to returned,
+        "version" to version,
+        "updatedBy" to updatedBy,
+        "createdAt" to FieldValue.serverTimestamp(),
+        "updatedAt" to FieldValue.serverTimestamp()
+    )
+}
+
+@Keep
+@IgnoreExtraProperties
 data class Invitation(
     @DocumentId val id: String = "",
     val spaceId: String = "",

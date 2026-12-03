@@ -420,3 +420,123 @@ test("Calling names, events, memories, and invitations security boundaries", asy
 
   await assertFails(bobDb.collection("invitations").doc("inv_1").get());
 });
+
+test("Lending items CRUD, schema validation, filtered queries, and isolation", async () => {
+  await seedSpace();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const ts = pastDate(10000);
+
+  await assertSucceeds(
+    aliceDb
+      .collection("spaces")
+      .doc(SPACE_ID)
+      .collection("lendingItems")
+      .doc("lend_1")
+      .set({
+        spaceId: SPACE_ID,
+        ownerId: ALICE_UID,
+        memberUids: [ALICE_UID],
+        personId: "p_friend",
+        personNameSnapshot: "Arjun",
+        direction: "LENT",
+        itemName: "Solder Kit",
+        notes: "With extra rosin core wire",
+        givenOrTakenDate: "2026-12-01",
+        returnDate: "2026-12-10",
+        returned: false,
+        version: 1,
+        updatedBy: ALICE_UID,
+        createdAt: ts,
+        updatedAt: ts,
+      })
+  );
+
+  // Filtered list succeeds; unfiltered fails
+  await assertSucceeds(
+    aliceDb
+      .collection("spaces")
+      .doc(SPACE_ID)
+      .collection("lendingItems")
+      .where("memberUids", "array-contains", ALICE_UID)
+      .get()
+  );
+  await assertFails(
+    aliceDb.collection("spaces").doc(SPACE_ID).collection("lendingItems").get()
+  );
+
+  // Partial update to mark returned succeeds
+  await assertSucceeds(
+    aliceDb
+      .collection("spaces")
+      .doc(SPACE_ID)
+      .collection("lendingItems")
+      .doc("lend_1")
+      .update({
+        returned: true,
+        version: 2,
+        updatedBy: ALICE_UID,
+        updatedAt: pastDate(1000),
+      })
+  );
+
+  // Reject invalid direction or empty itemName or @DocumentId `id`
+  await assertFails(
+    aliceDb
+      .collection("spaces")
+      .doc(SPACE_ID)
+      .collection("lendingItems")
+      .doc("lend_bad_dir")
+      .set({
+        spaceId: SPACE_ID,
+        ownerId: ALICE_UID,
+        memberUids: [ALICE_UID],
+        direction: "STOLEN",
+        itemName: "Pen",
+        returned: false,
+        version: 1,
+        updatedBy: ALICE_UID,
+        createdAt: ts,
+        updatedAt: ts,
+      })
+  );
+  await assertFails(
+    aliceDb
+      .collection("spaces")
+      .doc(SPACE_ID)
+      .collection("lendingItems")
+      .doc("lend_bad_id")
+      .set({
+        id: "lend_bad_id",
+        spaceId: SPACE_ID,
+        ownerId: ALICE_UID,
+        memberUids: [ALICE_UID],
+        direction: "BORROWED",
+        itemName: "Bag",
+        returned: false,
+        version: 1,
+        updatedBy: ALICE_UID,
+        createdAt: ts,
+        updatedAt: ts,
+      })
+  );
+
+  // Bob cannot read or update Alice's lending records
+  await assertFails(
+    bobDb
+      .collection("spaces")
+      .doc(SPACE_ID)
+      .collection("lendingItems")
+      .doc("lend_1")
+      .get()
+  );
+  await assertFails(
+    bobDb
+      .collection("spaces")
+      .doc(SPACE_ID)
+      .collection("lendingItems")
+      .doc("lend_1")
+      .delete()
+  );
+});
+

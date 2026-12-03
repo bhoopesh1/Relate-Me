@@ -347,4 +347,58 @@ class CoupleGroupingTest {
         assertEquals("3rd Child", CoupleGroupingHelper.formatOrdinalChildOrder(3L))
         assertEquals("4th Child", CoupleGroupingHelper.formatOrdinalChildOrder(4L))
     }
+
+    @Test
+    fun `children and sibling households order from first-born to last-born by birthDate`() {
+        val father = Person(id = "f1", fullName = "Ramesh", birthDate = "1965-02-10")
+        val mother = Person(id = "m1", fullName = "Lakshmi", birthDate = "1968-07-21")
+        val youngest = Person(id = "c3", fullName = "Zara", birthDate = "2002-11-05")
+        val eldest = Person(id = "c1", fullName = "Kabir", birthDate = "1994-03-18")
+        val middle = Person(id = "c2", fullName = "Ananya", birthDate = "1998-08-09")
+
+        val rels = listOf(
+            Relationship(
+                id = "mar",
+                personAId = father.id,
+                personBId = mother.id,
+                relationshipType = RelationshipType.PARTNERSHIP.name,
+                partnershipStatus = PartnershipStatus.MARRIED.name
+            ),
+            Relationship(id = "pc3", personAId = father.id, personBId = youngest.id, relationshipType = RelationshipType.PARENT_CHILD.name),
+            Relationship(id = "pc1", personAId = father.id, personBId = eldest.id, relationshipType = RelationshipType.PARENT_CHILD.name),
+            Relationship(id = "pc2", personAId = father.id, personBId = middle.id, relationshipType = RelationshipType.PARENT_CHILD.name)
+        )
+
+        val units = CoupleGroupingHelper.buildDisplayUnits(
+            persons = listOf(father, mother, youngest, eldest, middle),
+            relationships = rels,
+            referencePersonId = father.id
+        )
+        val block = units.single() as FamilyDisplayUnit.FamilyBlock
+        assertEquals(listOf("c1", "c2", "c3"), block.unmarriedDependents.map { it.id })
+
+        // Also test SIBLING_HOUSEHOLD without parents orders eldest -> youngest even if younger listed first
+        val sibUnits = CoupleGroupingHelper.buildDisplayUnits(
+            persons = listOf(youngest, middle, eldest),
+            relationships = listOf(
+                Relationship(id = "s1", personAId = youngest.id, personBId = middle.id, relationshipType = RelationshipType.SIBLING_FALLBACK.name),
+                Relationship(id = "s2", personAId = middle.id, personBId = eldest.id, relationshipType = RelationshipType.SIBLING_FALLBACK.name)
+            ),
+            referencePersonId = youngest.id
+        )
+        val sibBlock = sibUnits.single() as FamilyDisplayUnit.FamilyBlock
+        assertEquals(FamilyBlockKind.SIBLING_HOUSEHOLD, sibBlock.blockKind)
+        assertEquals(listOf("c1", "c2", "c3"), sibBlock.members.map { it.id })
+    }
+
+    @Test
+    fun `sortSiblingsByBirthOrder handles mixed birthDate and birthOrderRank deterministically`() {
+        val c3 = Person(id = "c3", fullName = "Third", birthDate = "2001-04-01", birthOrderRank = 3L)
+        val c1 = Person(id = "c1", fullName = "First", birthOrderRank = 1L)
+        val c2 = Person(id = "c2", fullName = "Second", birthDate = "1997-06-12", birthOrderRank = 2L)
+        val undated = Person(id = "c4", fullName = "Unknown")
+
+        val sorted = CoupleGroupingHelper.sortSiblingsByBirthOrder(listOf(undated, c3, c1, c2))
+        assertEquals(listOf("c1", "c2", "c3", "c4"), sorted.map { it.id })
+    }
 }

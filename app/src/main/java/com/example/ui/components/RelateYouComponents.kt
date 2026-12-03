@@ -959,7 +959,7 @@ fun FamilyBlockSummaryCard(
             append(dependents.joinToString(", ") { PersonNameDisambiguator.displayName(it, displayNameByPersonId) })
         } else {
             append("Siblings (${block.members.size}): ")
-            append(dependents.joinToString(", ") { PersonNameDisambiguator.displayName(it, displayNameByPersonId) })
+            append(block.members.joinToString(", ") { PersonNameDisambiguator.displayName(it, displayNameByPersonId) })
         }
     }
 

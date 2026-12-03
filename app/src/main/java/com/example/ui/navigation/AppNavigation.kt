@@ -1,7 +1,6 @@
 package com.example.ui.navigation
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -40,6 +39,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -260,13 +260,10 @@ fun RelateYouAppShell(
                                 }
                             }
 
+                            val tabStateHolder = rememberSaveableStateHolder()
                             Box(modifier = Modifier.weight(1f).fillMaxSize()) {
-                                Crossfade(
-                                    targetState = currentTab,
-                                    animationSpec = tween(160),
-                                    label = "main_tab_crossfade"
-                                ) { activeTab ->
-                                when (activeTab) {
+                                tabStateHolder.SaveableStateProvider(currentTab.route) {
+                                when (currentTab) {
                                     MainTab.HOME -> HomeDashboardScreen(
                                         data = data,
                                         primaryLang = prefs.primaryLanguage,
@@ -389,6 +386,10 @@ fun RelateYouAppShell(
                                         onSaveEvent = viewModel::saveEvent,
                                         onDeleteEvent = viewModel::deleteEvent,
                                         onSaveMemory = viewModel::saveMemory,
+                                        onSaveLendingRecord = viewModel::saveLendingRecord,
+                                        onToggleLendingReturned = viewModel::toggleLendingReturned,
+                                        onDeleteLendingRecord = viewModel::deleteLendingRecord,
+                                        onQuickAddPersonForLending = viewModel::quickAddPersonForLending,
                                         onOpenPerson = { pid -> viewModel.selectPerson(pid) },
                                         onEditRelationship = { rel -> editingRelationship = rel }
                                     )

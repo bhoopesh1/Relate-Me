@@ -134,6 +134,21 @@ interface RelateYouDao {
     @Query("DELETE FROM cached_memories WHERE spaceId = :spaceId")
     suspend fun clearMemoriesForSpace(spaceId: String)
 
+    @Query("SELECT * FROM cached_lending_records WHERE spaceId = :spaceId")
+    fun observeLendingRecords(spaceId: String): Flow<List<CachedLendingRecordEntity>>
+
+    @Query("SELECT * FROM cached_lending_records WHERE spaceId = :spaceId")
+    suspend fun getLendingRecordsForSpace(spaceId: String): List<CachedLendingRecordEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertLendingRecords(items: List<CachedLendingRecordEntity>)
+
+    @Query("DELETE FROM cached_lending_records WHERE id = :recordId")
+    suspend fun deleteLendingRecordById(recordId: String)
+
+    @Query("DELETE FROM cached_lending_records WHERE spaceId = :spaceId")
+    suspend fun clearLendingRecordsForSpace(spaceId: String)
+
     @Query("SELECT * FROM pending_mutations ORDER BY createdAtMillis ASC")
     fun observePendingMutations(): Flow<List<PendingMutationEntity>>
 

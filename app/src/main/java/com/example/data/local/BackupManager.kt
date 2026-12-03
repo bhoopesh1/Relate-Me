@@ -6,6 +6,7 @@ import com.example.domain.model.CustomRelationTemplate
 import com.example.domain.model.FamilyEvent
 import com.example.domain.model.FamilyMemory
 import com.example.domain.model.FamilyTree
+import com.example.domain.model.LendingRecord
 import com.example.domain.model.Person
 import com.example.domain.model.Relationship
 import com.squareup.moshi.JsonClass
@@ -117,6 +118,19 @@ data class BackupMemoryDto(
 )
 
 @JsonClass(generateAdapter = true)
+data class BackupLendingRecordDto(
+    val id: String = "",
+    val personId: String = "",
+    val personNameSnapshot: String = "",
+    val direction: String = "LENT",
+    val itemName: String = "",
+    val notes: String = "",
+    val givenOrTakenDate: String = "",
+    val returnDate: String = "",
+    val returned: Boolean = false,
+)
+
+@JsonClass(generateAdapter = true)
 data class BackupDocumentDto(
     val schemaVersion: Int = 1,
     val app: String = "Relate-Me",
@@ -128,6 +142,7 @@ data class BackupDocumentDto(
     val callingNames: List<BackupCallingNameDto> = emptyList(),
     val events: List<BackupEventDto> = emptyList(),
     val memories: List<BackupMemoryDto> = emptyList(),
+    val lendingRecords: List<BackupLendingRecordDto> = emptyList(),
 )
 
 data class BackupPayload(
@@ -140,6 +155,7 @@ data class BackupPayload(
     val callingNames: List<CustomCallingName>,
     val events: List<FamilyEvent>,
     val memories: List<FamilyMemory>,
+    val lendingRecords: List<LendingRecord> = emptyList(),
 )
 
 data class BackupImportPreview(
@@ -170,6 +186,7 @@ object BackupManager {
         callingNames: List<CustomCallingName>,
         events: List<FamilyEvent>,
         memories: List<FamilyMemory>,
+        lendingRecords: List<LendingRecord> = emptyList(),
     ): String {
         val doc = BackupDocumentDto(
             schemaVersion = CURRENT_SCHEMA,
@@ -277,6 +294,19 @@ object BackupManager {
                     mediaUri = it.mediaUri,
                     voiceNoteUri = it.voiceNoteUri,
                     linkedPersonIds = it.linkedPersonIds
+                )
+            },
+            lendingRecords = lendingRecords.map {
+                BackupLendingRecordDto(
+                    id = it.id,
+                    personId = it.personId,
+                    personNameSnapshot = it.personNameSnapshot,
+                    direction = it.direction,
+                    itemName = it.itemName,
+                    notes = it.notes,
+                    givenOrTakenDate = it.givenOrTakenDate,
+                    returnDate = it.returnDate,
+                    returned = it.returned
                 )
             }
         )
@@ -406,6 +436,20 @@ object BackupManager {
                 )
             }
 
+            val lending = doc.lendingRecords.map {
+                LendingRecord(
+                    id = it.id,
+                    personId = it.personId,
+                    personNameSnapshot = it.personNameSnapshot,
+                    direction = it.direction,
+                    itemName = it.itemName,
+                    notes = it.notes,
+                    givenOrTakenDate = it.givenOrTakenDate,
+                    returnDate = it.returnDate,
+                    returned = it.returned
+                )
+            }
+
             val duplicateNames = persons.mapNotNull { candidate ->
                 val matches = RelationshipGraphEngine.findPotentialDuplicates(
                     existingPersons,
@@ -424,7 +468,8 @@ object BackupManager {
                 customTemplates = templates,
                 callingNames = names,
                 events = events,
-                memories = memories
+                memories = memories,
+                lendingRecords = lending
             )
 
             Result.success(

@@ -389,7 +389,100 @@ object CallingNameResolver {
     }
 
     /**
-     * Searches persons across names, nicknames, city, country, tree names,
+     * Precomputes a single lowercase search corpus string per person ID so interactive search
+     * filtering runs in sub-millisecond time without re-evaluating calling rules per keystroke.
+     */
+    fun buildSearchIndex(
+        persons: List<Person>,
+        trees: List<FamilyTree>,
+        customNames: List<CustomCallingName>,
+        relationsByPersonId: Map<String, List<ResolvedRelation>>,
+        callingNamesByPersonId: Map<String, List<Pair<ResolvedRelation, List<ResolvedCallingName>>>>,
+        activeLanguages: List<String>,
+        regionCode: String,
+        displayNameByPersonId: Map<String, String> = emptyMap(),
+        referencePersonId: String? = null,
+        legacyPersonScopeOwnerId: String? = null,
+    ): Map<String, String> {
+        val treesByPersonId = mutableMapOf<String, MutableList<FamilyTree>>()
+        trees.forEach { t ->
+            t.personIds.forEach { pid ->
+                treesByPersonId.getOrPut(pid) { mutableListOf() }.add(t)
+            }
+        }
+        val langSet = activeLanguages.map { it.lowercase() }.toSet()
+        return persons.associate { person ->
+            val memberTrees = treesByPersonId[person.id].orEmpty()
+            val rels = relationsByPersonId[person.id].orEmpty()
+            val customMatches = customNames.filter {
+                (it.targetType == CallingNameTargetType.PERSON.name && it.targetId == person.id) ||
+                    (it.targetType == CallingNameTargetType.RELATIONSHIP.name &&
+                        it.targetId.startsWith("closeone:${person.id}:")) ||
+                    (it.targetType == CallingNameTargetType.RELATIONSHIP.name &&
+                        !referencePersonId.isNullOrBlank() &&
+                        (it.targetId.startsWith("pair:$referencePersonId:${person.id}") ||
+                            it.targetId.startsWith("title:$referencePersonId:${person.id}")))
+            }
+            val precomputedPairs = callingNamesByPersonId[person.id]
+            val resolvedTerms = if (precomputedPairs != null) {
+                precomputedPairs.flatMap { (_, terms) ->
+                    terms.filter { it.languageCode.lowercase() in langSet }
+                }
+            } else {
+                rels.flatMap { rel ->
+                    activeLanguages.map { lang ->
+                        resolveForLanguage(
+                            relation = rel,
+                            targetPersonId = person.id,
+                            languageCode = lang,
+                            regionCode = regionCode,
+                            customNames = customNames,
+                            fromPersonId = referencePersonId,
+                            legacyPersonScopeOwnerId = legacyPersonScopeOwnerId
+                        )
+                    }
+                }
+            }
+            val corpus = buildString {
+                fun appendToken(s: String?) {
+                    if (!s.isNullOrBlank()) {
+                        append(s.lowercase())
+                        append('\n')
+                    }
+                }
+                appendToken(person.fullName)
+                appendToken(displayNameByPersonId[person.id])
+                appendToken(person.nickname)
+                appendToken(person.city)
+                appendToken(person.district)
+                appendToken(person.state)
+                appendToken(person.country)
+                appendToken(person.occupation)
+                memberTrees.forEach {
+                    appendToken(it.treeName)
+                    appendToken(it.description)
+                }
+                rels.forEach {
+                    appendToken(it.displayTitle)
+                    appendToken(it.autoDetectedTitle)
+                    appendToken(it.chainDescription)
+                }
+                customMatches.forEach {
+                    appendToken(it.callingName)
+                    appendToken(it.transliteration)
+                    if (isCloseOneTargetId(it.targetId)) appendToken(it.familyTradition)
+                }
+                resolvedTerms.forEach {
+                    appendToken(it.displayTerm)
+                    appendToken(it.transliteration)
+                }
+            }
+            person.id to corpus
+        }
+    }
+
+    /**
+     * Searches persons across names, nicknames, city, district, state, country, tree names,
      * relationship titles, AND all multilingual calling names (native scripts + transliterations).
      */
     fun searchPersonsMultilingual(
@@ -406,60 +499,18 @@ object CallingNameResolver {
     ): List<Person> {
         val q = query.trim().lowercase()
         if (q.isEmpty()) return persons
-        return persons.filter { person ->
-            val memberTrees = trees.filter { person.id in it.personIds }
-            val rels = relationsByPersonId[person.id].orEmpty()
-            val customMatches = customNames.filter {
-                (it.targetType == CallingNameTargetType.PERSON.name && it.targetId == person.id) ||
-                    (it.targetType == CallingNameTargetType.RELATIONSHIP.name &&
-                        it.targetId.startsWith("closeone:${person.id}:")) ||
-                    (it.targetType == CallingNameTargetType.RELATIONSHIP.name &&
-                        !referencePersonId.isNullOrBlank() &&
-                        (it.targetId.startsWith("pair:$referencePersonId:${person.id}") ||
-                            it.targetId.startsWith("title:$referencePersonId:${person.id}")))
-            }
-            val resolvedTerms = rels.flatMap { rel ->
-                activeLanguages.map { lang ->
-                    resolveForLanguage(
-                        relation = rel,
-                        targetPersonId = person.id,
-                        languageCode = lang,
-                        regionCode = regionCode,
-                        customNames = customNames,
-                        fromPersonId = referencePersonId,
-                        legacyPersonScopeOwnerId = legacyPersonScopeOwnerId
-                    )
-                }
-            }
-            val searchable = buildList {
-                add(person.fullName)
-                displayNameByPersonId[person.id]?.let { add(it) }
-                add(person.nickname)
-                add(person.city)
-                add(person.district)
-                add(person.state)
-                add(person.country)
-                add(person.occupation)
-                memberTrees.forEach {
-                    add(it.treeName)
-                    if (it.description.isNotBlank()) add(it.description)
-                }
-                rels.forEach {
-                    add(it.displayTitle)
-                    it.autoDetectedTitle?.let { orig -> add(orig) }
-                    add(it.chainDescription)
-                }
-                customMatches.forEach {
-                    add(it.callingName)
-                    add(it.transliteration)
-                    if (isCloseOneTargetId(it.targetId)) add(it.familyTradition)
-                }
-                resolvedTerms.forEach {
-                    add(it.displayTerm)
-                    add(it.transliteration)
-                }
-            }
-            searchable.any { it.lowercase().contains(q) }
-        }
+        val index = buildSearchIndex(
+            persons = persons,
+            trees = trees,
+            customNames = customNames,
+            relationsByPersonId = relationsByPersonId,
+            callingNamesByPersonId = emptyMap(),
+            activeLanguages = activeLanguages,
+            regionCode = regionCode,
+            displayNameByPersonId = displayNameByPersonId,
+            referencePersonId = referencePersonId,
+            legacyPersonScopeOwnerId = legacyPersonScopeOwnerId
+        )
+        return persons.filter { person -> index[person.id]?.contains(q) == true }
     }
 }

@@ -1,6 +1,7 @@
 package com.example.domain.engine
 
 import com.example.domain.model.BiologicalStatus
+import com.example.domain.model.BirthOrder
 import com.example.domain.model.PartnershipStatus
 import com.example.domain.model.Person
 import com.example.domain.model.Relationship
@@ -63,6 +64,95 @@ sealed interface FamilyDisplayUnit {
 }
 
 object CoupleGroupingHelper {
+
+    fun birthOrderRankPriority(order: BirthOrder): Int = when (order) {
+        BirthOrder.ELDER -> 0
+        BirthOrder.UNKNOWN -> 1
+        BirthOrder.YOUNGER -> 2
+    }
+
+    fun birthOrderComparator(
+        fallbackIndexByPersonId: Map<String, Int> = emptyMap(),
+        prioritizeExplicitRank: Boolean = false,
+    ): Comparator<Person> = if (prioritizeExplicitRank) {
+        compareBy<Person>(
+            { if (it.birthOrderRank > 0L) 0 else 1 },
+            { if (it.birthOrderRank > 0L) it.birthOrderRank else Long.MAX_VALUE },
+            { DateFormatHelper.chronologicalSortKey(it.birthDate) },
+            { birthOrderRankPriority(it.birthOrderEnum) },
+            { fallbackIndexByPersonId[it.id] ?: Int.MAX_VALUE },
+            { it.fullName.lowercase() }
+        )
+    } else {
+        compareBy<Person>(
+            { DateFormatHelper.chronologicalSortKey(it.birthDate) },
+            { if (it.birthOrderRank > 0L) 0 else 1 },
+            { if (it.birthOrderRank > 0L) it.birthOrderRank else Long.MAX_VALUE },
+            { birthOrderRankPriority(it.birthOrderEnum) },
+            { fallbackIndexByPersonId[it.id] ?: Int.MAX_VALUE },
+            { it.fullName.lowercase() }
+        )
+    }
+
+    fun sortSiblingsByBirthOrder(
+        siblings: List<Person>,
+        fallbackIndexByPersonId: Map<String, Int> = emptyMap(),
+    ): List<Person> {
+        if (siblings.size <= 1) return siblings
+        val useRankFirst = siblings.any { it.birthOrderRank > 0L } &&
+            siblings.none {
+                it.birthOrderRank <= 0L && DateFormatHelper.chronologicalSortKey(it.birthDate) != "9999-99-99"
+            }
+        return siblings.sortedWith(
+            birthOrderComparator(
+                fallbackIndexByPersonId = fallbackIndexByPersonId,
+                prioritizeExplicitRank = useRankFirst
+            )
+        )
+    }
+
+    fun <T> sortByPersonBirthOrder(
+        items: List<T>,
+        personSelector: (T) -> Person?,
+        fallbackIndexByItem: Map<T, Int> = emptyMap(),
+    ): List<T> {
+        if (items.size <= 1) return items
+        val people = items.mapNotNull(personSelector)
+        val useRankFirst = people.any { it.birthOrderRank > 0L } &&
+            people.none {
+                it.birthOrderRank <= 0L && DateFormatHelper.chronologicalSortKey(it.birthDate) != "9999-99-99"
+            }
+        return items.sortedWith(
+            compareBy<T>(
+                {
+                    val p = personSelector(it)
+                    if (useRankFirst) {
+                        if ((p?.birthOrderRank ?: 0L) > 0L) 0 else 1
+                    } else 0
+                },
+                {
+                    val p = personSelector(it)
+                    if (useRankFirst) {
+                        if ((p?.birthOrderRank ?: 0L) > 0L) p!!.birthOrderRank else Long.MAX_VALUE
+                    } else 0L
+                },
+                { personSelector(it)?.let { p -> DateFormatHelper.chronologicalSortKey(p.birthDate) } ?: "9999-99-99" },
+                {
+                    val p = personSelector(it)
+                    if (!useRankFirst && (p?.birthOrderRank ?: 0L) > 0L) 0 else if (!useRankFirst) 1 else 0
+                },
+                {
+                    val p = personSelector(it)
+                    if (!useRankFirst) {
+                        if ((p?.birthOrderRank ?: 0L) > 0L) p!!.birthOrderRank else Long.MAX_VALUE
+                    } else 0L
+                },
+                { personSelector(it)?.let { p -> birthOrderRankPriority(p.birthOrderEnum) } ?: 1 },
+                { fallbackIndexByItem[it] ?: Int.MAX_VALUE },
+                { personSelector(it)?.fullName?.lowercase().orEmpty() }
+            )
+        )
+    }
 
     fun isActiveMarriage(relationship: Relationship): Boolean {
         if (relationship.typeEnum != RelationshipType.PARTNERSHIP) return false
@@ -278,13 +368,7 @@ object CoupleGroupingHelper {
             }
         }
 
-        // 5. Assemble display units preserving child birth order (1, 2, 3...) when assigned.
-        val childOrderComparator = compareBy<Person>(
-            { if (it.birthOrderRank > 0L) 0 else 1 },
-            { if (it.birthOrderRank > 0L) it.birthOrderRank else Long.MAX_VALUE },
-            { DateFormatHelper.chronologicalSortKey(it.birthDate) },
-            { indexById[it.id] ?: Int.MAX_VALUE }
-        )
+        // 5. Assemble display units preserving first-born to last-born birth order.
         val dependentsByOwner = mutableMapOf<FamilyOwner, MutableList<Person>>()
         for (person in persons) {
             val owner = ownerByPersonId[person.id] ?: continue
@@ -301,9 +385,11 @@ object CoupleGroupingHelper {
             when (owner) {
                 is FamilyOwner.Married -> {
                     val pair = pairByUnitId[owner.unitId] ?: continue
-                    val deps = dependentsByOwner[owner].orEmpty()
-                        .filter { it.id != pair.partnerA.id && it.id != pair.partnerB.id }
-                        .sortedWith(childOrderComparator)
+                    val deps = sortSiblingsByBirthOrder(
+                        siblings = dependentsByOwner[owner].orEmpty()
+                            .filter { it.id != pair.partnerA.id && it.id != pair.partnerB.id },
+                        fallbackIndexByPersonId = indexById
+                    )
                     units.add(
                         FamilyDisplayUnit.FamilyBlock(
                             unitId = pair.unitId,
@@ -321,9 +407,10 @@ object CoupleGroupingHelper {
                 }
                 is FamilyOwner.SingleParent -> {
                     val parent = personById[owner.parentId] ?: person
-                    val children = dependentsByOwner[owner].orEmpty()
-                        .filter { it.id != parent.id }
-                        .sortedWith(childOrderComparator)
+                    val children = sortSiblingsByBirthOrder(
+                        siblings = dependentsByOwner[owner].orEmpty().filter { it.id != parent.id },
+                        fallbackIndexByPersonId = indexById
+                    )
                     if (children.isEmpty()) {
                         units.add(FamilyDisplayUnit.Single(parent))
                     } else {
@@ -344,10 +431,19 @@ object CoupleGroupingHelper {
                     if (members.size <= 1) {
                         units.add(FamilyDisplayUnit.Single(members.firstOrNull() ?: person))
                     } else {
-                        val head = personById[owner.rootPersonId] ?: members.first()
-                        val siblings = members
-                            .filter { it.id != head.id }
-                            .sortedWith(childOrderComparator)
+                        val hasAnyBirthData = members.any {
+                            it.birthOrderRank > 0L ||
+                                DateFormatHelper.chronologicalSortKey(it.birthDate) != "9999-99-99" ||
+                                it.birthOrderEnum != com.example.domain.model.BirthOrder.UNKNOWN
+                        }
+                        val orderedMembers = if (hasAnyBirthData) {
+                            sortSiblingsByBirthOrder(members, indexById)
+                        } else {
+                            val rootHead = personById[owner.rootPersonId] ?: members.first()
+                            listOf(rootHead) + members.filter { it.id != rootHead.id }
+                        }
+                        val head = orderedMembers.first()
+                        val siblings = orderedMembers.drop(1)
                         units.add(
                             FamilyDisplayUnit.FamilyBlock(
                                 unitId = "family_${head.id}",

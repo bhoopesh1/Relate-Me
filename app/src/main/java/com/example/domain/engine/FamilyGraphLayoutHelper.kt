@@ -41,43 +41,36 @@ object FamilyGraphLayoutHelper {
                     it.typeEnum == RelationshipType.CUSTOM)
         }
 
-        val hasParents = structuralRels
-            .filter { it.typeEnum == RelationshipType.PARENT_CHILD }
-            .map { it.personBId }
-            .toSet()
-        val hasChildren = structuralRels
-            .filter { it.typeEnum == RelationshipType.PARENT_CHILD }
-            .map { it.personAId }
-            .toSet()
+        // Pre-index structural adjacency once so BFS runs in O(V + E) instead of scanning all edges per node.
+        val structuralNeighbors = HashMap<String, MutableList<Pair<String, Int>>>(persons.size)
+        val hasParents = HashSet<String>()
+        val hasChildren = HashSet<String>()
+        structuralRels.forEach { rel ->
+            when (rel.typeEnum) {
+                RelationshipType.PARENT_CHILD -> {
+                    hasParents.add(rel.personBId)
+                    hasChildren.add(rel.personAId)
+                    structuralNeighbors.getOrPut(rel.personAId) { mutableListOf() }.add(rel.personBId to 1)
+                    structuralNeighbors.getOrPut(rel.personBId) { mutableListOf() }.add(rel.personAId to -1)
+                }
+                RelationshipType.PARTNERSHIP, RelationshipType.SIBLING_FALLBACK -> {
+                    structuralNeighbors.getOrPut(rel.personAId) { mutableListOf() }.add(rel.personBId to 0)
+                    structuralNeighbors.getOrPut(rel.personBId) { mutableListOf() }.add(rel.personAId to 0)
+                }
+                else -> Unit
+            }
+        }
 
         fun bfsStructuralComponent(seedId: String, seedLevel: Int): Map<String, Int> {
-            val local = mutableMapOf<String, Int>()
-            local[seedId] = seedLevel
+            val local = mutableMapOf(seedId to seedLevel)
             val queue = ArrayDeque<String>().apply { add(seedId) }
             while (queue.isNotEmpty()) {
                 val curr = queue.removeFirst()
                 val lvl = local[curr] ?: seedLevel
-                structuralRels.forEach { rel ->
-                    when (rel.typeEnum) {
-                        RelationshipType.PARENT_CHILD -> {
-                            if (rel.personAId == curr && rel.personBId !in local && rel.personBId !in levels) {
-                                local[rel.personBId] = lvl + 1
-                                queue.add(rel.personBId)
-                            } else if (rel.personBId == curr && rel.personAId !in local && rel.personAId !in levels) {
-                                local[rel.personAId] = lvl - 1
-                                queue.add(rel.personAId)
-                            }
-                        }
-                        RelationshipType.PARTNERSHIP, RelationshipType.SIBLING_FALLBACK -> {
-                            if (rel.personAId == curr && rel.personBId !in local && rel.personBId !in levels) {
-                                local[rel.personBId] = lvl
-                                queue.add(rel.personBId)
-                            } else if (rel.personBId == curr && rel.personAId !in local && rel.personAId !in levels) {
-                                local[rel.personAId] = lvl
-                                queue.add(rel.personAId)
-                            }
-                        }
-                        else -> {}
+                structuralNeighbors[curr].orEmpty().forEach { (nextId, delta) ->
+                    if (nextId !in local && nextId !in levels) {
+                        local[nextId] = lvl + delta
+                        queue.add(nextId)
                     }
                 }
             }
@@ -112,7 +105,6 @@ object FamilyGraphLayoutHelper {
         val mainMinLevel = levels.values.minOrNull() ?: 0
         for (p in persons) {
             if (p.id in levels) continue
-            // Pick the top ancestor of this unvisited component when available
             val seed = bfsStructuralComponent(p.id, 0)
             val topInComponent = seed.keys
                 .firstOrNull { it !in hasParents && it in hasChildren }
@@ -129,9 +121,46 @@ object FamilyGraphLayoutHelper {
         return levels
     }
 
+    private fun unitRepresentativePerson(
+        unit: FamilyDisplayUnit,
+        upperPersonIds: Set<String>,
+        parentsByChild: Map<String, Set<String>>,
+    ): Person = when (unit) {
+        is FamilyDisplayUnit.Single -> unit.person
+        is FamilyDisplayUnit.FamilyBlock -> {
+            if (upperPersonIds.isNotEmpty()) {
+                val branchChild = unit.members.firstOrNull { member ->
+                    parentsByChild[member.id]?.any { it in upperPersonIds } == true
+                }
+                if (branchChild != null) return branchChild
+            }
+            if (unit.blockKind == FamilyBlockKind.SIBLING_HOUSEHOLD) {
+                CoupleGroupingHelper.sortSiblingsByBirthOrder(unit.members).firstOrNull() ?: unit.headPartnerA
+            } else {
+                unit.headPartnerA
+            }
+        }
+    }
+
+    private fun sortUnitsInRowByBirthOrder(
+        units: List<FamilyDisplayUnit>,
+        upperPersonIds: Set<String>,
+        parentsByChild: Map<String, Set<String>>,
+        originalOrder: Map<String, Int>,
+    ): List<FamilyDisplayUnit> {
+        if (units.size <= 1) return units
+        val fallbackByUnit = units.associateWith { originalOrder[it.unitId] ?: Int.MAX_VALUE }
+        return CoupleGroupingHelper.sortByPersonBirthOrder(
+            items = units,
+            personSelector = { unit -> unitRepresentativePerson(unit, upperPersonIds, parentsByChild) },
+            fallbackIndexByItem = fallbackByUnit
+        )
+    }
+
     /**
      * Groups display units into sorted generation rows, ordering units inside each row
-     * by the average X-slot of connected upper-row units (barycenter) to reduce line crossings.
+     * by the average X-slot of connected upper-row units (barycenter) to reduce line crossings,
+     * and strictly sorting units sharing the same parent alignment from first-born to last-born left-to-right.
      */
     fun buildOrderedGenerationRows(
         displayUnits: List<FamilyDisplayUnit>,
@@ -159,7 +188,11 @@ object FamilyGraphLayoutHelper {
         }.toSortedMap()
 
         val neighborsByUnit = mutableMapOf<String, MutableSet<String>>()
+        val parentsByChild = mutableMapOf<String, MutableSet<String>>()
         relationships.forEach { rel ->
+            if (rel.typeEnum == RelationshipType.PARENT_CHILD) {
+                parentsByChild.getOrPut(rel.personBId) { mutableSetOf() }.add(rel.personAId)
+            }
             val uA = unitIdByPersonId[rel.personAId] ?: return@forEach
             val uB = unitIdByPersonId[rel.personBId] ?: return@forEach
             if (uA != uB) {
@@ -169,30 +202,59 @@ object FamilyGraphLayoutHelper {
         }
 
         val placedXSlot = mutableMapOf<String, Double>()
+        val placedPersonIds = mutableSetOf<String>()
         val result = mutableListOf<Pair<Int, List<FamilyDisplayUnit>>>()
 
         rawByLevel.forEach { (lvl, rowUnits) ->
             val ordered = if (placedXSlot.isEmpty()) {
-                rowUnits
-            } else {
-                rowUnits.sortedWith(
-                    compareBy<FamilyDisplayUnit>(
-                        { unit ->
-                            val upperPositions = neighborsByUnit[unit.unitId]
-                                .orEmpty()
-                                .mapNotNull { placedXSlot[it] }
-                            if (upperPositions.isNotEmpty()) {
-                                upperPositions.average()
-                            } else {
-                                Double.MAX_VALUE / 2.0 + (originalOrder[unit.unitId] ?: 0)
-                            }
-                        },
-                        { originalOrder[it.unitId] ?: Int.MAX_VALUE }
-                    )
+                sortUnitsInRowByBirthOrder(
+                    units = rowUnits,
+                    upperPersonIds = emptySet(),
+                    parentsByChild = parentsByChild,
+                    originalOrder = originalOrder
                 )
+            } else {
+                val connectedBuckets = sortedMapOf<Double, MutableList<FamilyDisplayUnit>>()
+                val unconnectedUnits = mutableListOf<FamilyDisplayUnit>()
+
+                rowUnits.forEach { unit ->
+                    val upperPositions = neighborsByUnit[unit.unitId]
+                        .orEmpty()
+                        .mapNotNull { placedXSlot[it] }
+                    if (upperPositions.isNotEmpty()) {
+                        val avg = (upperPositions.average() * 10_000.0).toLong() / 10_000.0
+                        connectedBuckets.getOrPut(avg) { mutableListOf() }.add(unit)
+                    } else {
+                        unconnectedUnits.add(unit)
+                    }
+                }
+
+                buildList {
+                    connectedBuckets.values.forEach { bucket ->
+                        addAll(
+                            sortUnitsInRowByBirthOrder(
+                                units = bucket,
+                                upperPersonIds = placedPersonIds,
+                                parentsByChild = parentsByChild,
+                                originalOrder = originalOrder
+                            )
+                        )
+                    }
+                    if (unconnectedUnits.isNotEmpty()) {
+                        addAll(
+                            sortUnitsInRowByBirthOrder(
+                                units = unconnectedUnits,
+                                upperPersonIds = emptySet(),
+                                parentsByChild = parentsByChild,
+                                originalOrder = originalOrder
+                            )
+                        )
+                    }
+                }
             }
             ordered.forEachIndexed { idx, unit ->
                 placedXSlot[unit.unitId] = idx.toDouble()
+                unit.members.forEach { placedPersonIds.add(it.id) }
             }
             result.add(lvl to ordered)
         }
@@ -304,7 +366,7 @@ object FamilyGraphLayoutHelper {
      * Plans a neat "blocks around the main connected one" arrangement:
      * - When the connected graph spans <= 1 generation level (e.g., friends/colleagues/custom links
      *   or isolated blocks), uses a centered radial plan with the main connected unit at the center
-     *   and all remaining blocks arranged symmetrically around it.
+     *   and all remaining blocks arranged symmetrically around it in first-born to last-born order.
      * - When the connected graph spans >= 2 vertical generations, preserves the top-to-bottom tree
      *   rows for connected units and separates isolated blocks to flank the connected tree cleanly.
      */
@@ -323,6 +385,7 @@ object FamilyGraphLayoutHelper {
                 isolatedUnits = emptyList()
             )
         }
+        val originalOrder = displayUnits.mapIndexed { idx, u -> u.unitId to idx }.toMap()
         val baseRows = buildOrderedGenerationRows(displayUnits, relationships, levels)
         val unitIdByPersonId = buildMap {
             displayUnits.forEach { unit ->
@@ -348,10 +411,22 @@ object FamilyGraphLayoutHelper {
             isolatedPool.addAll(isolated)
         }
 
+        val sortedIsolated = sortUnitsInRowByBirthOrder(
+            units = isolatedPool,
+            upperPersonIds = emptySet(),
+            parentsByChild = emptyMap(),
+            originalOrder = originalOrder
+        )
+
         val mainUnit = selectMainConnectedUnit(displayUnits, relationships, referencePersonId)
         val useRadial = connectedRows.size <= 1
         val surrounding = if (useRadial && mainUnit != null) {
-            displayUnits.filter { it.unitId != mainUnit.unitId }
+            sortUnitsInRowByBirthOrder(
+                units = displayUnits.filter { it.unitId != mainUnit.unitId },
+                upperPersonIds = emptySet(),
+                parentsByChild = emptyMap(),
+                originalOrder = originalOrder
+            )
         } else {
             emptyList()
         }
@@ -361,7 +436,7 @@ object FamilyGraphLayoutHelper {
             centerUnit = mainUnit,
             surroundingUnits = surrounding,
             connectedGenerationRows = connectedRows,
-            isolatedUnits = isolatedPool
+            isolatedUnits = sortedIsolated
         )
     }
 }

@@ -97,6 +97,8 @@ service cloud.firestore {
              data.living is bool &&
              (!('photoUri' in data) || (data.photoUri is string && data.photoUri.size() <= 1000)) &&
              (!('country' in data) || (data.country is string && data.country.size() <= 100)) &&
+             (!('state' in data) || (data.state is string && data.state.size() <= 100)) &&
+             (!('district' in data) || (data.district is string && data.district.size() <= 100)) &&
              (!('city' in data) || (data.city is string && data.city.size() <= 100)) &&
              (!('occupation' in data) || (data.occupation is string && data.occupation.size() <= 120)) &&
              (!('languagesSpoken' in data) || isValidStringList(data.languagesSpoken, 25, 32)) &&
@@ -199,6 +201,23 @@ service cloud.firestore {
              hasValidTimestamps(data);
     }
 
+    function isValidLendingRecord(data, spaceId) {
+      return data.spaceId is string && data.spaceId == spaceId &&
+             data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+             data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 25 &&
+             (!('personId' in data) || (data.personId is string && data.personId.size() <= 128)) &&
+             (!('personNameSnapshot' in data) || (data.personNameSnapshot is string && data.personNameSnapshot.size() <= 140)) &&
+             data.direction in ['LENT', 'BORROWED'] &&
+             data.itemName is string && data.itemName.size() >= 1 && data.itemName.size() <= 160 &&
+             (!('notes' in data) || (data.notes is string && data.notes.size() <= 1000)) &&
+             (!('givenOrTakenDate' in data) || (data.givenOrTakenDate is string && data.givenOrTakenDate.size() <= 32)) &&
+             (!('returnDate' in data) || (data.returnDate is string && data.returnDate.size() <= 32)) &&
+             data.returned is bool &&
+             data.version is int && data.version >= 1 &&
+             data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128 &&
+             hasValidTimestamps(data);
+    }
+
     function isValidInvitation(data) {
       return data.spaceId is string && data.spaceId.size() >= 1 && data.spaceId.size() <= 128 &&
              data.treeId is string && data.treeId.size() >= 1 && data.treeId.size() <= 128 &&
@@ -270,7 +289,7 @@ service cloud.firestore {
                          incoming().ownerId == request.auth.uid &&
                          request.auth.uid in incoming().memberUids &&
                          incoming().keys().hasAll(['spaceId', 'ownerId', 'memberUids', 'fullName', 'gender', 'birthOrder', 'living', 'hiddenFromGuests', 'version', 'updatedBy', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['spaceId', 'ownerId', 'memberUids', 'fullName', 'nickname', 'gender', 'birthDate', 'deathDate', 'birthOrder', 'birthOrderRank', 'living', 'photoUri', 'country', 'city', 'occupation', 'languagesSpoken', 'notes', 'hiddenFromGuests', 'version', 'updatedBy', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['spaceId', 'ownerId', 'memberUids', 'fullName', 'nickname', 'gender', 'birthDate', 'deathDate', 'birthOrder', 'birthOrderRank', 'living', 'photoUri', 'country', 'state', 'district', 'city', 'occupation', 'languagesSpoken', 'notes', 'hiddenFromGuests', 'version', 'updatedBy', 'createdAt', 'updatedAt']) &&
                          isValidPerson(incoming(), spaceId) &&
                          exists(/databases/$(database)/documents/spaces/$(spaceId));
         allow update: if isSignedIn() && isValidId(personId) &&
@@ -279,7 +298,7 @@ service cloud.firestore {
                          incoming().ownerId == existing().ownerId &&
                          incoming().createdAt == existing().createdAt &&
                          isValidPerson(incoming(), spaceId) &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'nickname', 'gender', 'birthDate', 'deathDate', 'birthOrder', 'birthOrderRank', 'living', 'photoUri', 'country', 'city', 'occupation', 'languagesSpoken', 'notes', 'hiddenFromGuests', 'memberUids', 'version', 'updatedBy', 'updatedAt']);
+                         incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'nickname', 'gender', 'birthDate', 'deathDate', 'birthOrder', 'birthOrderRank', 'living', 'photoUri', 'country', 'state', 'district', 'city', 'occupation', 'languagesSpoken', 'notes', 'hiddenFromGuests', 'memberUids', 'version', 'updatedBy', 'updatedAt']);
         allow delete: if isSignedIn() && isValidId(personId) && existing().ownerId == request.auth.uid;
       }
 
@@ -400,6 +419,26 @@ service cloud.firestore {
                          isValidFamilyMemory(incoming(), spaceId) &&
                          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'memoryType', 'eventDate', 'mediaUri', 'voiceNoteUri', 'linkedPersonIds', 'memberUids', 'updatedAt']);
         allow delete: if isSignedIn() && isValidId(memoryId) && existing().ownerId == request.auth.uid;
+      }
+
+      match /lendingItems/{lendingId} {
+        allow list: if isSignedIn() && isSpaceMember(resource.data);
+        allow get: if isSignedIn() && isValidId(lendingId) && isSpaceMember(existing());
+        allow create: if isSignedIn() && isValidId(lendingId) &&
+                         incoming().ownerId == request.auth.uid &&
+                         request.auth.uid in incoming().memberUids &&
+                         incoming().keys().hasAll(['spaceId', 'ownerId', 'memberUids', 'direction', 'itemName', 'returned', 'version', 'updatedBy', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['spaceId', 'ownerId', 'memberUids', 'personId', 'personNameSnapshot', 'direction', 'itemName', 'notes', 'givenOrTakenDate', 'returnDate', 'returned', 'version', 'updatedBy', 'createdAt', 'updatedAt']) &&
+                         isValidLendingRecord(incoming(), spaceId) &&
+                         exists(/databases/$(database)/documents/spaces/$(spaceId));
+        allow update: if isSignedIn() && isValidId(lendingId) &&
+                         isSpaceMember(existing()) &&
+                         incoming().spaceId == existing().spaceId &&
+                         incoming().ownerId == existing().ownerId &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidLendingRecord(incoming(), spaceId) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['personId', 'personNameSnapshot', 'direction', 'itemName', 'notes', 'givenOrTakenDate', 'returnDate', 'returned', 'memberUids', 'version', 'updatedBy', 'updatedAt']);
+        allow delete: if isSignedIn() && isValidId(lendingId) && existing().ownerId == request.auth.uid;
       }
     }
 

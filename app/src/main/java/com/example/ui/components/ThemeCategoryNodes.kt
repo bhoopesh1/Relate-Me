@@ -12,8 +12,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.GenericShape
@@ -41,6 +43,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.domain.engine.DateFormatHelper
+import com.example.domain.engine.FamilyDisplayUnit
+import com.example.domain.engine.PersonNameDisambiguator
 import com.example.domain.model.Gender
 import com.example.domain.model.Person
 import com.example.domain.model.RelationshipType
@@ -981,6 +985,153 @@ fun RealTreeLeafNode(
                     )
                     MilestoneDatesBadgeRow(
                         birthDate = person.birthDate,
+                        anniversaryDate = anniversaryDate,
+                        darkSurface = false
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun RealTreeFamilyBranchNode(
+    familyUnit: FamilyDisplayUnit.FamilyBlock,
+    displayNameByPersonId: Map<String, String>,
+    relationLabel: String,
+    anniversaryDate: String,
+    accentColor: Color,
+    isRootAncestor: Boolean,
+    isLinkCandidate: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val leafBorder = when {
+        isLinkCandidate -> VioletPlum
+        isRootAncestor -> Color(0xFF8D4E2A)
+        else -> Color(0xFF15803D)
+    }
+    val surfaceBg = if (isRootAncestor) Color(0xFFFAF3EB) else Color(0xFFF1FBF3)
+    val veinColor = leafBorder.copy(alpha = 0.13f)
+
+    val headA = familyUnit.headPartnerA
+    val headB = familyUnit.headPartnerB
+    val deps = familyUnit.unmarriedDependents
+    val familyTitle = if (headB != null) {
+        val base = PersonNameDisambiguator.formatCoupleTitle(headA, headB, displayNameByPersonId)
+        if (deps.isNotEmpty()) "$base (+${deps.size})" else base
+    } else {
+        "${PersonNameDisambiguator.displayName(headA, displayNameByPersonId)}'s Family"
+    }
+    val visibleAvatars = familyUnit.members.take(3)
+    val extraCount = (familyUnit.members.size - visibleAvatars.size).coerceAtLeast(0)
+    val birthSummary = headA.birthDate.ifBlank { headB?.birthDate.orEmpty() }
+
+    Box(
+        modifier = modifier
+            .widthIn(min = 132.dp, max = 168.dp)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            shape = if (isRootAncestor) RoundedCornerShape(20.dp) else RealTreeLeafCardShape,
+            color = surfaceBg,
+            border = BorderStroke(1.9.dp, leafBorder),
+            shadowElevation = 3.dp
+        ) {
+            Box {
+                Canvas(modifier = Modifier.matchParentSize()) {
+                    val midX = size.width * 0.5f
+                    drawLine(
+                        color = veinColor,
+                        start = Offset(midX, size.height * 0.12f),
+                        end = Offset(midX, size.height * 0.90f),
+                        strokeWidth = 1.4f * density,
+                        cap = StrokeCap.Round
+                    )
+                    drawLine(
+                        color = veinColor,
+                        start = Offset(midX, size.height * 0.42f),
+                        end = Offset(size.width * 0.18f, size.height * 0.28f),
+                        strokeWidth = 1.1f * density,
+                        cap = StrokeCap.Round
+                    )
+                    drawLine(
+                        color = veinColor,
+                        start = Offset(midX, size.height * 0.42f),
+                        end = Offset(size.width * 0.82f, size.height * 0.28f),
+                        strokeWidth = 1.1f * density,
+                        cap = StrokeCap.Round
+                    )
+                }
+                Column(
+                    modifier = Modifier.padding(
+                        start = 14.dp,
+                        end = 14.dp,
+                        top = if (isRootAncestor) 10.dp else 15.dp,
+                        bottom = 10.dp
+                    ),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    val stripW = when (visibleAvatars.size) {
+                        1 -> 30.dp
+                        2 -> 46.dp
+                        else -> if (extraCount > 0) 70.dp else 62.dp
+                    }
+                    Box(modifier = Modifier.width(stripW), contentAlignment = Alignment.CenterStart) {
+                        visibleAvatars.forEachIndexed { idx, member ->
+                            AvatarBadge(
+                                person = member,
+                                size = 28.dp,
+                                modifier = Modifier
+                                    .offset(x = (idx * 16).dp)
+                                    .border(1.5.dp, accentColor, CircleShape)
+                            )
+                        }
+                        if (extraCount > 0) {
+                            Surface(
+                                color = leafBorder,
+                                shape = CircleShape,
+                                modifier = Modifier
+                                    .offset(x = (visibleAvatars.size * 16).dp)
+                                    .size(20.dp)
+                                    .border(1.dp, Color.White, CircleShape)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = "+$extraCount",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontSize = 8.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Text(
+                        text = familyTitle,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF1B2E1E),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center
+                    )
+                    Text(
+                        text = if (isLinkCandidate) "Tap to link" else "$relationLabel • ${familyUnit.members.size} members",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontSize = 9.5.sp,
+                        color = leafBorder,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center
+                    )
+                    MilestoneDatesBadgeRow(
+                        birthDate = birthSummary,
                         anniversaryDate = anniversaryDate,
                         darkSurface = false
                     )

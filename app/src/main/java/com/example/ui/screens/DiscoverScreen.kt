@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.LinkOff
@@ -55,6 +56,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
+import com.example.domain.engine.CoupleGroupingHelper
 import com.example.domain.engine.PersonNameDisambiguator
 import com.example.domain.engine.RelationshipGraphEngine
 import com.example.domain.engine.TreeConnectivityHelper
@@ -176,24 +178,28 @@ fun DiscoverScreen(
         else data.persons.filter { it.id in connectivityScope.connectedPersonIds }
     }
 
-    val connectedSearchResults = remember(
-        searchQuery,
-        connectedPersonsForSearch,
+    val connectedPersonIdsForSearch = remember(connectedPersonsForSearch) {
+        connectedPersonsForSearch.map { it.id }.toSet()
+    }
+
+    val searchIndexByPersonId = remember(
+        data.persons,
         data.trees,
         data.callingNames,
         data.relationsByPersonId,
+        data.callingNamesByPersonId,
         activeLanguages,
         regionCode,
         data.displayNameByPersonId,
         data.referencePerson?.id,
         legacyScopeOwnerId
     ) {
-        CallingNameResolver.searchPersonsMultilingual(
-            query = searchQuery,
-            persons = connectedPersonsForSearch,
+        CallingNameResolver.buildSearchIndex(
+            persons = data.persons,
             trees = data.trees,
             customNames = data.callingNames,
             relationsByPersonId = data.relationsByPersonId,
+            callingNamesByPersonId = data.callingNamesByPersonId,
             activeLanguages = activeLanguages,
             regionCode = regionCode,
             displayNameByPersonId = data.displayNameByPersonId,
@@ -202,42 +208,41 @@ fun DiscoverScreen(
         )
     }
 
-    val allSearchResults = remember(
-        searchQuery,
-        data.persons,
-        data.trees,
-        data.callingNames,
-        data.relationsByPersonId,
-        activeLanguages,
-        regionCode,
-        data.displayNameByPersonId,
-        data.referencePerson?.id,
-        legacyScopeOwnerId
-    ) {
-        CallingNameResolver.searchPersonsMultilingual(
-            query = searchQuery,
-            persons = data.persons,
-            trees = data.trees,
-            customNames = data.callingNames,
-            relationsByPersonId = data.relationsByPersonId,
-            activeLanguages = activeLanguages,
-            regionCode = regionCode,
-            displayNameByPersonId = data.displayNameByPersonId,
-            referencePersonId = data.referencePerson?.id,
-            legacyPersonScopeOwnerId = legacyScopeOwnerId
-        )
+    val branchNamesByPersonId = remember(data.trees) {
+        buildMap<String, MutableList<String>> {
+            data.trees.forEach { tree ->
+                if (!tree.archived) {
+                    tree.personIds.forEach { pid ->
+                        getOrPut(pid) { mutableListOf() }.add(tree.treeName)
+                    }
+                }
+            }
+        }
+    }
+
+    val allSearchResults = remember(searchQuery, data.persons, searchIndexByPersonId) {
+        val q = searchQuery.trim().lowercase()
+        val matched = if (q.isEmpty()) data.persons
+        else data.persons.filter { p -> searchIndexByPersonId[p.id]?.contains(q) == true }
+        CoupleGroupingHelper.sortSiblingsByBirthOrder(matched)
+    }
+
+    val connectedSearchResults = remember(allSearchResults, connectedPersonIdsForSearch) {
+        if (connectedPersonIdsForSearch.size == allSearchResults.size) allSearchResults
+        else allSearchResults.filter { it.id in connectedPersonIdsForSearch }
     }
 
     val searchResults = if (includeUnconnectedTreesInSearch) allSearchResults else connectedSearchResults
     val excludedUnconnectedCount = (allSearchResults.size - connectedSearchResults.size).coerceAtLeast(0)
 
     val smartResults = remember(smartQueryType, personAId, data.persons, data.relationships, includeHiddenForSelf) {
-        if (personAId.isBlank() || smartQueryType == null) emptyList()
+        val raw = if (personAId.isBlank() || smartQueryType == null) emptyList()
         else when (smartQueryType) {
             "COUSINS" -> RelationshipGraphEngine.findCousins(personAId, data.persons, data.relationships, includeHiddenForSelf)
             "MOTHER_SIBLINGS" -> RelationshipGraphEngine.findMothersSiblings(personAId, data.persons, data.relationships, includeHiddenForSelf)
             else -> emptyList()
         }
+        CoupleGroupingHelper.sortByPersonBirthOrder(raw, { it.first })
     }
 
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
@@ -256,13 +261,23 @@ fun DiscoverScreen(
                 )
             }
 
-            // Multilingual Connected-Trees Search Bar
-            item {
+            // Multilingual Connected-Trees Search Bar + Immediate Results directly under the Search Box itself
+            item(key = "discover_search_bar_item") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = searchQuery,
                         onValueChange = onSearchQueryChange,
                         leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                        trailingIcon = if (searchQuery.isNotEmpty()) {
+                            {
+                                IconButton(
+                                    onClick = { onSearchQueryChange("") },
+                                    modifier = Modifier.testTag("discover_clear_search_button")
+                                ) {
+                                    Icon(Icons.Filled.Close, contentDescription = "Clear search")
+                                }
+                            }
+                        } else null,
                         label = { Text("Search across connected trees (name, city, district, relation)") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
@@ -270,7 +285,65 @@ fun DiscoverScreen(
                             .fillMaxWidth()
                             .testTag("multilingual_search_input")
                     )
-                    if (connectivityScope.connectedTreeIds.isNotEmpty()) {
+
+                    if (searchQuery.isNotBlank()) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.testTag("discover_search_results_header")
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Search Results (${searchResults.size})",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                if (connectivityScope.unconnectedTreeIds.isNotEmpty()) {
+                                    FilterChip(
+                                        selected = includeUnconnectedTreesInSearch,
+                                        onClick = { includeUnconnectedTreesInSearch = !includeUnconnectedTreesInSearch },
+                                        label = {
+                                            Text(
+                                                if (includeUnconnectedTreesInSearch) {
+                                                    "All Trees"
+                                                } else if (excludedUnconnectedCount > 0) {
+                                                    "+$excludedUnconnectedCount Unconnected"
+                                                } else {
+                                                    "Connected (${connectivityScope.connectedTreeIds.size})"
+                                                }
+                                            )
+                                        },
+                                        modifier = Modifier.testTag("search_scope_all_chip")
+                                    )
+                                }
+                            }
+                            if (!includeUnconnectedTreesInSearch && excludedUnconnectedCount > 0) {
+                                Text(
+                                    text = "$excludedUnconnectedCount match(es) in unconnected trees hidden (tap chip to include).",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            if (searchResults.isEmpty()) {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = "No profiles matched \"$searchQuery\".",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(12.dp)
+                                    )
+                                }
+                            }
+                        }
+                    } else if (connectivityScope.connectedTreeIds.isNotEmpty()) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -298,11 +371,8 @@ fun DiscoverScreen(
                                     onClick = { includeUnconnectedTreesInSearch = !includeUnconnectedTreesInSearch },
                                     label = {
                                         Text(
-                                            if (excludedUnconnectedCount > 0 && !includeUnconnectedTreesInSearch) {
-                                                "Include Unconnected ($excludedUnconnectedCount)"
-                                            } else {
-                                                "All Trees"
-                                            }
+                                            if (includeUnconnectedTreesInSearch) "All Trees"
+                                            else "Include Unconnected"
                                         )
                                     },
                                     modifier = Modifier.testTag("search_scope_all_chip")
@@ -313,38 +383,14 @@ fun DiscoverScreen(
                 }
             }
 
-            // Immediate Search Results directly under the Search Bar when typing a query
+            // Immediate Search Results directly below the Search Bar item
             if (searchQuery.isNotBlank()) {
-                item(key = "discover_search_results_header") {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(
-                            text = "Matches for \"$searchQuery\" (${searchResults.size})",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                        if (!includeUnconnectedTreesInSearch && excludedUnconnectedCount > 0) {
-                            Text(
-                                text = "$excludedUnconnectedCount match(es) in unconnected trees hidden (no connection to active tree).",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        if (searchResults.isEmpty()) {
-                            Text(
-                                text = "No profiles matched \"$searchQuery\".",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                }
-
                 items(searchResults, key = { "search_${it.id}" }) { person ->
                     PersonSummaryCard(
                         person = person,
                         relations = data.relationsByPersonId[person.id].orEmpty(),
                         callingPairs = data.callingNamesByPersonId[person.id].orEmpty(),
-                        branchNames = data.trees.filter { !it.archived && person.id in it.personIds }.map { it.treeName },
+                        branchNames = branchNamesByPersonId[person.id].orEmpty(),
                         displayNameByPersonId = data.displayNameByPersonId,
                         onClick = { onOpenPerson(person.id) }
                     )
@@ -680,7 +726,7 @@ fun DiscoverScreen(
                         person = person,
                         relations = data.relationsByPersonId[person.id].orEmpty(),
                         callingPairs = data.callingNamesByPersonId[person.id].orEmpty(),
-                        branchNames = data.trees.filter { !it.archived && person.id in it.personIds }.map { it.treeName },
+                        branchNames = branchNamesByPersonId[person.id].orEmpty(),
                         displayNameByPersonId = data.displayNameByPersonId,
                         onClick = { onOpenPerson(person.id) }
                     )

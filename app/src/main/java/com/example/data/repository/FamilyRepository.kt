@@ -9,6 +9,7 @@ import com.example.data.local.BackupPayload
 import com.example.data.local.CachedCallingNameEntity
 import com.example.data.local.CachedCustomTemplateEntity
 import com.example.data.local.CachedEventEntity
+import com.example.data.local.CachedLendingRecordEntity
 import com.example.data.local.CachedMemoryEntity
 import com.example.data.local.CachedPersonEntity
 import com.example.data.local.CachedPrivateContactEntity
@@ -35,6 +36,8 @@ import com.example.domain.model.FamilySpace
 import com.example.domain.model.FamilyTree
 import com.example.domain.model.Gender
 import com.example.domain.model.Invitation
+import com.example.domain.model.LendingDirection
+import com.example.domain.model.LendingRecord
 import com.example.domain.model.MemoryType
 import com.example.domain.model.PartnershipStatus
 import com.example.domain.model.Person
@@ -178,9 +181,11 @@ class FamilyRepository(private val context: Context) {
             val guestCalling = dao.getCallingNamesForSpace(GUEST_SPACE_ID).map { it.toDomain() }
             val guestEvents = dao.getEventsForSpace(GUEST_SPACE_ID).map { it.toDomain() }
             val guestMemories = dao.getMemoriesForSpace(GUEST_SPACE_ID).map { it.toDomain() }
+            val guestLending = dao.getLendingRecordsForSpace(GUEST_SPACE_ID).map { it.toDomain() }
 
             val hasMeaningfulData = guestPersons.size > 1 || guestTrees.size > 1 || guestRels.isNotEmpty() ||
-                guestEvents.isNotEmpty() || guestMemories.isNotEmpty() || guestCalling.isNotEmpty()
+                guestEvents.isNotEmpty() || guestMemories.isNotEmpty() || guestCalling.isNotEmpty() ||
+                guestLending.isNotEmpty()
             var totalMigrated = 0
             if (hasMeaningfulData) {
                 val payload = BackupPayload(
@@ -192,7 +197,8 @@ class FamilyRepository(private val context: Context) {
                     customTemplates = guestTemplates,
                     callingNames = guestCalling,
                     events = guestEvents,
-                    memories = guestMemories
+                    memories = guestMemories,
+                    lendingRecords = guestLending
                 )
                 importBackupPayload(cloudSpace, cloudUid, payload).getOrThrow()
                 totalMigrated += guestPersons.size
@@ -209,7 +215,8 @@ class FamilyRepository(private val context: Context) {
                 val altCalling = dao.getCallingNamesForSpace(altSpace.id).map { it.toDomain() }
                 val altEvents = dao.getEventsForSpace(altSpace.id).map { it.toDomain() }
                 val altMemories = dao.getMemoriesForSpace(altSpace.id).map { it.toDomain() }
-                if (altPersons.isNotEmpty() || altTrees.isNotEmpty()) {
+                val altLending = dao.getLendingRecordsForSpace(altSpace.id).map { it.toDomain() }
+                if (altPersons.isNotEmpty() || altTrees.isNotEmpty() || altLending.isNotEmpty()) {
                     val cloudAltId = "${SpaceHelper.CLOUD_ALT_PREFIX}${UUID.randomUUID().toString().take(10)}"
                     val cloudAltSpace = FamilySpace(
                         id = cloudAltId,
@@ -228,7 +235,8 @@ class FamilyRepository(private val context: Context) {
                         customTemplates = altTemplates,
                         callingNames = altCalling,
                         events = altEvents,
-                        memories = altMemories
+                        memories = altMemories,
+                        lendingRecords = altLending
                     )
                     importBackupPayload(cloudAltSpace, cloudUid, altPayload).getOrThrow()
                     totalMigrated += altPersons.size
@@ -253,6 +261,7 @@ class FamilyRepository(private val context: Context) {
         dao.clearCallingNamesForSpace(spaceId)
         dao.clearEventsForSpace(spaceId)
         dao.clearMemoriesForSpace(spaceId)
+        dao.clearLendingRecordsForSpace(spaceId)
     }
 
     // --- Cloud User Profile & Space Bootstrapping ---
@@ -566,6 +575,24 @@ class FamilyRepository(private val context: Context) {
         }
     }
 
+    fun observeLendingRecords(spaceId: String, uid: String): Flow<List<LendingRecord>> {
+        if (isGuestUid(uid)) {
+            return dao.observeLendingRecords(spaceId).map { list -> list.map { it.toDomain() } }
+        }
+        return observeQueryList(
+            query = db.collection("spaces").document(spaceId).collection("lendingItems")
+                .whereArrayContains("memberUids", uid),
+            path = "spaces/$spaceId/lendingItems",
+            clazz = LendingRecord::class.java,
+            onCacheWrite = { list ->
+                dao.clearLendingRecordsForSpace(spaceId)
+                dao.upsertLendingRecords(list.map { CachedLendingRecordEntity.fromDomain(it) })
+            }
+        ).catch {
+            dao.observeLendingRecords(spaceId).collect { cached -> emit(cached.map { it.toDomain() }) }
+        }
+    }
+
     fun observeInvitations(uid: String): Flow<List<Invitation>> {
         if (isGuestUid(uid)) return flowOf(emptyList())
         return observeQueryList(
@@ -735,7 +762,7 @@ class FamilyRepository(private val context: Context) {
                 val spaceDoc = db.collection("spaces").document(spaceId)
                 val subcollections = listOf(
                     "trees", "persons", "privateContacts", "relationships",
-                    "customTemplates", "callingNames", "events", "memories"
+                    "customTemplates", "callingNames", "events", "memories", "lendingItems"
                 )
                 for (sub in subcollections) {
                     val snaps = spaceDoc.collection(sub).whereEqualTo("ownerId", uid).get().await()
@@ -1702,6 +1729,90 @@ class FamilyRepository(private val context: Context) {
         }
     }
 
+    suspend fun saveLendingRecord(
+        space: FamilySpace,
+        uid: String,
+        record: LendingRecord,
+    ): Result<LendingRecord> {
+        val cleanItem = record.itemName.trim().take(160)
+        if (cleanItem.isBlank()) {
+            return Result.failure(IllegalArgumentException("Please enter the item or thing name."))
+        }
+        val isNew = record.id.isBlank()
+        val id = if (isNew) "lend_${UUID.randomUUID().toString().take(10)}" else record.id
+        val normalized = record.copy(
+            id = id,
+            spaceId = space.id,
+            ownerId = record.ownerId.ifBlank { uid },
+            memberUids = space.memberUids.ifEmpty { listOf(uid) },
+            personId = record.personId.trim().take(128),
+            personNameSnapshot = record.personNameSnapshot.trim().take(140),
+            direction = LendingDirection.safeValueOf(record.direction).name,
+            itemName = cleanItem,
+            notes = record.notes.trim().take(1000),
+            givenOrTakenDate = record.givenOrTakenDate.trim().take(32),
+            returnDate = record.returnDate.trim().take(32),
+            updatedBy = uid
+        )
+
+        if (isGuestUid(uid)) {
+            val stored = if (isNew) normalized else normalized.copy(version = normalized.version + 1L)
+            dao.upsertLendingRecords(listOf(CachedLendingRecordEntity.fromDomain(stored)))
+            return Result.success(stored)
+        }
+
+        return try {
+            val docRef = db.collection("spaces").document(space.id)
+                .collection("lendingItems").document(id)
+            if (isNew) {
+                docRef.set(normalized.toCreateMap()).await()
+            } else {
+                val remoteSnap = docRef.get().await()
+                val remoteVer = remoteSnap.getLong("version") ?: normalized.version
+                val nextVer = maxOf(normalized.version, remoteVer) + 1L
+                docRef.update(
+                    mapOf(
+                        "personId" to normalized.personId,
+                        "personNameSnapshot" to normalized.personNameSnapshot,
+                        "direction" to normalized.direction,
+                        "itemName" to normalized.itemName,
+                        "notes" to normalized.notes,
+                        "givenOrTakenDate" to normalized.givenOrTakenDate,
+                        "returnDate" to normalized.returnDate,
+                        "returned" to normalized.returned,
+                        "memberUids" to normalized.memberUids.distinct().take(25),
+                        "version" to nextVer,
+                        "updatedBy" to uid,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(normalized)
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            queueIfOffline(e, space.id, "lendingItems", id, "UPSERT", "Save lending item $cleanItem", normalized.version)
+            handleFirestoreError(e, OperationType.WRITE, "spaces/${space.id}/lendingItems/$id")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteLendingRecord(spaceId: String, uid: String, recordId: String): Result<Unit> {
+        if (isGuestUid(uid)) {
+            dao.deleteLendingRecordById(recordId)
+            return Result.success(Unit)
+        }
+        return try {
+            db.collection("spaces").document(spaceId)
+                .collection("lendingItems").document(recordId)
+                .delete().await()
+            Result.success(Unit)
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            handleFirestoreError(e, OperationType.DELETE, "spaces/$spaceId/lendingItems/$recordId")
+            Result.failure(e)
+        }
+    }
+
     suspend fun createInvitation(
         space: FamilySpace,
         uid: String,
@@ -1840,6 +1951,17 @@ class FamilyRepository(private val context: Context) {
                     linkedPersonIds = mem.linkedPersonIds.map { idRemap[it] ?: it }
                 )
             }
+            val importedLending = payload.lendingRecords.map { rec ->
+                rec.copy(
+                    id = "lend_${UUID.randomUUID().toString().take(10)}",
+                    spaceId = space.id,
+                    ownerId = uid,
+                    memberUids = space.memberUids.ifEmpty { listOf(uid) },
+                    personId = idRemap[rec.personId] ?: rec.personId,
+                    version = 1L,
+                    updatedBy = uid
+                )
+            }
 
             if (isGuestUid(uid)) {
                 dao.upsertPersons(importedPersons.map { CachedPersonEntity.fromDomain(it) })
@@ -1849,6 +1971,7 @@ class FamilyRepository(private val context: Context) {
                 dao.upsertCallingNames(importedNames.map { CachedCallingNameEntity.fromDomain(it) })
                 dao.upsertEvents(importedEvents.map { CachedEventEntity.fromDomain(it) })
                 dao.upsertMemories(importedMemories.map { CachedMemoryEntity.fromDomain(it) })
+                dao.upsertLendingRecords(importedLending.map { CachedLendingRecordEntity.fromDomain(it) })
                 return Result.success(Unit)
             }
 
@@ -1859,6 +1982,7 @@ class FamilyRepository(private val context: Context) {
             importedNames.forEach { db.collection("spaces").document(space.id).collection("callingNames").document(it.id).set(it.toCreateMap()).await() }
             importedEvents.forEach { db.collection("spaces").document(space.id).collection("events").document(it.id).set(it.toCreateMap()).await() }
             importedMemories.forEach { db.collection("spaces").document(space.id).collection("memories").document(it.id).set(it.toCreateMap()).await() }
+            importedLending.forEach { db.collection("spaces").document(space.id).collection("lendingItems").document(it.id).set(it.toCreateMap()).await() }
 
             Result.success(Unit)
         } catch (e: Exception) {

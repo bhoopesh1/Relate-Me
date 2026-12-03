@@ -2,16 +2,9 @@ package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.AnimationVector2D
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.VectorConverter
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.expandVertically
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -138,6 +131,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.DialogProperties
 import com.example.domain.engine.CoupleGroupingHelper
 import com.example.domain.engine.DateFormatHelper
 import com.example.domain.engine.FamilyBlockKind
@@ -173,6 +167,8 @@ import com.example.ui.theme.DeceasedAccent
 import com.example.ui.theme.DeceasedSurface
 import com.example.ui.theme.HeritageNavy
 import com.example.ui.theme.LivingAccent
+import com.example.ui.theme.LocalAdaptiveScreenMetrics
+import com.example.ui.theme.responsiveDialogModifier
 import com.example.ui.theme.LivingSurface
 import com.example.ui.theme.LocalAppDateFormat
 import com.example.ui.theme.RoseCoral
@@ -577,8 +573,8 @@ fun FamilyTreesScreen(
             // Tap-outside scrim when the top tab is pulled down
             androidx.compose.animation.AnimatedVisibility(
                 visible = isControlsExpanded,
-                enter = fadeIn(),
-                exit = fadeOut()
+                enter = fadeIn(animationSpec = tween(100)),
+                exit = fadeOut(animationSpec = tween(80))
             ) {
                 Box(
                     modifier = Modifier
@@ -589,10 +585,11 @@ fun FamilyTreesScreen(
             }
 
             // Pull-down Controls & Tree Switcher Tab Overlay (keeps canvas size constant!)
+            val adaptiveMetrics = LocalAdaptiveScreenMetrics.current
             androidx.compose.animation.AnimatedVisibility(
                 visible = isControlsExpanded,
-                enter = slideInVertically { -it } + expandVertically(expandFrom = Alignment.Top) + fadeIn(),
-                exit = slideOutVertically { -it } + shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut(),
+                enter = fadeIn(animationSpec = tween(110)),
+                exit = fadeOut(animationSpec = tween(90)),
                 modifier = Modifier.align(Alignment.TopCenter)
             ) {
                 Surface(
@@ -609,7 +606,7 @@ fun FamilyTreesScreen(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(max = 460.dp)
+                                .heightIn(max = adaptiveMetrics.dialogMaxBodyHeight)
                                 .verticalScroll(rememberScrollState())
                                 .padding(horizontal = 16.dp, vertical = 10.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -1024,11 +1021,19 @@ fun FamilyTreesScreen(
     // Active Tree Management Dialog
     val activeTree = data.activeTree
     if (showTreeActionsDialog && activeTree != null) {
+        val adaptiveMetrics = LocalAdaptiveScreenMetrics.current
         AlertDialog(
             onDismissRequest = { showTreeActionsDialog = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+            modifier = responsiveDialogModifier(),
             title = { Text("Manage \"${activeTree.treeName}\"") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    modifier = Modifier
+                        .heightIn(max = adaptiveMetrics.dialogMaxBodyHeight)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     Text(
                         text = activeTree.description.ifBlank { "Category: ${activeTree.branchCategory} • ${activeTree.personIds.size} members" },
                         style = MaterialTheme.typography.bodySmall,
@@ -1129,15 +1134,18 @@ fun FamilyTreesScreen(
     }
 
     if (showLinkExistingDialog && activeTree != null) {
+        val adaptiveMetrics = LocalAdaptiveScreenMetrics.current
         val candidates = data.persons.filter { it.id !in activeTree.personIds }
         AlertDialog(
             onDismissRequest = { showLinkExistingDialog = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+            modifier = responsiveDialogModifier(),
             title = { Text("Link Relative to ${activeTree.treeName}") },
             text = {
                 if (candidates.isEmpty()) {
                     Text("All existing relatives are already linked to this tree.")
                 } else {
-                    LazyColumn(modifier = Modifier.height(260.dp)) {
+                    LazyColumn(modifier = Modifier.heightIn(min = 120.dp, max = adaptiveMetrics.dialogMaxBodyHeight)) {
                         items(candidates, key = { it.id }) { p ->
                             Row(
                                 modifier = Modifier
@@ -1169,14 +1177,22 @@ fun FamilyTreesScreen(
     }
 
     if (showMergeDialog && activeTree != null) {
+        val adaptiveMetrics = LocalAdaptiveScreenMetrics.current
         val others = data.trees.filter { it.id != activeTree.id }
         var targetTree by remember { mutableStateOf(others.firstOrNull()) }
         var archiveAfter by remember { mutableStateOf(true) }
         AlertDialog(
             onDismissRequest = { showMergeDialog = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+            modifier = responsiveDialogModifier(),
             title = { Text("Merge \"${activeTree.treeName}\"") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(
+                    modifier = Modifier
+                        .heightIn(max = adaptiveMetrics.dialogMaxBodyHeight)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                     Text("Select the destination tree. Shared Person IDs are deduplicated automatically.")
                     others.forEach { t ->
                         Row(
@@ -1210,6 +1226,7 @@ fun FamilyTreesScreen(
     }
 
     if (showMarriageBridgeDialog && data.persons.size >= 2) {
+        val adaptiveMetrics = LocalAdaptiveScreenMetrics.current
         var personA by remember { mutableStateOf(data.persons.first()) }
         var personB by remember { mutableStateOf(data.persons.last()) }
         var partnershipStatus by remember { mutableStateOf(PartnershipStatus.MARRIED) }
@@ -1220,9 +1237,16 @@ fun FamilyTreesScreen(
         val marriageDateFormat = LocalAppDateFormat.current
         AlertDialog(
             onDismissRequest = { showMarriageBridgeDialog = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+            modifier = responsiveDialogModifier(),
             title = { Text("Connect Branches via Marriage") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(
+                    modifier = Modifier
+                        .heightIn(max = adaptiveMetrics.dialogMaxBodyHeight)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                     Text("Select two people from any branches to create a marriage partnership edge.", style = MaterialTheme.typography.bodySmall)
                     ExposedDropdownMenuBox(expanded = expA, onExpandedChange = { expA = it }) {
                         OutlinedTextField(
@@ -1319,13 +1343,21 @@ fun FamilyTreesScreen(
     }
 
     if (showShareDialog && activeTree != null) {
+        val adaptiveMetrics = LocalAdaptiveScreenMetrics.current
         var role by remember { mutableStateOf("VIEWER") }
         var email by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { showShareDialog = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+            modifier = responsiveDialogModifier(),
             title = { Text("Share \"${activeTree.treeName}\"") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    modifier = Modifier
+                        .heightIn(max = adaptiveMetrics.dialogMaxBodyHeight)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     Text("Generate an invite code with role-based permissions:", style = MaterialTheme.typography.bodySmall)
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf("VIEWER", "CONTRIBUTOR", "EDITOR").forEach { r ->
@@ -1660,10 +1692,7 @@ private fun InteractiveGraphCanvas(
                 val anim = Animatable(0f)
                 anim.animateTo(
                     targetValue = 1f,
-                    animationSpec = spring(
-                        dampingRatio = Spring.DampingRatioNoBouncy,
-                        stiffness = Spring.StiffnessMediumLow
-                    )
+                    animationSpec = tween(durationMillis = 150)
                 ) {
                     val t = value
                     movingIds.forEach { id ->
@@ -1711,10 +1740,7 @@ private fun InteractiveGraphCanvas(
                 val progress = Animatable(0f)
                 progress.animateTo(
                     targetValue = 1f,
-                    animationSpec = spring(
-                        dampingRatio = Spring.DampingRatioNoBouncy,
-                        stiffness = Spring.StiffnessMediumLow
-                    )
+                    animationSpec = tween(durationMillis = 160)
                 ) {
                     val t = value
                     val curZoom = startZoom + (clampedZoom - startZoom) * t
@@ -3712,12 +3738,16 @@ private fun LinkTwoBlocksDialog(
         }
     }
 
+    val adaptiveMetrics = LocalAdaptiveScreenMetrics.current
+
     AlertDialog(
         onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+        modifier = responsiveDialogModifier(),
         title = { Text("Link Two Blocks") },
         text = {
             LazyColumn(
-                modifier = Modifier.height(430.dp),
+                modifier = Modifier.heightIn(max = adaptiveMetrics.dialogMaxBodyHeight),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 // Block 1 section

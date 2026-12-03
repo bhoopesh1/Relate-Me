@@ -325,7 +325,7 @@ fun HomeDashboardScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
@@ -335,25 +335,28 @@ fun HomeDashboardScreen(
                                 "Alternate Spaces (${alternateSpaces.size})"
                             },
                             style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             OutlinedButton(
                                 onClick = onCreateAlternateSpaceClick,
                                 modifier = Modifier.testTag("home_create_alternate_space_button"),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
                             ) {
                                 Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(4.dp))
-                                Text("New Space")
+                                Text("New Space", maxLines = 1, softWrap = false)
                             }
                             if (data.spaces.size > 1) {
                                 FilledTonalButton(
                                     onClick = onOpenSpacesManager,
                                     modifier = Modifier.testTag("home_manage_spaces_button"),
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
                                 ) {
-                                    Text("Switch")
+                                    Text("Switch", maxLines = 1, softWrap = false)
                                 }
                             }
                         }
@@ -417,7 +420,7 @@ fun HomeDashboardScreen(
                                         color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
                                     ),
                                     modifier = Modifier
-                                        .width(196.dp)
+                                        .widthIn(min = 160.dp, max = 210.dp)
                                         .testTag("home_space_chip_${sp.id}")
                                         .clickable { onSwitchSpace(sp.id) }
                                 ) {
@@ -586,29 +589,32 @@ fun HomeDashboardScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
                             text = "Family Trees (${data.trees.count { !it.archived }})",
                             style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             OutlinedButton(
                                 onClick = onCreateTreeClick,
                                 modifier = Modifier.testTag("home_create_tree_button"),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
                             ) {
                                 Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(4.dp))
-                                Text("New Tree")
+                                Text("New Tree", maxLines = 1, softWrap = false)
                             }
                             FilledTonalButton(
                                 onClick = onOpenTreesClick,
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
                             ) {
-                                Text("Explore")
+                                Text("Explore", maxLines = 1, softWrap = false)
                             }
                         }
                     }
@@ -718,18 +724,21 @@ fun HomeDashboardScreen(
             item {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
                         text = "Family Members (${data.persons.size})",
                         style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f)
                     )
                     Text(
                         text = "All relation names shown below",
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -812,7 +821,7 @@ private fun OtherFamiliesSummaryCard(
             color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
         ),
         modifier = Modifier
-            .width(220.dp)
+            .widthIn(min = 170.dp, max = 230.dp)
             .testTag("home_other_families_card")
             .clickable(onClick = onClick)
     ) {
@@ -963,7 +972,7 @@ private fun TreeSwitcherCard(
             color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
         ),
         modifier = Modifier
-            .width(220.dp)
+            .widthIn(min = 170.dp, max = 230.dp)
             .testTag("tree_card_${tree.id}")
             .clickable(onClick = onClick)
     ) {

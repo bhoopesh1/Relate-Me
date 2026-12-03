@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -26,6 +27,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Login
 import androidx.compose.material.icons.automirrored.filled.Logout
@@ -84,6 +86,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import com.example.data.local.BackupImportPreview
 import com.example.domain.i18n.KinshipTerminologyCatalog
 import com.example.domain.i18n.LanguageRegistry
@@ -99,6 +102,8 @@ import com.example.domain.model.SpaceHelper
 import com.example.domain.model.ThemeMode
 import com.example.domain.model.VisualMode
 import com.example.ui.components.ConnectionStylePreviewLine
+import com.example.ui.theme.LocalAdaptiveScreenMetrics
+import com.example.ui.theme.responsiveDialogModifier
 import com.example.ui.viewmodel.WorkspaceData
 
 private data class ConnectionPresetSeed(
@@ -1157,12 +1162,15 @@ fun ProfileAndSettingsScreen(
     }
 
     if (showComparisonDialog) {
+        val adaptiveMetrics = LocalAdaptiveScreenMetrics.current
         val selected = remember { mutableStateListOf<String>().apply { addAll(comparisonLangs) } }
         AlertDialog(
             onDismissRequest = { showComparisonDialog = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+            modifier = responsiveDialogModifier(),
             title = { Text("Comparison Languages") },
             text = {
-                LazyColumn(modifier = Modifier.height(340.dp)) {
+                LazyColumn(modifier = Modifier.heightIn(max = adaptiveMetrics.dialogMaxBodyHeight)) {
                     items(LanguageRegistry.allLanguages.size) { idx ->
                         val lang = LanguageRegistry.allLanguages[idx]
                         val checked = lang.code in selected
@@ -1189,15 +1197,18 @@ fun ProfileAndSettingsScreen(
     }
 
     if (!exportJsonOutput.isNullOrBlank()) {
+        val adaptiveMetrics = LocalAdaptiveScreenMetrics.current
         AlertDialog(
             onDismissRequest = onClearExportJson,
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+            modifier = responsiveDialogModifier(),
             title = { Text("Relate-Me Backup JSON") },
             text = {
                 OutlinedTextField(
                     value = exportJsonOutput,
                     onValueChange = {},
                     readOnly = true,
-                    modifier = Modifier.fillMaxWidth().height(260.dp)
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp, max = adaptiveMetrics.dialogMaxBodyHeight)
                 )
             },
             confirmButton = {
@@ -1215,20 +1226,28 @@ fun ProfileAndSettingsScreen(
     }
 
     if (showImportDialog) {
+        val adaptiveMetrics = LocalAdaptiveScreenMetrics.current
         var rawJson by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = {
                 onCancelImport()
                 showImportDialog = false
             },
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+            modifier = responsiveDialogModifier(),
             title = { Text("Import Family Backup JSON") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    modifier = Modifier
+                        .heightIn(max = adaptiveMetrics.dialogMaxBodyHeight)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     OutlinedTextField(
                         value = rawJson,
                         onValueChange = { rawJson = it },
                         label = { Text("Paste Relate-Me Backup JSON") },
-                        modifier = Modifier.fillMaxWidth().height(180.dp)
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 110.dp, max = 200.dp)
                     )
                     if (importPreview != null) {
                         Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = RoundedCornerShape(10.dp)) {
@@ -1272,14 +1291,22 @@ fun ProfileAndSettingsScreen(
     }
 
     editingBuiltInType?.let { targetType ->
+        val adaptiveMetrics = LocalAdaptiveScreenMetrics.current
         val currentSpec = connectionStyleConfig.specFor(targetType)
         var pickedStyle by remember(targetType) { mutableStateOf(currentSpec.lineStyle) }
         var pickedColor by remember(targetType) { mutableStateOf(currentSpec.colorToken) }
         AlertDialog(
             onDismissRequest = { editingBuiltInType = null },
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+            modifier = responsiveDialogModifier(),
             title = { Text("Edit ${targetType.displayLabel} Style") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(
+                    modifier = Modifier
+                        .heightIn(max = adaptiveMetrics.dialogMaxBodyHeight)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -1340,12 +1367,20 @@ fun ProfileAndSettingsScreen(
     }
 
     if (editingNonBioStyle) {
+        val adaptiveMetrics = LocalAdaptiveScreenMetrics.current
         var pickedStyle by remember { mutableStateOf(connectionStyleConfig.nonBioOverrideStyle) }
         AlertDialog(
             onDismissRequest = { editingNonBioStyle = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+            modifier = responsiveDialogModifier(),
             title = { Text("Step / Adoptive / Divorced Form") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(
+                    modifier = Modifier
+                        .heightIn(max = adaptiveMetrics.dialogMaxBodyHeight)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -1392,12 +1427,15 @@ fun ProfileAndSettingsScreen(
         var colorToken by remember(existing?.id) { mutableStateOf(EdgeColorToken.safeValueOf(existing?.colorToken)) }
         var lineStyle by remember(existing?.id) { mutableStateOf(EdgeLineStyle.safeValueOf(existing?.lineStyle)) }
 
+        val adaptiveMetrics = LocalAdaptiveScreenMetrics.current
         AlertDialog(
             onDismissRequest = { showTemplateEditorDialog = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+            modifier = responsiveDialogModifier(),
             title = { Text(if (existing == null) "New Connection Form" else "Edit Connection Form") },
             text = {
                 LazyColumn(
-                    modifier = Modifier.height(380.dp),
+                    modifier = Modifier.heightIn(max = adaptiveMetrics.dialogMaxBodyHeight),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     item {

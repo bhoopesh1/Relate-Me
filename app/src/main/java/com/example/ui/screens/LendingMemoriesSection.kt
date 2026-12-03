@@ -1,8 +1,5 @@
 package com.example.ui.screens
 
-import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -10,6 +7,9 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -71,6 +71,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import com.example.domain.engine.DateFormatHelper
 import com.example.domain.engine.LendingFilter
 import com.example.domain.engine.LendingTrackerHelper
@@ -80,11 +81,13 @@ import com.example.domain.model.Gender
 import com.example.domain.model.LendingDirection
 import com.example.domain.model.LendingRecord
 import com.example.domain.model.Person
+import com.example.ui.theme.LocalAdaptiveScreenMetrics
 import com.example.ui.theme.LocalAppDateFormat
 import com.example.ui.theme.SageTeal
 import com.example.ui.theme.SageTealSoft
 import com.example.ui.theme.WarmGold
 import com.example.ui.theme.WarmGoldSoft
+import com.example.ui.theme.responsiveDialogModifier
 import com.example.ui.viewmodel.WorkspaceData
 
 fun LazyListScope.lendingMemoriesSectionItems(
@@ -141,23 +144,25 @@ fun LazyListScope.lendingMemoriesSectionItems(
                 ) {
                     OutlinedButton(
                         onClick = { onAddClick(searchQuery.takeIf { it.isNotBlank() }, true) },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                         modifier = Modifier
                             .weight(1f)
                             .testTag("lending_quick_add_person_cta")
                     ) {
                         Icon(Icons.Filled.PersonAdd, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Add New Person", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Spacer(Modifier.width(5.dp))
+                        Text("Add Person", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                     }
                     Button(
                         onClick = { onAddClick(null, false) },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                         modifier = Modifier
                             .weight(1f)
                             .testTag("lending_add_item_inline_cta")
                     ) {
                         Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Add Lent / Borrowed", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Spacer(Modifier.width(5.dp))
+                        Text("Add Item", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                     }
                 }
 
@@ -564,23 +569,28 @@ fun AddOrEditLendingDialog(
     }
     val visibleCandidates = remember(matchingCandidates) { matchingCandidates.take(25) }
 
+    val adaptiveMetrics = LocalAdaptiveScreenMetrics.current
     AlertDialog(
         onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+        modifier = responsiveDialogModifier(),
         title = {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Icon(Icons.Filled.SwapHoriz, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                Text(if (editingRecord == null) "Log Lent / Borrowed Item" else "Edit Lent / Borrowed Item")
+                Text(
+                    if (editingRecord == null) "Log Lent / Borrowed Item" else "Edit Lent / Borrowed Item",
+                    maxLines = 2
+                )
             }
         },
         text = {
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 240.dp, max = 460.dp)
-                    .animateContentSize(animationSpec = spring(stiffness = Spring.StiffnessMediumLow)),
+                    .heightIn(min = 160.dp, max = adaptiveMetrics.dialogMaxBodyHeight),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 item {

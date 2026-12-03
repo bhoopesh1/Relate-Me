@@ -35,6 +35,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -46,6 +47,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.core.UiState
@@ -73,6 +75,8 @@ import com.example.ui.screens.FamilyTreesScreen
 import com.example.ui.screens.HomeDashboardScreen
 import com.example.ui.screens.PersonProfileScreen
 import com.example.ui.screens.ProfileAndSettingsScreen
+import com.example.ui.theme.AdaptiveScreenMetrics
+import com.example.ui.theme.LocalAdaptiveScreenMetrics
 import com.example.ui.viewmodel.RelateYouViewModel
 import com.example.ui.viewmodel.WorkspaceData
 
@@ -130,9 +134,19 @@ fun RelateYouAppShell(
         }
     }
 
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val adaptiveMetrics = remember(maxWidth, maxHeight) {
+            AdaptiveScreenMetrics(
+                isCompactWidth = maxWidth < 380.dp,
+                isMediumOrExpanded = maxWidth >= 600.dp,
+                dialogMaxBodyHeight = (maxHeight * 0.56f).coerceIn(180.dp, 460.dp),
+                dialogMaxWidth = if (maxWidth >= 600.dp) 560.dp else (maxWidth - 24.dp).coerceAtLeast(280.dp)
+            )
+        }
+        CompositionLocalProvider(LocalAdaptiveScreenMetrics provides adaptiveMetrics) {
     when (val current = state) {
         UiState.Loading -> {
-            Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     CircularProgressIndicator()
                     Spacer(Modifier.size(12.dp))
@@ -142,7 +156,7 @@ fun RelateYouAppShell(
         }
 
         is UiState.Error -> {
-            Box(modifier = modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+            Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
                         text = current.message,
@@ -162,7 +176,7 @@ fun RelateYouAppShell(
             AnimatedContent(
                 targetState = selectedPerson?.id,
                 transitionSpec = {
-                    fadeIn(animationSpec = tween(180)) togetherWith fadeOut(animationSpec = tween(140))
+                    fadeIn(animationSpec = tween(110)) togetherWith fadeOut(animationSpec = tween(90))
                 },
                 label = "profile_or_shell_transition"
             ) { targetPersonId ->
@@ -220,10 +234,9 @@ fun RelateYouAppShell(
                     onUpdatePersonPhoto = viewModel::updatePersonPhoto
                 )
             } else {
-                BoxWithConstraints(modifier = modifier.fillMaxSize()) {
-                    val useNavRail = maxWidth >= 600.dp
+                val useNavRail = adaptiveMetrics.isMediumOrExpanded
 
-                    Scaffold(
+                Scaffold(
                         contentWindowInsets = WindowInsets.safeDrawing,
                         snackbarHost = { SnackbarHost(snackbarHostState) },
                         bottomBar = {
@@ -234,7 +247,14 @@ fun RelateYouAppShell(
                                             selected = currentTab == tab,
                                             onClick = { currentTab = tab },
                                             icon = { Icon(tab.icon, contentDescription = tab.label) },
-                                            label = { Text(tab.label, maxLines = 1) },
+                                            label = {
+                                                Text(
+                                                    tab.label,
+                                                    maxLines = 1,
+                                                    softWrap = false,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            },
                                             modifier = Modifier.testTag("nav_tab_${tab.route}")
                                         )
                                     }
@@ -254,7 +274,7 @@ fun RelateYouAppShell(
                                             selected = currentTab == tab,
                                             onClick = { currentTab = tab },
                                             icon = { Icon(tab.icon, contentDescription = tab.label) },
-                                            label = { Text(tab.label) },
+                                            label = { Text(tab.label, maxLines = 1, softWrap = false) },
                                             modifier = Modifier.testTag("rail_tab_${tab.route}")
                                         )
                                     }
@@ -264,7 +284,7 @@ fun RelateYouAppShell(
                             val tabStateHolder = rememberSaveableStateHolder()
                             Crossfade(
                                 targetState = currentTab,
-                                animationSpec = tween(140),
+                                animationSpec = tween(110),
                                 label = "main_tab_crossfade",
                                 modifier = Modifier.weight(1f).fillMaxSize()
                             ) { activeTab ->
@@ -443,7 +463,6 @@ fun RelateYouAppShell(
                     }
                 }
             }
-        }
 
             // Modals accessible from anywhere in the app
             if (showCreateTree) {
@@ -608,5 +627,7 @@ fun RelateYouAppShell(
                 )
             }
         }
+    }
+    }
     }
 }

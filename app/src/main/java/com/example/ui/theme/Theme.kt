@@ -2,6 +2,9 @@ package com.example.ui.theme
 
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
@@ -11,10 +14,13 @@ import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.example.domain.model.AppDateFormat
@@ -320,7 +326,25 @@ private val RelateYouShapes = Shapes(
     large = RoundedCornerShape(24.dp)
 )
 
+@Immutable
+data class AdaptiveScreenMetrics(
+    val isCompactWidth: Boolean = false,
+    val isMediumOrExpanded: Boolean = false,
+    val dialogMaxBodyHeight: Dp = 420.dp,
+    val dialogMaxWidth: Dp = 540.dp,
+)
+
 val LocalAppDateFormat = staticCompositionLocalOf { AppDateFormat.DD_MM_YYYY }
+val LocalAdaptiveScreenMetrics = staticCompositionLocalOf { AdaptiveScreenMetrics() }
+
+@Composable
+fun responsiveDialogModifier(): Modifier {
+    val metrics = LocalAdaptiveScreenMetrics.current
+    return Modifier
+        .fillMaxWidth(0.94f)
+        .widthIn(max = metrics.dialogMaxWidth)
+        .imePadding()
+}
 
 @Composable
 fun RelateYouTheme(

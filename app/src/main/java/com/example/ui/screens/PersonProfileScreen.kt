@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -72,6 +73,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import com.example.domain.engine.CoupleGroupingHelper
 import com.example.domain.engine.DateFormatHelper
 import com.example.domain.engine.PersonNameDisambiguator
@@ -96,9 +98,11 @@ import com.example.ui.theme.DeceasedSurface
 import com.example.ui.theme.LivingAccent
 import com.example.ui.theme.LivingContainer
 import com.example.ui.theme.LivingSurface
+import com.example.ui.theme.LocalAdaptiveScreenMetrics
 import com.example.ui.theme.LocalAppDateFormat
 import com.example.ui.theme.SageTeal
 import com.example.ui.theme.SageTealSoft
+import com.example.ui.theme.responsiveDialogModifier
 import com.example.ui.viewmodel.WorkspaceData
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -1165,11 +1169,19 @@ fun PersonProfileScreen(
     }
 
     if (showLinkTreeDialog) {
+        val adaptiveMetrics = LocalAdaptiveScreenMetrics.current
         AlertDialog(
             onDismissRequest = { showLinkTreeDialog = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+            modifier = responsiveDialogModifier(),
             title = { Text("Link $personDisplayName to Tree") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    modifier = Modifier
+                        .heightIn(max = adaptiveMetrics.dialogMaxBodyHeight)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     unlinkedTrees.forEach { tree ->
                         Row(
                             modifier = Modifier
@@ -1212,11 +1224,19 @@ fun PersonProfileScreen(
             )
         }
 
+        val adaptiveMetrics = LocalAdaptiveScreenMetrics.current
         AlertDialog(
             onDismissRequest = { showEditChildOrderDialog = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+            modifier = responsiveDialogModifier(),
             title = { Text("Edit Child Order • $personDisplayName") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(
+                    modifier = Modifier
+                        .heightIn(max = adaptiveMetrics.dialogMaxBodyHeight)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
                     Text(
                         text = "Choose this child's birth order number (#1 = 1st child, #2 = 2nd child, etc.).",
                         style = MaterialTheme.typography.bodySmall,
@@ -1320,6 +1340,8 @@ fun PersonProfileScreen(
         val previewName = PersonNameDisambiguator.displayName(preview.person, data.displayNameByPersonId)
         AlertDialog(
             onDismissRequest = { deletionPreview = null },
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+            modifier = responsiveDialogModifier(),
             title = { Text("Remove $previewName?") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1407,11 +1429,14 @@ fun PersonProfileScreen(
             "Known Relative"
         )
 
+        val adaptiveMetrics = LocalAdaptiveScreenMetrics.current
         AlertDialog(
             onDismissRequest = {
                 showCloseOneDialog = false
                 editingCloseOne = null
             },
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+            modifier = responsiveDialogModifier(),
             title = {
                 Text(
                     text = if (currentEdit == null) "Add Close One for $shortName" else "Edit Close One",
@@ -1423,6 +1448,7 @@ fun PersonProfileScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .heightIn(max = adaptiveMetrics.dialogMaxBodyHeight)
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {

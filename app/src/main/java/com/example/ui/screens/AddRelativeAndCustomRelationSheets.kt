@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -24,6 +25,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.AutoAwesome
@@ -68,6 +70,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import com.example.domain.engine.CoupleGroupingHelper
 import com.example.domain.engine.DateFormatHelper
@@ -88,7 +91,9 @@ import com.example.domain.model.ProposedGraphChanges
 import com.example.domain.model.Relationship
 import com.example.domain.model.RelationshipType
 import com.example.ui.components.ConnectionStylePreviewLine
+import com.example.ui.theme.LocalAdaptiveScreenMetrics
 import com.example.ui.theme.LocalAppDateFormat
+import com.example.ui.theme.responsiveDialogModifier
 import com.example.ui.viewmodel.WorkspaceData
 
 private enum class InitialPersonLinkMode {
@@ -121,11 +126,18 @@ fun CreateFamilyTreeDialog(
         }
     }
 
+    val adaptiveMetrics = LocalAdaptiveScreenMetrics.current
+
     AlertDialog(
         onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+        modifier = responsiveDialogModifier(),
         title = { Text("Create New Family Tree") },
         text = {
-            LazyColumn(modifier = Modifier.height(360.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            LazyColumn(
+                modifier = Modifier.heightIn(max = adaptiveMetrics.dialogMaxBodyHeight),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 item {
                     OutlinedTextField(
                         value = name,
@@ -215,11 +227,20 @@ fun EditFamilySpaceDialog(
     var selfPersonId by remember(space.id) { mutableStateOf(space.selfPersonId) }
     var expSelf by remember { mutableStateOf(false) }
 
+    val adaptiveMetrics = LocalAdaptiveScreenMetrics.current
+
     AlertDialog(
         onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+        modifier = responsiveDialogModifier(),
         title = { Text("Edit Family Information") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(
+                modifier = Modifier
+                    .heightIn(max = adaptiveMetrics.dialogMaxBodyHeight)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
                 Text(
                     text = "Update your overall family space title and primary root member.",
                     style = MaterialTheme.typography.bodySmall,
@@ -292,11 +313,18 @@ fun EditFamilyTreeDialog(
         mutableStateListOf<String>().apply { addAll(tree.personIds.distinct()) }
     }
 
+    val adaptiveMetrics = LocalAdaptiveScreenMetrics.current
+
     AlertDialog(
         onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+        modifier = responsiveDialogModifier(),
         title = { Text("Edit Family Tree Details") },
         text = {
-            LazyColumn(modifier = Modifier.height(410.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            LazyColumn(
+                modifier = Modifier.heightIn(max = adaptiveMetrics.dialogMaxBodyHeight),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 item {
                     OutlinedTextField(
                         value = name,
@@ -605,8 +633,12 @@ fun AddOrEditPersonDialog(
     }
     var showRemovePhotoConfirm by remember { mutableStateOf(false) }
 
+    val adaptiveMetrics = LocalAdaptiveScreenMetrics.current
+
     AlertDialog(
         onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+        modifier = responsiveDialogModifier(),
         title = {
             Text(
                 when {
@@ -618,7 +650,10 @@ fun AddOrEditPersonDialog(
             )
         },
         text = {
-            LazyColumn(modifier = Modifier.height(420.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            LazyColumn(
+                modifier = Modifier.heightIn(max = adaptiveMetrics.dialogMaxBodyHeight),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 item {
                     OutlinedTextField(
                         value = fullName,
@@ -1389,11 +1424,20 @@ fun DescribeRelativeDialog(
     var sentence by remember { mutableStateOf("") }
     var useAi by remember { mutableStateOf(true) }
 
+    val adaptiveMetrics = LocalAdaptiveScreenMetrics.current
+
     AlertDialog(
         onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+        modifier = responsiveDialogModifier(),
         title = { Text("Add Relative Using Description") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier
+                    .heightIn(max = adaptiveMetrics.dialogMaxBodyHeight)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 Text(
                     text = "Describe how someone is related in plain English or Tamil (e.g. \"He is my father's elder brother's son\" or \"My mother's younger sister is Lakshmi\"). Nothing is saved until you confirm.",
                     style = MaterialTheme.typography.bodySmall
@@ -1536,11 +1580,18 @@ fun CustomRelationBuilderDialog(
 
     val personMap = remember(data.persons) { data.persons.associateBy { it.id } }
 
+    val adaptiveMetrics = LocalAdaptiveScreenMetrics.current
+
     AlertDialog(
         onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+        modifier = responsiveDialogModifier(),
         title = { Text("Custom Relationship Builder") },
         text = {
-            LazyColumn(modifier = Modifier.height(440.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            LazyColumn(
+                modifier = Modifier.heightIn(max = adaptiveMetrics.dialogMaxBodyHeight),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 item {
                     Text(
                         text = "Connect any two people with a fully customizable relation (or add a second role to an existing relative).",
@@ -1941,11 +1992,18 @@ fun EditRelationshipDialog(
     var lineStyle by remember(relationship.id) { mutableStateOf(EdgeLineStyle.safeValueOf(relationship.customLineStyle)) }
     var notes by remember(relationship.id) { mutableStateOf(relationship.notes) }
 
+    val adaptiveMetrics = LocalAdaptiveScreenMetrics.current
+
     AlertDialog(
         onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+        modifier = responsiveDialogModifier(),
         title = { Text("Edit Relation Status & Details") },
         text = {
-            LazyColumn(modifier = Modifier.height(420.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            LazyColumn(
+                modifier = Modifier.heightIn(max = adaptiveMetrics.dialogMaxBodyHeight),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 item {
                     Surface(
                         color = MaterialTheme.colorScheme.secondaryContainer,

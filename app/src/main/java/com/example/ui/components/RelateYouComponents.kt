@@ -1,8 +1,7 @@
 package com.example.ui.components
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
@@ -92,6 +91,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.domain.engine.DateFormatHelper
@@ -118,6 +118,8 @@ import com.example.ui.theme.DeceasedAccent
 import com.example.ui.theme.DeceasedContainer
 import com.example.ui.theme.DeceasedSurface
 import com.example.ui.theme.HeritageNavy
+import com.example.ui.theme.LocalAdaptiveScreenMetrics
+import com.example.ui.theme.responsiveDialogModifier
 import com.example.ui.theme.HeritageNavyContainer
 import com.example.ui.theme.LivingAccent
 import com.example.ui.theme.LivingContainer
@@ -540,9 +542,12 @@ fun CustomizePairRelationDialog(
     }
 
     var pendingDeleteLabel by remember { mutableStateOf<CustomCallingName?>(null) }
+    val adaptiveMetrics = LocalAdaptiveScreenMetrics.current
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+        modifier = responsiveDialogModifier(),
         title = {
             Text(
                 text = "Customize: $fromName → $toName",
@@ -554,6 +559,7 @@ fun CustomizePairRelationDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .heightIn(max = adaptiveMetrics.dialogMaxBodyHeight)
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -966,8 +972,8 @@ fun FamilyBlockSummaryCard(
     AnimatedContent(
         targetState = isSplit,
         transitionSpec = {
-            fadeIn(animationSpec = spring(stiffness = Spring.StiffnessMediumLow)) togetherWith
-                fadeOut(animationSpec = spring(stiffness = Spring.StiffnessMediumLow))
+            fadeIn(animationSpec = tween(durationMillis = 110)) togetherWith
+                fadeOut(animationSpec = tween(durationMillis = 90))
         },
         label = "family_block_split_transition",
         modifier = modifier.fillMaxWidth()
@@ -1503,8 +1509,12 @@ fun OtherFamiliesPickerDialog(
         allTrees.count { it.id != primaryTree?.id && it.archived }
     }
 
+    val adaptiveMetrics = LocalAdaptiveScreenMetrics.current
+
     AlertDialog(
         onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+        modifier = responsiveDialogModifier(),
         title = {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -1599,7 +1609,7 @@ fun OtherFamiliesPickerDialog(
                     LazyColumn(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 120.dp, max = 340.dp),
+                            .heightIn(min = 120.dp, max = adaptiveMetrics.dialogMaxBodyHeight),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         items(filteredOthers, key = { it.id }) { tree ->
@@ -1743,8 +1753,12 @@ fun SpacesManagerDialog(
     }
     var pendingDeleteSpace by remember { mutableStateOf<FamilySpace?>(null) }
 
+    val adaptiveMetrics = LocalAdaptiveScreenMetrics.current
+
     AlertDialog(
         onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+        modifier = responsiveDialogModifier(),
         title = {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -1775,7 +1789,7 @@ fun SpacesManagerDialog(
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 100.dp, max = 330.dp),
+                        .heightIn(min = 100.dp, max = adaptiveMetrics.dialogMaxBodyHeight),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     items(sortedSpaces, key = { it.id }) { space ->
@@ -1905,6 +1919,8 @@ fun SpacesManagerDialog(
     if (toDelete != null) {
         AlertDialog(
             onDismissRequest = { pendingDeleteSpace = null },
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+            modifier = responsiveDialogModifier(),
             title = { Text("Delete \"${toDelete.spaceName}\"?") },
             text = {
                 Text(
@@ -1947,13 +1963,18 @@ fun CreateAlternateSpaceDialog(
         "Neighborhood & Club" to "Community Circle"
     )
 
+    val adaptiveMetrics = LocalAdaptiveScreenMetrics.current
+
     AlertDialog(
         onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+        modifier = responsiveDialogModifier(),
         title = { Text("Create Alternate Space") },
         text = {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .heightIn(max = adaptiveMetrics.dialogMaxBodyHeight)
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -2052,6 +2073,8 @@ fun ConfirmDeleteDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+        modifier = responsiveDialogModifier(),
         icon = {
             Icon(
                 imageVector = Icons.Filled.DeleteOutline,

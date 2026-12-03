@@ -172,7 +172,7 @@ fun CosmicTreeModesCanvas(
 
     var focusPersonId by remember(defaultRootId, visualMode) { mutableStateOf(defaultRootId) }
     val focusBackStack = remember(defaultRootId, visualMode) { mutableStateListOf<String>() }
-    var isOrbitAnimating by remember { mutableStateOf(true) }
+    var isOrbitAnimating by remember { mutableStateOf(false) }
     var showAllInBranch by remember { mutableStateOf(false) }
     var linkSourcePerson by remember { mutableStateOf<Person?>(null) }
 
@@ -271,13 +271,10 @@ fun CosmicTreeModesCanvas(
 
     val focusTransitionAnim = remember { Animatable(1f) }
     LaunchedEffect(focusPerson?.id, visualMode, treeViewMode) {
-        focusTransitionAnim.snapTo(0.86f)
+        focusTransitionAnim.snapTo(0.96f)
         focusTransitionAnim.animateTo(
             targetValue = 1f,
-            animationSpec = spring(
-                dampingRatio = Spring.DampingRatioLowBouncy,
-                stiffness = Spring.StiffnessMediumLow
-            )
+            animationSpec = tween(durationMillis = 130)
         )
     }
 
@@ -322,14 +319,14 @@ fun CosmicTreeModesCanvas(
     var panOffset by remember { mutableStateOf(Offset.Zero) }
 
     val backgroundStars = remember {
-        List(75) { idx ->
+        List(24) { idx ->
             val seedA = ((idx * 73 + 19) % 100) / 100f
             val seedB = ((idx * 41 + 57) % 100) / 100f
             StarDustPoint(
                 normX = seedA,
                 normY = seedB,
-                radiusDp = if (idx % 7 == 0) 2.2f else if (idx % 3 == 0) 1.5f else 1.0f,
-                baseAlpha = 0.24f + ((idx * 17) % 55) / 100f,
+                radiusDp = if (idx % 6 == 0) 1.8f else 1.1f,
+                baseAlpha = 0.22f + ((idx * 17) % 45) / 100f,
                 phaseOffset = (idx * 0.7f)
             )
         }

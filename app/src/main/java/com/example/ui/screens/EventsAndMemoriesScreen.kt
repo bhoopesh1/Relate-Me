@@ -27,6 +27,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddPhotoAlternate
@@ -74,7 +76,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import com.example.domain.engine.DateFormatHelper
 import com.example.domain.engine.LendingFilter
@@ -91,6 +95,7 @@ import com.example.domain.model.Person
 import com.example.domain.model.Relationship
 import com.example.ui.theme.DeceasedAccent
 import com.example.ui.theme.DeceasedContainer
+import com.example.ui.theme.LocalAdaptiveScreenMetrics
 import com.example.ui.theme.LocalAppDateFormat
 import com.example.ui.theme.RoseCoral
 import com.example.ui.theme.RoseCoralSoft
@@ -98,6 +103,7 @@ import com.example.ui.theme.SageTeal
 import com.example.ui.theme.SageTealSoft
 import com.example.ui.theme.WarmGold
 import com.example.ui.theme.WarmGoldSoft
+import com.example.ui.theme.responsiveDialogModifier
 import com.example.ui.viewmodel.WorkspaceData
 import java.util.TimeZone
 
@@ -224,16 +230,19 @@ fun EventsAndMemoriesScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            item {
+            item(key = "events_header") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
                         text = "Milestones & Memories",
                         style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
                     )
                     Button(
                         onClick = {
@@ -248,16 +257,19 @@ fun EventsAndMemoriesScreen(
                                 }
                             }
                         },
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                         modifier = Modifier.testTag("add_event_or_memory_button")
                     ) {
                         Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
+                        Spacer(Modifier.width(5.dp))
                         Text(
-                            when {
+                            text = when {
                                 selectedTab == 0 -> "Add Event"
                                 memoriesSubTab == 0 -> "Add Memory"
                                 else -> "Add Item"
-                            }
+                            },
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
                 }
@@ -620,11 +632,20 @@ fun EventsAndMemoriesScreen(
         var selectedPersonId by remember { mutableStateOf(data.persons.firstOrNull()?.id.orEmpty()) }
         var expPerson by remember { mutableStateOf(false) }
 
+        val adaptiveMetrics = LocalAdaptiveScreenMetrics.current
         AlertDialog(
             onDismissRequest = { showAddEventDialog = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+            modifier = responsiveDialogModifier(),
             title = { Text("New Family Event") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = adaptiveMetrics.dialogMaxBodyHeight)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     OutlinedTextField(
                         value = title,
                         onValueChange = { title = it },
@@ -755,11 +776,19 @@ fun EventsAndMemoriesScreen(
             }
         }
 
+        val adaptiveMetrics = LocalAdaptiveScreenMetrics.current
         AlertDialog(
             onDismissRequest = { showAddMemoryDialog = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+            modifier = responsiveDialogModifier(),
             title = { Text("Add Family Memory") },
             text = {
-                LazyColumn(modifier = Modifier.height(360.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 160.dp, max = adaptiveMetrics.dialogMaxBodyHeight),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     item {
                         OutlinedTextField(
                             value = title,

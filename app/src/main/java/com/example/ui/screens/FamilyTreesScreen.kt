@@ -51,13 +51,11 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.Grain
 import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.OpenInFull
-import androidx.compose.material.icons.filled.Park
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Unarchive
@@ -158,6 +156,7 @@ import com.example.domain.model.ResolvedRelation
 import com.example.domain.model.TreeViewMode
 import com.example.domain.model.VisualMode
 import com.example.domain.model.CustomCallingName
+import com.example.ui.components.ActiveSpaceSwitcherChip
 import com.example.ui.components.AvatarBadge
 import com.example.ui.components.ConnectionStylePreviewLine
 import com.example.ui.components.CosmicTreeModesCanvas
@@ -221,6 +220,7 @@ fun FamilyTreesScreen(
     },
     onSetNoDirectConnection: (String, String) -> Unit = { _, _ -> },
     connectionStyleConfig: ConnectionStyleConfig = ConnectionStyleConfig(),
+    onOpenSpacesManager: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var treeSearch by remember { mutableStateOf("") }
@@ -611,6 +611,16 @@ fun FamilyTreesScreen(
                                 .padding(horizontal = 16.dp, vertical = 10.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
+                            ActiveSpaceSwitcherChip(
+                                spaceName = data.space.spaceName,
+                                spaceCount = data.spaces.size.coerceAtLeast(1),
+                                onClick = {
+                                    isControlsExpanded = false
+                                    onOpenSpacesManager()
+                                },
+                                modifier = Modifier.testTag("trees_switch_space_button")
+                            )
+
                             // Tree Actions Row (evenly spaced, no single-letter vertical wrapping)
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -921,8 +931,6 @@ fun FamilyTreesScreen(
                                         VisualMode.TRADITIONAL_TREE -> Icons.Filled.AccountTree
                                         VisualMode.NETWORK_GRAPH -> Icons.Filled.Hub
                                         VisualMode.STAR_ORBIT -> Icons.Filled.AutoAwesome
-                                        VisualMode.CONSTELLATION -> Icons.Filled.Grain
-                                        VisualMode.REAL_TREE -> Icons.Filled.Park
                                     }
                                     FilterChip(
                                         selected = visualMode == mode,
@@ -1409,27 +1417,27 @@ private fun LegendDot(label: String, color: Color) {
 }
 
 private object GraphMetrics {
-    val SingleCardW = 148.dp
-    val SingleCardHalfW = 74.dp
-    val SingleCardHalfH = 48.dp
+    val SingleCardW = 132.dp
+    val SingleCardHalfW = 66.dp
+    val SingleCardHalfH = 35.dp
 
-    val BlockCardW = 198.dp
-    val BlockCardHalfW = 99.dp
-    val BlockCardHalfH = 54.dp
+    val BlockCardW = 178.dp
+    val BlockCardHalfW = 89.dp
+    val BlockCardHalfH = 40.dp
 
-    // Trim card proportions with milestone dates nestled cleanly below relation
-    val SplitCardW = 150.dp
-    val SplitCardH = 108.dp
-    val SplitCardHalfW = 75.dp
-    val SplitCardHalfH = 54.dp
+    // Sleek compact card proportions (wider than tall, ~1.9:1) for individual & split family blocks
+    val SplitCardW = 132.dp
+    val SplitCardH = 70.dp
+    val SplitCardHalfW = 66.dp
+    val SplitCardHalfH = 35.dp
 
-    val SplitColGap = 172.dp
-    val SplitRowGap = 158.dp
-    val MergeAboveRow = 80.dp
+    val SplitColGap = 158.dp
+    val SplitRowGap = 114.dp
+    val MergeAboveRow = 56.dp
 
-    val BoxPadX = 16.dp
-    val BoxHeaderPadTop = 54.dp
-    val BoxPadBottom = 16.dp
+    val BoxPadX = 12.dp
+    val BoxHeaderPadTop = 42.dp
+    val BoxPadBottom = 10.dp
 }
 
 private data class BlockLinkSelection(
@@ -1540,10 +1548,7 @@ private fun InteractiveGraphCanvas(
         }
     }
 
-    if (visualMode == VisualMode.STAR_ORBIT ||
-        visualMode == VisualMode.CONSTELLATION ||
-        visualMode == VisualMode.REAL_TREE
-    ) {
+    if (visualMode == VisualMode.STAR_ORBIT) {
         fun selectionForPerson(person: Person): BlockLinkSelection {
             val unit = familyBlockByPersonId[person.id] ?: FamilyDisplayUnit.Single(person)
             return BlockLinkSelection(unit = unit, preferredPersonId = person.id)
@@ -1849,12 +1854,12 @@ private fun InteractiveGraphCanvas(
             var anchorUnitId: String? = null
 
             fun placeSurroundingRings(centerPos: Offset, others: List<FamilyDisplayUnit>) {
-                val rx1 = with(density) { 225.dp.toPx() }
-                val ry1 = with(density) { 156.dp.toPx() }
-                val rx2 = with(density) { 415.dp.toPx() }
-                val ry2 = with(density) { 285.dp.toPx() }
-                val rx3 = with(density) { 605.dp.toPx() }
-                val ry3 = with(density) { 415.dp.toPx() }
+                val rx1 = with(density) { 195.dp.toPx() }
+                val ry1 = with(density) { 145.dp.toPx() }
+                val rx2 = with(density) { 365.dp.toPx() }
+                val ry2 = with(density) { 265.dp.toPx() }
+                val rx3 = with(density) { 535.dp.toPx() }
+                val ry3 = with(density) { 385.dp.toPx() }
 
                 others.forEachIndexed { idx, unit ->
                     val countInRing: Int
@@ -1902,9 +1907,9 @@ private fun InteractiveGraphCanvas(
                     levels = levels,
                     referencePersonId = referencePersonId
                 )
-                val vGap = with(density) { 156.dp.toPx() }
-                val hGap = with(density) { 224.dp.toPx() }
-                val startY = with(density) { 100.dp.toPx() }
+                val vGap = with(density) { 128.dp.toPx() }
+                val hGap = with(density) { 198.dp.toPx() }
+                val startY = with(density) { 90.dp.toPx() }
 
                 if (plan.useRadialAroundMain && plan.centerUnit != null) {
                     val centerPos = Offset(widthPx / 2f, heightPx / 2f)
@@ -2458,22 +2463,24 @@ private fun InteractiveGraphCanvas(
                                     }
                             ) {
                                 Column(
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
                                 ) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
-                                        AvatarBadge(person = person, size = 28.dp)
+                                        AvatarBadge(person = person, size = 20.dp)
                                         Column(modifier = Modifier.weight(1f)) {
                                             Row(
                                                 verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                horizontalArrangement = Arrangement.spacedBy(3.dp)
                                             ) {
                                                 Text(
                                                     text = PersonNameDisambiguator.displayName(person, displayNameByPersonId),
                                                     style = MaterialTheme.typography.labelMedium,
+                                                    fontSize = 11.sp,
+                                                    lineHeight = 12.sp,
                                                     fontWeight = FontWeight.Bold,
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis,
@@ -2482,14 +2489,15 @@ private fun InteractiveGraphCanvas(
                                                 if (person.birthOrderRank > 0L) {
                                                     Surface(
                                                         color = vitalAccent.copy(alpha = 0.16f),
-                                                        shape = RoundedCornerShape(6.dp)
+                                                        shape = RoundedCornerShape(5.dp)
                                                     ) {
                                                         Text(
                                                             text = "#${person.birthOrderRank}",
                                                             style = MaterialTheme.typography.labelSmall,
+                                                            fontSize = 9.sp,
                                                             fontWeight = FontWeight.Bold,
                                                             color = vitalAccent,
-                                                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                                                            modifier = Modifier.padding(horizontal = 3.dp, vertical = 0.5.dp)
                                                         )
                                                     }
                                                 }
@@ -2497,10 +2505,11 @@ private fun InteractiveGraphCanvas(
                                             Text(
                                                 text = primaryTitle,
                                                 style = MaterialTheme.typography.labelSmall,
-                                                lineHeight = 13.sp,
+                                                fontSize = 10.sp,
+                                                lineHeight = 11.5.sp,
                                                 color = if (rels.size > 1) WarmGold else vitalAccent,
                                                 fontWeight = FontWeight.SemiBold,
-                                                maxLines = 2,
+                                                maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
                                         }
@@ -2517,18 +2526,20 @@ private fun InteractiveGraphCanvas(
                                     ) {
                                         Text(
                                             text = when {
-                                                isLinkSource -> "Selected source"
-                                                isLinkTargetCandidate -> "Tap to link →"
+                                                isLinkSource -> "Source"
+                                                isLinkTargetCandidate -> "Tap link"
                                                 else -> "Profile →"
                                             },
                                             style = MaterialTheme.typography.labelSmall,
+                                            fontSize = 9.sp,
+                                            lineHeight = 11.sp,
                                             color = if (isLinkSource || isLinkTargetCandidate) cardBorderColor else MaterialTheme.colorScheme.onSurfaceVariant,
                                             fontWeight = if (isLinkSource || isLinkTargetCandidate) FontWeight.Bold else FontWeight.Normal,
                                             maxLines = 1
                                         )
                                         Surface(
                                             color = if (isLinkSource) VioletPlum else HeritageNavy.copy(alpha = 0.10f),
-                                            shape = RoundedCornerShape(8.dp),
+                                            shape = RoundedCornerShape(7.dp),
                                             modifier = Modifier
                                                 .testTag("graph_link_from_${unit.unitId}")
                                                 .clickable {
@@ -2538,19 +2549,20 @@ private fun InteractiveGraphCanvas(
                                                 }
                                         ) {
                                             Row(
-                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.5.dp),
                                                 verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                                horizontalArrangement = Arrangement.spacedBy(2.dp)
                                             ) {
                                                 Icon(
                                                     imageVector = Icons.Filled.Link,
-                                                    contentDescription = "Link block",
+                                                    contentDescription = "Link person block",
                                                     tint = if (isLinkSource) Color.White else HeritageNavy,
-                                                    modifier = Modifier.size(11.dp)
+                                                    modifier = Modifier.size(10.dp)
                                                 )
                                                 Text(
                                                     text = if (isLinkSource) "Cancel" else "Link",
                                                     style = MaterialTheme.typography.labelSmall,
+                                                    fontSize = 9.sp,
                                                     fontWeight = FontWeight.Bold,
                                                     color = if (isLinkSource) Color.White else HeritageNavy,
                                                     maxLines = 1
@@ -2666,22 +2678,22 @@ private fun InteractiveGraphCanvas(
                                         }
                                 ) {
                                     Row(
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
                                     ) {
                                         val avatarStripW = when (visibleAvatars.size) {
-                                            1 -> 28.dp
-                                            2 -> 42.dp
-                                            else -> if (extraCount > 0) 64.dp else 56.dp
+                                            1 -> 22.dp
+                                            2 -> 34.dp
+                                            else -> if (extraCount > 0) 50.dp else 44.dp
                                         }
                                         Box(modifier = Modifier.width(avatarStripW), contentAlignment = Alignment.CenterStart) {
                                             visibleAvatars.forEachIndexed { idx, member ->
                                                 AvatarBadge(
                                                     person = member,
-                                                    size = 26.dp,
+                                                    size = 20.dp,
                                                     modifier = Modifier
-                                                        .offset(x = (idx * 14).dp)
+                                                        .offset(x = (idx * 11).dp)
                                                         .border(1.5.dp, MaterialTheme.colorScheme.surface, CircleShape)
                                                 )
                                             }
@@ -2690,14 +2702,15 @@ private fun InteractiveGraphCanvas(
                                                     color = vitalBlockAccent,
                                                     shape = CircleShape,
                                                     modifier = Modifier
-                                                        .offset(x = (visibleAvatars.size * 14).dp)
-                                                        .size(20.dp)
+                                                        .offset(x = (visibleAvatars.size * 11).dp)
+                                                        .size(17.dp)
                                                         .border(1.5.dp, MaterialTheme.colorScheme.surface, CircleShape)
                                                 ) {
                                                     Box(contentAlignment = Alignment.Center) {
                                                         Text(
                                                             text = "+$extraCount",
                                                             style = MaterialTheme.typography.labelSmall,
+                                                            fontSize = 8.sp,
                                                             color = MaterialTheme.colorScheme.onPrimary,
                                                             fontWeight = FontWeight.Bold
                                                         )
@@ -2705,10 +2718,12 @@ private fun InteractiveGraphCanvas(
                                                 }
                                             }
                                         }
-                                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.5.dp)) {
                                             Text(
                                                 text = headerText,
                                                 style = MaterialTheme.typography.labelMedium,
+                                                fontSize = 11.sp,
+                                                lineHeight = 12.sp,
                                                 fontWeight = FontWeight.Bold,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
@@ -2716,10 +2731,11 @@ private fun InteractiveGraphCanvas(
                                             Text(
                                                 text = subLabel,
                                                 style = MaterialTheme.typography.labelSmall,
-                                                lineHeight = 13.sp,
+                                                fontSize = 10.sp,
+                                                lineHeight = 11.5.sp,
                                                 color = vitalBlockAccent,
                                                 fontWeight = FontWeight.SemiBold,
-                                                maxLines = 2,
+                                                maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
                                             val blockDateFormat = LocalAppDateFormat.current
@@ -2744,22 +2760,23 @@ private fun InteractiveGraphCanvas(
                                             ) {
                                                 Row(
                                                     verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
                                                     modifier = Modifier.weight(1f, fill = false)
                                                 ) {
                                                     Icon(
                                                         imageVector = Icons.Filled.OpenInFull,
                                                         contentDescription = null,
                                                         tint = if (isLinkTargetCandidate) HeritageNavy else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                        modifier = Modifier.size(11.dp)
+                                                        modifier = Modifier.size(10.dp)
                                                     )
                                                     Text(
                                                         text = when {
-                                                            isLinkSource -> "Source block"
-                                                            isLinkTargetCandidate -> "Tap to link"
+                                                            isLinkSource -> "Source"
+                                                            isLinkTargetCandidate -> "Tap link"
                                                             else -> "Split (${unit.members.size})"
                                                         },
                                                         style = MaterialTheme.typography.labelSmall,
+                                                        fontSize = 9.sp,
                                                         color = if (isLinkTargetCandidate || isLinkSource) blockBorderColor else MaterialTheme.colorScheme.onSurfaceVariant,
                                                         fontWeight = if (isLinkTargetCandidate || isLinkSource) FontWeight.Bold else FontWeight.Normal,
                                                         maxLines = 1,
@@ -2768,7 +2785,7 @@ private fun InteractiveGraphCanvas(
                                                 }
                                                 Surface(
                                                     color = if (isLinkSource) VioletPlum else HeritageNavy.copy(alpha = 0.10f),
-                                                    shape = RoundedCornerShape(8.dp),
+                                                    shape = RoundedCornerShape(7.dp),
                                                     modifier = Modifier
                                                         .testTag("graph_link_from_$unitId")
                                                         .clickable {
@@ -2778,19 +2795,20 @@ private fun InteractiveGraphCanvas(
                                                         }
                                                 ) {
                                                     Row(
-                                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.5.dp),
                                                         verticalAlignment = Alignment.CenterVertically,
-                                                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                                        horizontalArrangement = Arrangement.spacedBy(2.dp)
                                                     ) {
                                                         Icon(
                                                             imageVector = Icons.Filled.Link,
                                                             contentDescription = "Link family block",
                                                             tint = if (isLinkSource) Color.White else HeritageNavy,
-                                                            modifier = Modifier.size(11.dp)
+                                                            modifier = Modifier.size(10.dp)
                                                         )
                                                         Text(
                                                             text = if (isLinkSource) "Cancel" else "Link",
                                                             style = MaterialTheme.typography.labelSmall,
+                                                            fontSize = 9.sp,
                                                             fontWeight = FontWeight.Bold,
                                                             color = if (isLinkSource) Color.White else HeritageNavy,
                                                             maxLines = 1
@@ -2863,7 +2881,7 @@ private fun InteractiveGraphCanvas(
                                     val minY = (splitLayout.memberOffsets.values.minOfOrNull { it.y } ?: 0f) - splitCardHalfH - boxHeaderPadTop
                                     val headerWpx = maxX - minX
                                     val midX = (minX + maxX) / 2f
-                                    val headerTopY = minY + with(density) { 12.dp.toPx() }
+                                    val headerTopY = minY + with(density) { 8.dp.toPx() }
                                     val headerW = with(density) { headerWpx.toDp() }
                                     val headB = unit.headPartnerB
                                     val headADisplay = PersonNameDisambiguator.displayName(unit.headPartnerA, displayNameByPersonId)
@@ -2890,35 +2908,36 @@ private fun InteractiveGraphCanvas(
                                                 translationX = sx + midX * zoom - (size.width * zoom) / 2f
                                                 translationY = sy + headerTopY * zoom
                                             }
-                                            .padding(horizontal = 18.dp),
+                                            .padding(horizontal = 10.dp),
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Surface(
                                             color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
-                                            shape = RoundedCornerShape(10.dp),
+                                            shape = RoundedCornerShape(9.dp),
                                             border = BorderStroke(1.dp, HeritageNavy.copy(alpha = 0.22f)),
-                                            modifier = Modifier.weight(1f, fill = false).padding(end = 8.dp)
+                                            modifier = Modifier.weight(1f, fill = false).padding(end = 6.dp)
                                         ) {
                                             Text(
                                                 text = boxTitle,
-                                                style = MaterialTheme.typography.labelMedium,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontSize = 10.5.sp,
                                                 fontWeight = FontWeight.Bold,
                                                 color = HeritageNavy,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
                                             )
                                         }
                                         val isSplitLinkSource = linkingSource?.unit?.unitId == unitId
                                         Row(
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             Surface(
                                                 color = if (isSplitLinkSource) VioletPlum else MaterialTheme.colorScheme.surface,
-                                                shape = RoundedCornerShape(16.dp),
-                                                border = BorderStroke(1.5.dp, if (isSplitLinkSource) VioletPlum else HeritageNavy),
+                                                shape = RoundedCornerShape(14.dp),
+                                                border = BorderStroke(1.4.dp, if (isSplitLinkSource) VioletPlum else HeritageNavy),
                                                 modifier = Modifier
                                                     .testTag("graph_link_from_$unitId")
                                                     .clickable {
@@ -2928,28 +2947,31 @@ private fun InteractiveGraphCanvas(
                                                     }
                                             ) {
                                                 Row(
-                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
                                                     verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
                                                 ) {
                                                     Icon(
                                                         imageVector = Icons.Filled.Link,
                                                         contentDescription = "Link this family block",
                                                         tint = if (isSplitLinkSource) Color.White else HeritageNavy,
-                                                        modifier = Modifier.size(14.dp)
+                                                        modifier = Modifier.size(12.dp)
                                                     )
                                                     Text(
                                                         text = if (isSplitLinkSource) "Cancel" else "Link",
                                                         style = MaterialTheme.typography.labelSmall,
+                                                        fontSize = 10.sp,
                                                         color = if (isSplitLinkSource) Color.White else HeritageNavy,
-                                                        fontWeight = FontWeight.Bold
+                                                        fontWeight = FontWeight.Bold,
+                                                        maxLines = 1,
+                                                        softWrap = false
                                                     )
                                                 }
                                             }
                                             Surface(
                                                 color = MaterialTheme.colorScheme.surface,
-                                                shape = RoundedCornerShape(16.dp),
-                                                border = BorderStroke(1.5.dp, HeritageNavy),
+                                                shape = RoundedCornerShape(14.dp),
+                                                border = BorderStroke(1.4.dp, HeritageNavy),
                                                 modifier = Modifier
                                                     .testTag("graph_merge_family_$unitId")
                                                     .clickable {
@@ -2966,21 +2988,24 @@ private fun InteractiveGraphCanvas(
                                                     }
                                             ) {
                                                 Row(
-                                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
                                                     verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
                                                 ) {
                                                     Icon(
                                                         imageVector = Icons.Filled.CallMerge,
                                                         contentDescription = "Merge family block",
                                                         tint = HeritageNavy,
-                                                        modifier = Modifier.size(14.dp)
+                                                        modifier = Modifier.size(12.dp)
                                                     )
                                                     Text(
                                                         text = "Merge",
                                                         style = MaterialTheme.typography.labelSmall,
+                                                        fontSize = 10.sp,
                                                         color = HeritageNavy,
-                                                        fontWeight = FontWeight.Bold
+                                                        fontWeight = FontWeight.Bold,
+                                                        maxLines = 1,
+                                                        softWrap = false
                                                     )
                                                 }
                                             }
@@ -3442,13 +3467,13 @@ private fun BlockMilestoneDatesBadge(
         Text(
             text = text,
             style = MaterialTheme.typography.labelSmall,
-            fontSize = 9.5.sp,
-            lineHeight = 12.sp,
+            fontSize = 9.sp,
+            lineHeight = 10.5.sp,
             fontWeight = FontWeight.SemiBold,
             color = accentColor,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
         )
     }
 }
@@ -3476,21 +3501,21 @@ private fun SplitGraphPersonCard(
     ).joinToString(" • ")
 
     Card(
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(12.dp),
         colors = CardDefaults.cardColors(containerColor = vitalSurface),
-        border = BorderStroke(if (isReference) 2.5.dp else 1.5.dp, vitalAccent),
+        border = BorderStroke(if (isReference) 2.2.dp else 1.5.dp, vitalAccent),
         modifier = modifier
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 8.dp, vertical = 7.dp)
+                .padding(horizontal = 6.dp, vertical = 4.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                AvatarBadge(person = person, size = 28.dp)
+                AvatarBadge(person = person, size = 20.dp)
                 Column(modifier = Modifier.weight(1f)) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -3499,6 +3524,8 @@ private fun SplitGraphPersonCard(
                         Text(
                             text = displayName,
                             style = MaterialTheme.typography.labelMedium,
+                            fontSize = 11.sp,
+                            lineHeight = 12.sp,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -3507,14 +3534,15 @@ private fun SplitGraphPersonCard(
                         if (person.birthOrderRank > 0L) {
                             Surface(
                                 color = vitalAccent.copy(alpha = 0.16f),
-                                shape = RoundedCornerShape(6.dp)
+                                shape = RoundedCornerShape(5.dp)
                             ) {
                                 Text(
                                     text = "#${person.birthOrderRank}",
                                     style = MaterialTheme.typography.labelSmall,
+                                    fontSize = 9.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = vitalAccent,
-                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                                    modifier = Modifier.padding(horizontal = 3.dp, vertical = 0.5.dp)
                                 )
                             }
                         }
@@ -3522,16 +3550,17 @@ private fun SplitGraphPersonCard(
                     Text(
                         text = primaryRel,
                         style = MaterialTheme.typography.labelSmall,
-                        lineHeight = 12.sp,
+                        fontSize = 10.sp,
+                        lineHeight = 11.5.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = if (activeRelations.size > 1) WarmGold else vitalAccent,
-                        maxLines = 2,
+                        maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
             }
             if (person.birthDate.isNotBlank() || anniversaryDate.isNotBlank()) {
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(2.dp))
                 BlockMilestoneDatesBadge(
                     birthDate = person.birthDate,
                     anniversaryDate = anniversaryDate,
@@ -3547,14 +3576,18 @@ private fun SplitGraphPersonCard(
                 Text(
                     text = detailsLine,
                     style = MaterialTheme.typography.labelSmall,
+                    fontSize = 9.sp,
+                    lineHeight = 11.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false).padding(end = 4.dp)
+                    modifier = Modifier.weight(1f, fill = false).padding(end = 3.dp)
                 )
                 Text(
                     text = "Profile →",
                     style = MaterialTheme.typography.labelSmall,
+                    fontSize = 9.sp,
+                    lineHeight = 11.sp,
                     color = vitalAccent,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1

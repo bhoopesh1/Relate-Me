@@ -1641,4 +1641,65 @@ object RelationshipGraphEngine {
         }
         return result
     }
+
+    data class RelationshipCategoryGroup(
+        val title: String,
+        val minPriorityScore: Int,
+        val matches: List<Pair<Person, ResolvedRelation>>,
+    )
+
+    /**
+     * Groups all valid relationships relative to [referencePersonId] by relationship display title
+     * based on the actual relationships created in the active space, sorted from highest count to lowest.
+     */
+    fun summarizeRelationshipsByTitleDescending(
+        referencePersonId: String?,
+        persons: List<Person>,
+        relationsByPersonId: Map<String, List<ResolvedRelation>>,
+    ): List<RelationshipCategoryGroup> {
+        if (referencePersonId.isNullOrBlank() || persons.isEmpty()) return emptyList()
+        val entriesByKey = linkedMapOf<String, MutableList<Pair<Person, ResolvedRelation>>>()
+        val canonicalTitleByKey = mutableMapOf<String, String>()
+        val minPriorityByKey = mutableMapOf<String, Int>()
+
+        persons.forEach { person ->
+            if (person.id == referencePersonId) return@forEach
+            val rels = relationsByPersonId[person.id].orEmpty()
+                .filter {
+                    it.kinshipKey != KinshipKey.NO_VISIBLE_CONNECTION &&
+                        it.kinshipKey != KinshipKey.SELF &&
+                        it.displayTitle.isNotBlank()
+                }
+            rels.forEach { rel ->
+                val cleanTitle = rel.displayTitle.trim()
+                val key = cleanTitle.lowercase()
+                canonicalTitleByKey.putIfAbsent(key, cleanTitle)
+                val prevPrio = minPriorityByKey[key]
+                if (prevPrio == null || rel.priorityScore < prevPrio) {
+                    minPriorityByKey[key] = rel.priorityScore
+                }
+                val list = entriesByKey.getOrPut(key) { mutableListOf() }
+                if (list.none { it.first.id == person.id }) {
+                    list.add(person to rel)
+                }
+            }
+        }
+
+        return entriesByKey.map { (key, pairs) ->
+            val sortedMatches = CoupleGroupingHelper.sortByPersonBirthOrder(
+                items = pairs,
+                personSelector = { it.first }
+            )
+            RelationshipCategoryGroup(
+                title = canonicalTitleByKey[key] ?: key,
+                minPriorityScore = minPriorityByKey[key] ?: 999,
+                matches = sortedMatches
+            )
+        }.sortedWith(
+            compareByDescending<RelationshipCategoryGroup> { it.matches.size }
+                .thenBy { it.minPriorityScore }
+                .thenBy { it.title.lowercase() }
+        )
+    }
 }
+

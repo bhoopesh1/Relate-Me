@@ -25,6 +25,8 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SwapHoriz
@@ -45,6 +47,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -69,6 +72,7 @@ import com.example.domain.model.CallingNameTargetType
 import com.example.domain.model.KinshipKey
 import com.example.domain.model.Relationship
 import com.example.domain.model.ResolvedRelation
+import com.example.ui.components.ActiveSpaceSwitcherChip
 import com.example.ui.components.CustomizePairRelationDialog
 import com.example.ui.components.PersonSummaryCard
 import com.example.ui.components.RelationNameStackBlock
@@ -92,6 +96,7 @@ fun DiscoverScreen(
     onDeleteCustomCallingName: (String) -> Unit = {},
     onEditRelationship: (Relationship) -> Unit = {},
     onSetNoDirectConnection: (String, String) -> Unit = { _, _ -> },
+    onOpenSpacesManager: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var personAId by remember(data.referencePerson?.id, data.persons) {
@@ -103,7 +108,8 @@ fun DiscoverScreen(
     var expA by remember { mutableStateOf(false) }
     var expB by remember { mutableStateOf(false) }
 
-    var smartQueryType by remember { mutableStateOf<String?>(null) }
+    var showMyRelationsExpanded by remember(data.space.id, data.referencePerson?.id) { mutableStateOf(false) }
+    var selectedMyRelationTitle by remember(data.space.id, data.referencePerson?.id) { mutableStateOf<String?>(null) }
     var customizingRelation by remember { mutableStateOf<ResolvedRelation?>(null) }
     var pendingDeleteCustomCalling by remember { mutableStateOf<Pair<String, String>?>(null) }
 
@@ -263,14 +269,20 @@ fun DiscoverScreen(
     val searchResults = if (includeUnconnectedTreesInSearch) allSearchResults else connectedSearchResults
     val excludedUnconnectedCount = (allSearchResults.size - connectedSearchResults.size).coerceAtLeast(0)
 
-    val smartResults = remember(smartQueryType, personAId, data.persons, data.relationships, includeHiddenForSelf) {
-        val raw = if (personAId.isBlank() || smartQueryType == null) emptyList()
-        else when (smartQueryType) {
-            "COUSINS" -> RelationshipGraphEngine.findCousins(personAId, data.persons, data.relationships, includeHiddenForSelf)
-            "MOTHER_SIBLINGS" -> RelationshipGraphEngine.findMothersSiblings(personAId, data.persons, data.relationships, includeHiddenForSelf)
-            else -> emptyList()
-        }
-        CoupleGroupingHelper.sortByPersonBirthOrder(raw, { it.first })
+    val myRelationshipGroups = remember(
+        data.referencePerson?.id,
+        data.persons,
+        data.relationsByPersonId
+    ) {
+        RelationshipGraphEngine.summarizeRelationshipsByTitleDescending(
+            referencePersonId = data.referencePerson?.id,
+            persons = data.persons,
+            relationsByPersonId = data.relationsByPersonId
+        )
+    }
+    val selectedMyRelationGroup = remember(myRelationshipGroups, selectedMyRelationTitle) {
+        val target = selectedMyRelationTitle ?: return@remember null
+        myRelationshipGroups.firstOrNull { it.title.equals(target, ignoreCase = true) }
     }
 
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
@@ -281,12 +293,20 @@ fun DiscoverScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            item {
-                Text(
-                    text = "Discover Relationships & Calling Names",
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold
-                )
+            item(key = "discover_header") {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Discover Relationships & Calling Names",
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    ActiveSpaceSwitcherChip(
+                        spaceName = data.space.spaceName,
+                        spaceCount = data.spaces.size.coerceAtLeast(1),
+                        onClick = onOpenSpacesManager,
+                        modifier = Modifier.testTag("discover_switch_space_button")
+                    )
+                }
             }
 
             // Multilingual Connected-Trees Search Bar + Immediate Results directly under the Search Box itself
@@ -429,54 +449,211 @@ fun DiscoverScreen(
                 }
             }
 
-            // Guided Smart Queries
-            item {
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    FilterChip(
-                        selected = smartQueryType == "COUSINS",
-                        onClick = { smartQueryType = if (smartQueryType == "COUSINS") null else "COUSINS" },
-                        label = { Text("Show My Cousins") }
-                    )
-                    FilterChip(
-                        selected = smartQueryType == "MOTHER_SIBLINGS",
-                        onClick = { smartQueryType = if (smartQueryType == "MOTHER_SIBLINGS") null else "MOTHER_SIBLINGS" },
-                        label = { Text("Mother's Siblings") }
-                    )
+            // Dynamic "Show My" Relationships List (ordered highest count -> lowest, per created relationships)
+            item(key = "discover_show_my_chip_row") {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilterChip(
+                            selected = showMyRelationsExpanded || selectedMyRelationGroup != null,
+                            onClick = { showMyRelationsExpanded = !showMyRelationsExpanded },
+                            label = { Text("Show My", maxLines = 1, softWrap = false) },
+                            trailingIcon = {
+                                Icon(
+                                    imageVector = if (showMyRelationsExpanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            },
+                            modifier = Modifier.testTag("discover_show_my_chip")
+                        )
+                        if (selectedMyRelationGroup != null) {
+                            AssistChip(
+                                onClick = { selectedMyRelationTitle = null },
+                                label = {
+                                    Text(
+                                        text = "${selectedMyRelationGroup.title} (${selectedMyRelationGroup.matches.size})",
+                                        maxLines = 1
+                                    )
+                                },
+                                trailingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Filled.Close,
+                                        contentDescription = "Clear relationship filter",
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                },
+                                modifier = Modifier.testTag("discover_show_my_active_filter")
+                            )
+                        }
+                    }
+
+                    if (showMyRelationsExpanded) {
+                        Card(
+                            shape = RoundedCornerShape(16.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("discover_show_my_relationship_list")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "Relationships (${myRelationshipGroups.size})",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = "Highest count first",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                if (myRelationshipGroups.isEmpty()) {
+                                    Text(
+                                        text = "No relationships created yet in ${data.space.spaceName}.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                } else {
+                                    myRelationshipGroups.forEach { group ->
+                                        val isSelected = selectedMyRelationGroup?.title.equals(group.title, ignoreCase = true)
+                                        Surface(
+                                            color = if (isSelected) {
+                                                MaterialTheme.colorScheme.primaryContainer
+                                            } else {
+                                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                                            },
+                                            shape = RoundedCornerShape(12.dp),
+                                            border = if (isSelected) BorderStroke(1.dp, MaterialTheme.colorScheme.primary) else null,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("show_my_relation_item_${group.title.lowercase().replace(Regex("[^a-z0-9]+"), "_")}")
+                                                .clickable {
+                                                    selectedMyRelationTitle = group.title
+                                                    showMyRelationsExpanded = false
+                                                }
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = "${group.title} (${group.matches.size})",
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                Text(
+                                                    text = "View →",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = MaterialTheme.colorScheme.primary
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
-            if (smartQueryType != null) {
-                item {
+            if (selectedMyRelationGroup != null) {
+                item(key = "discover_show_my_results_card") {
                     Card(
                         shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("discover_show_my_results_card")
                     ) {
                         Column(
                             modifier = Modifier.padding(14.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Text(
-                                text = "Smart Query Result (${smartResults.size})",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold
-                            )
-                            if (smartResults.isEmpty()) {
-                                val refDisplay = personA?.let { PersonNameDisambiguator.displayName(it, data.displayNameByPersonId) } ?: "reference person"
-                                Text("No matches found for $refDisplay.", style = MaterialTheme.typography.bodySmall)
-                            } else {
-                                smartResults.forEach { (p, rels) ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "${selectedMyRelationGroup.title} (${selectedMyRelationGroup.matches.size})",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                TextButton(
+                                    onClick = { showMyRelationsExpanded = true },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                                ) {
+                                    Text("All Relations", style = MaterialTheme.typography.labelSmall)
+                                }
+                            }
+                            selectedMyRelationGroup.matches.forEach { (p, rel) ->
+                                val displayName = PersonNameDisambiguator.displayName(p, data.displayNameByPersonId)
+                                val branches = branchNamesByPersonId[p.id].orEmpty()
+                                val locationLine = listOf(p.city, p.district, p.state, p.country)
+                                    .filter { it.isNotBlank() }
+                                    .joinToString(", ")
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surface,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("show_my_result_person_${p.id}")
+                                        .clickable { onOpenPerson(p.id) }
+                                ) {
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .clickable { onOpenPerson(p.id) }
-                                            .padding(vertical = 4.dp),
-                                        horizontalArrangement = Arrangement.SpaceBetween
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Text(PersonNameDisambiguator.displayName(p, data.displayNameByPersonId), fontWeight = FontWeight.SemiBold)
-                                        Text(rels.joinToString(" • ") { it.displayTitle }, style = MaterialTheme.typography.bodySmall)
+                                        Column(
+                                            modifier = Modifier.weight(1f),
+                                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                        ) {
+                                            Text(
+                                                text = displayName,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            val sub = listOfNotNull(
+                                                rel.chainDescription.takeIf { it.isNotBlank() },
+                                                locationLine.takeIf { it.isNotBlank() },
+                                                branches.takeIf { it.isNotEmpty() }?.joinToString(", ")
+                                            ).firstOrNull()
+                                            if (!sub.isNullOrBlank()) {
+                                                Text(
+                                                    text = sub,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
+                                        Text(
+                                            text = "Profile →",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
                                     }
                                 }
                             }

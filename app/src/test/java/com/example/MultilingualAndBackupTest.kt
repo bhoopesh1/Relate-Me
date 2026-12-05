@@ -394,7 +394,7 @@ class MultilingualAndBackupTest {
     }
 
     @Test
-    fun `district and state persist in backup roundtrip and match search, and Real Tree replaces Lotus Bloom`() {
+    fun `district and state persist in backup roundtrip and match search, and deprecated styles fall back safely`() {
         val personWithFullAddress = Person(
             id = "p_loc",
             fullName = "Nithya Kumar",
@@ -439,9 +439,14 @@ class MultilingualAndBackupTest {
         assertEquals(listOf(imported), districtMatch)
         assertEquals(listOf(imported), stateMatch)
 
-        assertEquals(VisualMode.REAL_TREE, VisualMode.safeValueOf("PETAL_MANDALA"))
-        assertEquals("Real Tree", VisualMode.REAL_TREE.displayLabel)
-        assertTrue(VisualMode.entries.none { it.displayLabel.contains("Lotus", ignoreCase = true) })
+        assertEquals(VisualMode.TRADITIONAL_TREE, VisualMode.safeValueOf("CONSTELLATION"))
+        assertEquals(VisualMode.TRADITIONAL_TREE, VisualMode.safeValueOf("REAL_TREE"))
+        assertEquals(VisualMode.TRADITIONAL_TREE, VisualMode.safeValueOf("PETAL_MANDALA"))
+        assertTrue(VisualMode.entries.none {
+            it.displayLabel.contains("Constellation", ignoreCase = true) ||
+                it.displayLabel.contains("Real Tree", ignoreCase = true) ||
+                it.displayLabel.contains("Lotus", ignoreCase = true)
+        })
     }
 }
 

@@ -142,15 +142,11 @@ enum class VisualMode(
 ) {
     TRADITIONAL_TREE("Classic Tree", "Archival pedigree cards in generational layers"),
     NETWORK_GRAPH("Network Ring", "Rounded hub capsules arranged in relation rings"),
-    STAR_ORBIT("Star Orbit", "Central Sun & orbiting planets — tap a planet to view its own system"),
-    CONSTELLATION("Constellation", "Polaris core & faceted stars linked by celestial threads"),
-    REAL_TREE("Real Tree", "Roots, woody trunk & leafy branch medallions — tap any branch to focus");
+    STAR_ORBIT("Star Orbit", "Central Sun & orbiting planets — tap a planet to view its own system");
 
     companion object {
-        fun safeValueOf(raw: String?): VisualMode = when (raw) {
-            "PETAL_MANDALA" -> REAL_TREE
-            else -> entries.firstOrNull { it.name == raw } ?: TRADITIONAL_TREE
-        }
+        fun safeValueOf(raw: String?): VisualMode =
+            entries.firstOrNull { it.name == raw } ?: TRADITIONAL_TREE
     }
 }
 

@@ -41,11 +41,9 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Diversity3
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Grain
 import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Palette
-import androidx.compose.material.icons.filled.Park
 import androidx.compose.material.icons.filled.SyncProblem
 import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material3.AlertDialog
@@ -751,13 +749,13 @@ fun ProfileAndSettingsScreen(
                         ) {
                             Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                             Text(
-                                text = "Tree & Star Visualization Styles (5)",
+                                text = "Tree & Star Visualization Styles (3)",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold
                             )
                         }
                         Text(
-                            text = "Switch between Classic Tree, Network Ring, orbiting Stars, Constellations, and Real Tree. In Star Orbit, Constellation, and Real Tree styles, tapping any node reveals its own connected branches.",
+                            text = "Switch between Classic Tree, Network Ring, and Star Orbit. In Star Orbit, tapping any planet reveals its own connected system.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -767,8 +765,6 @@ fun ProfileAndSettingsScreen(
                                 VisualMode.TRADITIONAL_TREE -> Icons.Filled.AccountTree
                                 VisualMode.NETWORK_GRAPH -> Icons.Filled.Hub
                                 VisualMode.STAR_ORBIT -> Icons.Filled.AutoAwesome
-                                VisualMode.CONSTELLATION -> Icons.Filled.Grain
-                                VisualMode.REAL_TREE -> Icons.Filled.Park
                             }
                             Surface(
                                 color = if (selected) {

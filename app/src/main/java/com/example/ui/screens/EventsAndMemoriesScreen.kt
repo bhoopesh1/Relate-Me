@@ -93,6 +93,7 @@ import com.example.domain.model.LendingRecord
 import com.example.domain.model.MemoryType
 import com.example.domain.model.Person
 import com.example.domain.model.Relationship
+import com.example.ui.components.ActiveSpaceSwitcherChip
 import com.example.ui.theme.DeceasedAccent
 import com.example.ui.theme.DeceasedContainer
 import com.example.ui.theme.LocalAdaptiveScreenMetrics
@@ -127,6 +128,7 @@ fun EventsAndMemoriesScreen(
     ) -> Unit = { _, _, _, _, _, _ -> },
     onOpenPerson: (String) -> Unit,
     onEditRelationship: (Relationship) -> Unit = {},
+    onOpenSpacesManager: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var selectedTab by remember { mutableIntStateOf(0) } // 0 = Events, 1 = Memories
@@ -231,47 +233,58 @@ fun EventsAndMemoriesScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             item(key = "events_header") {
-                Row(
+                Column(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text(
-                        text = "Milestones & Memories",
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Button(
-                        onClick = {
-                            when {
-                                selectedTab == 0 -> showAddEventDialog = true
-                                memoriesSubTab == 0 -> showAddMemoryDialog = true
-                                else -> {
-                                    editingLendingRecord = null
-                                    lendingPrefillQuery = ""
-                                    lendingStartInAddPerson = false
-                                    showAddLendingDialog = true
-                                }
-                            }
-                        },
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-                        modifier = Modifier.testTag("add_event_or_memory_button")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(5.dp))
                         Text(
-                            text = when {
-                                selectedTab == 0 -> "Add Event"
-                                memoriesSubTab == 0 -> "Add Memory"
-                                else -> "Add Item"
-                            },
-                            maxLines = 1,
-                            softWrap = false
+                            text = "Milestones & Memories",
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
                         )
+                        Button(
+                            onClick = {
+                                when {
+                                    selectedTab == 0 -> showAddEventDialog = true
+                                    memoriesSubTab == 0 -> showAddMemoryDialog = true
+                                    else -> {
+                                        editingLendingRecord = null
+                                        lendingPrefillQuery = ""
+                                        lendingStartInAddPerson = false
+                                        showAddLendingDialog = true
+                                    }
+                                }
+                            },
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                            modifier = Modifier.testTag("add_event_or_memory_button")
+                        ) {
+                            Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text(
+                                text = when {
+                                    selectedTab == 0 -> "Add Event"
+                                    memoriesSubTab == 0 -> "Add Memory"
+                                    else -> "Add Item"
+                                },
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
                     }
+                    ActiveSpaceSwitcherChip(
+                        spaceName = data.space.spaceName,
+                        spaceCount = data.spaces.size.coerceAtLeast(1),
+                        onClick = onOpenSpacesManager,
+                        modifier = Modifier.testTag("events_switch_space_button")
+                    )
                 }
             }
 

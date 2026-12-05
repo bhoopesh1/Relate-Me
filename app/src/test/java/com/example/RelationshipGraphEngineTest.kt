@@ -473,5 +473,79 @@ class RelationshipGraphEngineTest {
         // Truly disconnected node still reports NO_VISIBLE_CONNECTION
         assertEquals(KinshipKey.NO_VISIBLE_CONNECTION, batch[isolated.id]?.firstOrNull()?.kinshipKey)
     }
+
+    @Test
+    fun `summarizeRelationshipsByTitleDescending lists created relationships sorted by highest count first`() {
+        val ref = person("me", "Me", Gender.MALE, "2000-01-01")
+        val f1 = person("f1", "Kavi", Gender.MALE, "2000-05-01")
+        val f2 = person("f2", "Arun", Gender.MALE, "1999-03-01")
+        val f3 = person("f3", "Bala", Gender.MALE, "2001-07-01")
+        val dad = person("dad", "Manickam", Gender.MALE, "1970-01-01")
+        val mom = person("mom", "Vanitha", Gender.FEMALE, "1975-01-01")
+        val sis = person("sis", "Lithuna", Gender.FEMALE, "2005-01-01")
+        val isolated = person("iso", "Stranger", Gender.MALE, "1990-01-01")
+
+        val people = listOf(ref, f1, f2, f3, dad, mom, sis, isolated)
+        val rels = listOf(
+            parentChild("pc1", dad.id, ref.id),
+            parentChild("pc2", mom.id, ref.id),
+            parentChild("pc3", dad.id, sis.id),
+            parentChild("pc4", mom.id, sis.id),
+            Relationship(
+                id = "c1",
+                personAId = ref.id,
+                personBId = f1.id,
+                relationshipType = RelationshipType.CUSTOM.name,
+                biologicalStatus = BiologicalStatus.SOCIAL.name,
+                customForwardLabel = "Best Friend",
+                customInverseLabel = "Best Friend",
+                symmetric = true
+            ),
+            Relationship(
+                id = "c2",
+                personAId = ref.id,
+                personBId = f2.id,
+                relationshipType = RelationshipType.CUSTOM.name,
+                biologicalStatus = BiologicalStatus.SOCIAL.name,
+                customForwardLabel = "Friend",
+                customInverseLabel = "Friend",
+                symmetric = true
+            ),
+            Relationship(
+                id = "c3",
+                personAId = ref.id,
+                personBId = f3.id,
+                relationshipType = RelationshipType.CUSTOM.name,
+                biologicalStatus = BiologicalStatus.SOCIAL.name,
+                customForwardLabel = "Friend",
+                customInverseLabel = "Friend",
+                symmetric = true
+            )
+        )
+
+        val batch = RelationshipGraphEngine.findAllRelationshipsBatch(
+            fromPersonId = ref.id,
+            targetPersonIds = people.map { it.id },
+            allPersons = people,
+            allRelationships = rels
+        )
+        val groups = RelationshipGraphEngine.summarizeRelationshipsByTitleDescending(
+            referencePersonId = ref.id,
+            persons = people,
+            relationsByPersonId = batch
+        )
+
+        assertTrue(groups.isNotEmpty())
+        // "Friend" has count 2 so it must rank strictly ahead of count-1 entries
+        assertEquals("Friend", groups.first().title)
+        assertEquals(2, groups.first().matches.size)
+        // Counts must be non-increasing from top to bottom
+        for (i in 0 until groups.size - 1) {
+            assertTrue(groups[i].matches.size >= groups[i + 1].matches.size)
+        }
+        // Custom links such as "Best Friend" must appear; Self and disconnected Stranger must not
+        assertTrue(groups.any { it.title == "Best Friend" && it.matches.size == 1 && it.matches.first().first.id == f1.id })
+        assertFalse(groups.any { group -> group.matches.any { it.first.id == ref.id || it.first.id == isolated.id } })
+    }
 }
 

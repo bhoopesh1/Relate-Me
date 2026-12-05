@@ -384,7 +384,8 @@ fun RelateYouAppShell(
                                             )
                                         },
                                         onSetNoDirectConnection = viewModel::setNoDirectConnectionBetween,
-                                        connectionStyleConfig = prefs.connectionStyleConfig
+                                        connectionStyleConfig = prefs.connectionStyleConfig,
+                                        onOpenSpacesManager = { showSpacesManager = true }
                                     )
 
                                     MainTab.DISCOVER -> DiscoverScreen(
@@ -404,7 +405,8 @@ fun RelateYouAppShell(
                                         onSaveCustomCallingName = viewModel::saveCustomCallingName,
                                         onDeleteCustomCallingName = viewModel::deleteCustomCallingName,
                                         onEditRelationship = { rel -> editingRelationship = rel },
-                                        onSetNoDirectConnection = viewModel::setNoDirectConnectionBetween
+                                        onSetNoDirectConnection = viewModel::setNoDirectConnectionBetween,
+                                        onOpenSpacesManager = { showSpacesManager = true }
                                     )
 
                                     MainTab.EVENTS -> EventsAndMemoriesScreen(
@@ -417,7 +419,8 @@ fun RelateYouAppShell(
                                         onDeleteLendingRecord = viewModel::deleteLendingRecord,
                                         onQuickAddPersonForLending = viewModel::quickAddPersonForLending,
                                         onOpenPerson = { pid -> viewModel.selectPerson(pid) },
-                                        onEditRelationship = { rel -> editingRelationship = rel }
+                                        onEditRelationship = { rel -> editingRelationship = rel },
+                                        onOpenSpacesManager = { showSpacesManager = true }
                                     )
 
                                     MainTab.PROFILE -> ProfileAndSettingsScreen(

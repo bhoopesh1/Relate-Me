@@ -82,7 +82,7 @@ class ThemeAndConnectionStyleTest {
         }
         assertEquals(EdgeColorToken.GOLD, EdgeColorToken.safeValueOf(null))
 
-        assertEquals(5, VisualMode.entries.size)
+        assertEquals(3, VisualMode.entries.size)
         VisualMode.entries.forEach { mode ->
             assertEquals(mode, VisualMode.safeValueOf(mode.name))
         }

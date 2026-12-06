@@ -74,6 +74,7 @@ import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import com.example.domain.engine.CoupleGroupingHelper
 import com.example.domain.engine.DateFormatHelper
+import com.example.domain.engine.LocationAutoFillHelper
 import com.example.domain.engine.PersonNameDisambiguator
 import com.example.domain.engine.RelationshipGraphEngine
 import com.example.domain.i18n.LanguageRegistry
@@ -512,6 +513,10 @@ fun AddOrEditPersonDialog(
     var district by remember { mutableStateOf(editingPerson?.district.orEmpty()) }
     var state by remember { mutableStateOf(editingPerson?.state.orEmpty()) }
     var country by remember { mutableStateOf(editingPerson?.country.orEmpty()) }
+    var countryAutoFilled by remember(editingPerson?.id) { mutableStateOf(false) }
+    var userEditedCountry by remember(editingPerson?.id) {
+        mutableStateOf(editingPerson?.country?.isNotBlank() == true)
+    }
     var anniversaryDate by remember(editingPerson?.id, existingSpouseRel?.id, dateFormat) {
         mutableStateOf(DateFormatHelper.formatDate(existingSpouseRel?.startDate.orEmpty(), dateFormat))
     }
@@ -881,7 +886,17 @@ fun AddOrEditPersonDialog(
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedTextField(
                                 value = state,
-                                onValueChange = { state = it },
+                                onValueChange = { newState ->
+                                    state = newState
+                                    val matchedCountry = LocationAutoFillHelper.resolveCountryForState(newState)
+                                    if (matchedCountry != null && (country.isBlank() || countryAutoFilled || !userEditedCountry)) {
+                                        country = matchedCountry
+                                        countryAutoFilled = true
+                                    } else if (matchedCountry == null && countryAutoFilled && !userEditedCountry) {
+                                        country = ""
+                                        countryAutoFilled = false
+                                    }
+                                },
                                 label = { Text("State") },
                                 singleLine = true,
                                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
@@ -889,7 +904,11 @@ fun AddOrEditPersonDialog(
                             )
                             OutlinedTextField(
                                 value = country,
-                                onValueChange = { country = it },
+                                onValueChange = { newCountry ->
+                                    country = newCountry
+                                    countryAutoFilled = false
+                                    userEditedCountry = newCountry.isNotBlank()
+                                },
                                 label = { Text("Country") },
                                 singleLine = true,
                                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),

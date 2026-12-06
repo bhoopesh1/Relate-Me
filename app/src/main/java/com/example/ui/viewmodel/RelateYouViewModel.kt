@@ -14,6 +14,7 @@ import com.example.data.repository.UserPreferencesRepository
 import com.example.domain.ai.RelativeDescriptionParser
 import com.example.domain.engine.CoupleGroupingHelper
 import com.example.domain.engine.LendingTrackerHelper
+import com.example.domain.engine.PersonMemoriesHelper
 import com.example.domain.engine.PersonNameDisambiguator
 import com.example.domain.engine.RelationshipGraphEngine
 import com.example.domain.engine.TreeConnectivityHelper
@@ -377,7 +378,7 @@ class RelateYouViewModel(application: Application) : AndroidViewModel(applicatio
                                 customTemplates = core.customTemplates,
                                 callingNames = sec.callingNames,
                                 events = sec.events.sortedBy { it.eventDate },
-                                memories = sec.memories.sortedByDescending { it.eventDate },
+                                memories = PersonMemoriesHelper.sortNewestFirst(sec.memories),
                                 lendingRecords = LendingTrackerHelper.sortByReturnDate(sec.lendingRecords),
                                 invitations = sec.invitations,
                                 activeTree = activeTree,
@@ -1368,7 +1369,17 @@ class RelateYouViewModel(application: Application) : AndroidViewModel(applicatio
         val session = activeSessionPair() ?: return
         viewModelScope.launch {
             repo.saveMemory(session.second, session.first.userId, title, description, memoryType, eventDate, mediaUri, linkedPersonIds)
-                .onSuccess { _statusBanner.value = "Saved memory \"$title\"." }
+                .onSuccess { saved -> _statusBanner.value = "Saved memory \"${saved.title}\"." }
+                .onFailure { err -> _statusBanner.value = err.localizedMessage ?: "Failed to save memory." }
+        }
+    }
+
+    fun deleteMemory(memoryId: String) {
+        val session = activeSessionPair() ?: return
+        viewModelScope.launch {
+            repo.deleteMemory(session.second.id, session.first.userId, memoryId)
+                .onSuccess { _statusBanner.value = "Removed memory from folder." }
+                .onFailure { err -> _statusBanner.value = err.localizedMessage ?: "Could not delete memory." }
         }
     }
 

@@ -122,14 +122,17 @@ interface RelateYouDao {
     @Query("DELETE FROM cached_events WHERE spaceId = :spaceId")
     suspend fun clearEventsForSpace(spaceId: String)
 
-    @Query("SELECT * FROM cached_memories WHERE spaceId = :spaceId")
+    @Query("SELECT * FROM cached_memories WHERE spaceId = :spaceId ORDER BY createdAtMillis DESC, rowid DESC")
     fun observeMemories(spaceId: String): Flow<List<CachedMemoryEntity>>
 
-    @Query("SELECT * FROM cached_memories WHERE spaceId = :spaceId")
+    @Query("SELECT * FROM cached_memories WHERE spaceId = :spaceId ORDER BY createdAtMillis DESC, rowid DESC")
     suspend fun getMemoriesForSpace(spaceId: String): List<CachedMemoryEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertMemories(items: List<CachedMemoryEntity>)
+
+    @Query("DELETE FROM cached_memories WHERE id = :memoryId")
+    suspend fun deleteMemoryById(memoryId: String)
 
     @Query("DELETE FROM cached_memories WHERE spaceId = :spaceId")
     suspend fun clearMemoriesForSpace(spaceId: String)

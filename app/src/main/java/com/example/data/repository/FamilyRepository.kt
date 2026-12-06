@@ -20,6 +20,7 @@ import com.example.data.local.PendingMutationEntity
 import com.example.data.local.RelateYouDao
 import com.example.data.local.RelateYouDatabase
 import com.example.data.local.SyncConflictEntity
+import com.example.domain.engine.PersonMemoriesHelper
 import com.example.domain.engine.RelationshipGraphEngine
 import com.example.domain.engine.SiblingAutoLinkPlanner
 import com.example.domain.model.BiologicalStatus
@@ -66,6 +67,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import java.security.MessageDigest
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicLong
 
 private const val TAG = "FamilyRepository"
 
@@ -87,6 +89,12 @@ class FamilyRepository(private val context: Context) {
     }
 
     private val cacheScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val lastMemoryTimestampMillis = AtomicLong(0L)
+
+    private fun nextMemoryTimestampMillis(): Long =
+        lastMemoryTimestampMillis.updateAndGet { prev ->
+            maxOf(System.currentTimeMillis(), prev + 1L)
+        }
 
     fun observePendingMutations(): Flow<List<PendingMutationEntity>> = dao.observePendingMutations()
     fun observeConflicts(): Flow<List<SyncConflictEntity>> = dao.observeConflicts()
@@ -1701,18 +1709,24 @@ class FamilyRepository(private val context: Context) {
         mediaUri: String,
         linkedPersonIds: List<String>,
     ): Result<FamilyMemory> {
+        val resolvedTitle = PersonMemoriesHelper.resolveMemoryTitle(title, description)
+        if (resolvedTitle.isBlank()) {
+            return Result.failure(IllegalArgumentException("Please enter a memory title or story."))
+        }
         val id = "mem_${UUID.randomUUID().toString().take(10)}"
+        val nowMillis = nextMemoryTimestampMillis()
         val memory = FamilyMemory(
             id = id,
             spaceId = space.id,
             ownerId = uid,
             memberUids = space.memberUids.ifEmpty { listOf(uid) },
-            title = title.trim(),
+            title = resolvedTitle,
             description = description.trim(),
             memoryType = memoryType.name,
             eventDate = eventDate.trim(),
             mediaUri = mediaUri.trim(),
-            linkedPersonIds = linkedPersonIds.distinct()
+            linkedPersonIds = linkedPersonIds.distinct(),
+            createdAtMillis = nowMillis
         )
         if (isGuestUid(uid)) {
             dao.upsertMemories(listOf(CachedMemoryEntity.fromDomain(memory)))
@@ -1721,10 +1735,27 @@ class FamilyRepository(private val context: Context) {
         return try {
             db.collection("spaces").document(space.id).collection("memories").document(id)
                 .set(memory.toCreateMap()).await()
+            dao.upsertMemories(listOf(CachedMemoryEntity.fromDomain(memory)))
             Result.success(memory)
         } catch (e: Exception) {
             if (e is CancellationException) throw e
             handleFirestoreError(e, OperationType.CREATE, "spaces/${space.id}/memories/$id")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteMemory(spaceId: String, uid: String, memoryId: String): Result<Unit> {
+        if (isGuestUid(uid)) {
+            dao.deleteMemoryById(memoryId)
+            return Result.success(Unit)
+        }
+        return try {
+            db.collection("spaces").document(spaceId).collection("memories").document(memoryId).delete().await()
+            dao.deleteMemoryById(memoryId)
+            Result.success(Unit)
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            handleFirestoreError(e, OperationType.DELETE, "spaces/$spaceId/memories/$memoryId")
             Result.failure(e)
         }
     }

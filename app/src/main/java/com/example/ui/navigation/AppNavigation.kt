@@ -385,7 +385,9 @@ fun RelateYouAppShell(
                                         },
                                         onSetNoDirectConnection = viewModel::setNoDirectConnectionBetween,
                                         connectionStyleConfig = prefs.connectionStyleConfig,
-                                        onOpenSpacesManager = { showSpacesManager = true }
+                                        onOpenSpacesManager = { showSpacesManager = true },
+                                        onSaveMemory = viewModel::saveMemory,
+                                        onDeleteMemory = viewModel::deleteMemory
                                     )
 
                                     MainTab.DISCOVER -> DiscoverScreen(

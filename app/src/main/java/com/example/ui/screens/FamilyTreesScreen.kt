@@ -136,6 +136,7 @@ import com.example.domain.engine.FamilyBlockKind
 import com.example.domain.engine.FamilyDisplayUnit
 import com.example.domain.engine.FamilyGraphLayoutHelper
 import com.example.domain.engine.GraphOverlapHelper
+import com.example.domain.engine.PersonMemoriesHelper
 import com.example.domain.engine.PersonNameDisambiguator
 import com.example.domain.engine.RelationshipGraphEngine
 import com.example.domain.engine.TreeConnectivityHelper
@@ -145,9 +146,11 @@ import com.example.domain.model.BiologicalStatus
 import com.example.domain.model.ConnectionStyleConfig
 import com.example.domain.model.EdgeColorToken
 import com.example.domain.model.EdgeLineStyle
+import com.example.domain.model.FamilyMemory
 import com.example.domain.model.FamilyTree
 import com.example.domain.model.Gender
 import com.example.domain.model.KinshipKey
+import com.example.domain.model.MemoryType
 import com.example.domain.model.PartnershipStatus
 import com.example.domain.model.Person
 import com.example.domain.model.Relationship
@@ -161,6 +164,8 @@ import com.example.ui.components.AvatarBadge
 import com.example.ui.components.ConnectionStylePreviewLine
 import com.example.ui.components.CosmicTreeModesCanvas
 import com.example.ui.components.OtherFamiliesPickerDialog
+import com.example.ui.components.PersonFolderMiniTabButton
+import com.example.ui.components.PersonMemoryFolderDialog
 import com.example.ui.components.drawStyledConnectionPath
 import com.example.ui.theme.DeceasedAccent
 import com.example.ui.theme.DeceasedSurface
@@ -221,6 +226,15 @@ fun FamilyTreesScreen(
     onSetNoDirectConnection: (String, String) -> Unit = { _, _ -> },
     connectionStyleConfig: ConnectionStyleConfig = ConnectionStyleConfig(),
     onOpenSpacesManager: () -> Unit = {},
+    onSaveMemory: (
+        title: String,
+        description: String,
+        memoryType: MemoryType,
+        eventDate: String,
+        mediaUri: String,
+        linkedPersonIds: List<String>,
+    ) -> Unit = { _, _, _, _, _, _ -> },
+    onDeleteMemory: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var treeSearch by remember { mutableStateOf("") }
@@ -233,7 +247,12 @@ fun FamilyTreesScreen(
     var showShareDialog by remember { mutableStateOf(false) }
     var showOtherFamiliesDialog by remember { mutableStateOf(false) }
     var pendingDeleteTree by remember { mutableStateOf<FamilyTree?>(null) }
+    var activeFolderPersonId by remember { mutableStateOf<String?>(null) }
     var highlightedPersonId by remember(data.referencePerson?.id) { mutableStateOf(data.referencePerson?.id) }
+
+    val memoryCountByPersonId = remember(data.memories) {
+        PersonMemoriesHelper.memoryCountByPersonId(data.memories)
+    }
 
     var isControlsExpanded by rememberSaveable { mutableStateOf(false) }
 
@@ -526,7 +545,12 @@ fun FamilyTreesScreen(
                     },
                     onCreateBlockRelationship = onCreateBlockRelationship,
                     onSetNoDirectConnection = onSetNoDirectConnection,
-                    connectionStyleConfig = connectionStyleConfig
+                    connectionStyleConfig = connectionStyleConfig,
+                    memoryCountByPersonId = memoryCountByPersonId,
+                    onOpenPersonFolder = { person ->
+                        highlightedPersonId = person.id
+                        activeFolderPersonId = person.id
+                    }
                 )
             }
 
@@ -1402,6 +1426,36 @@ fun FamilyTreesScreen(
             onDismiss = { pendingDeleteTree = null }
         )
     }
+
+    activeFolderPersonId?.let { folderPersonId ->
+        val folderPerson = personById[folderPersonId]
+        if (folderPerson != null) {
+            val folderMemories = remember(folderPersonId, data.memories) {
+                PersonMemoriesHelper.memoriesForPerson(folderPersonId, data.memories)
+            }
+            val folderRelTitle = if (folderPersonId == data.referencePerson?.id) {
+                "Self (Reference)"
+            } else {
+                data.relationsByPersonId[folderPersonId]
+                    ?.firstOrNull { it.kinshipKey != KinshipKey.NO_VISIBLE_CONNECTION }
+                    ?.displayTitle
+                    ?: "Family Member"
+            }
+            PersonMemoryFolderDialog(
+                person = folderPerson,
+                displayName = PersonNameDisambiguator.displayName(folderPerson, data.displayNameByPersonId),
+                primaryRelationTitle = folderRelTitle,
+                personMemories = folderMemories,
+                allPersons = data.persons,
+                displayNameByPersonId = data.displayNameByPersonId,
+                onSaveMemory = onSaveMemory,
+                onDeleteMemory = onDeleteMemory,
+                onDismiss = { activeFolderPersonId = null }
+            )
+        } else {
+            activeFolderPersonId = null
+        }
+    }
 }
 
 @Composable
@@ -1417,22 +1471,22 @@ private fun LegendDot(label: String, color: Color) {
 }
 
 private object GraphMetrics {
-    val SingleCardW = 132.dp
-    val SingleCardHalfW = 66.dp
-    val SingleCardHalfH = 35.dp
+    val SingleCardW = 148.dp
+    val SingleCardHalfW = 74.dp
+    val SingleCardHalfH = 37.dp
 
     val BlockCardW = 178.dp
     val BlockCardHalfW = 89.dp
     val BlockCardHalfH = 40.dp
 
-    // Sleek compact card proportions (wider than tall, ~1.9:1) for individual & split family blocks
-    val SplitCardW = 132.dp
-    val SplitCardH = 70.dp
-    val SplitCardHalfW = 66.dp
-    val SplitCardHalfH = 35.dp
+    // Sleek compact card proportions (~2.0:1) leaving room for per-person folder tab
+    val SplitCardW = 148.dp
+    val SplitCardH = 74.dp
+    val SplitCardHalfW = 74.dp
+    val SplitCardHalfH = 37.dp
 
-    val SplitColGap = 158.dp
-    val SplitRowGap = 114.dp
+    val SplitColGap = 174.dp
+    val SplitRowGap = 118.dp
     val MergeAboveRow = 56.dp
 
     val BoxPadX = 12.dp
@@ -1476,6 +1530,8 @@ private fun InteractiveGraphCanvas(
     ) -> Unit = { _, _, _, _, _, _, _, _, _, _, _, _ -> },
     onSetNoDirectConnection: (String, String) -> Unit = { _, _ -> },
     connectionStyleConfig: ConnectionStyleConfig = ConnectionStyleConfig(),
+    memoryCountByPersonId: Map<String, Int> = emptyMap(),
+    onOpenPersonFolder: (Person) -> Unit = {},
 ) {
     var zoom by remember { mutableFloatStateOf(1f) }
     var panOffset by remember { mutableStateOf(Offset.Zero) }
@@ -2537,36 +2593,48 @@ private fun InteractiveGraphCanvas(
                                             fontWeight = if (isLinkSource || isLinkTargetCandidate) FontWeight.Bold else FontWeight.Normal,
                                             maxLines = 1
                                         )
-                                        Surface(
-                                            color = if (isLinkSource) VioletPlum else HeritageNavy.copy(alpha = 0.10f),
-                                            shape = RoundedCornerShape(7.dp),
-                                            modifier = Modifier
-                                                .testTag("graph_link_from_${unit.unitId}")
-                                                .clickable {
-                                                    val activeSource = linkingSource
-                                                    linkingSource = if (activeSource?.unit?.unitId == unit.unitId) null
-                                                    else BlockLinkSelection(unit, person.id)
-                                                }
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                            verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            Row(
-                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.5.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                            PersonFolderMiniTabButton(
+                                                personName = PersonNameDisambiguator.displayName(person, displayNameByPersonId),
+                                                memoryCount = memoryCountByPersonId[person.id] ?: 0,
+                                                accentColor = vitalAccent,
+                                                onClick = { onOpenPersonFolder(person) },
+                                                modifier = Modifier.testTag("graph_person_folder_${person.id}")
+                                            )
+                                            Surface(
+                                                color = if (isLinkSource) VioletPlum else HeritageNavy.copy(alpha = 0.10f),
+                                                shape = RoundedCornerShape(7.dp),
+                                                modifier = Modifier
+                                                    .testTag("graph_link_from_${unit.unitId}")
+                                                    .clickable {
+                                                        val activeSource = linkingSource
+                                                        linkingSource = if (activeSource?.unit?.unitId == unit.unitId) null
+                                                        else BlockLinkSelection(unit, person.id)
+                                                    }
                                             ) {
-                                                Icon(
-                                                    imageVector = Icons.Filled.Link,
-                                                    contentDescription = "Link person block",
-                                                    tint = if (isLinkSource) Color.White else HeritageNavy,
-                                                    modifier = Modifier.size(10.dp)
-                                                )
-                                                Text(
-                                                    text = if (isLinkSource) "Cancel" else "Link",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    fontSize = 9.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = if (isLinkSource) Color.White else HeritageNavy,
-                                                    maxLines = 1
-                                                )
+                                                Row(
+                                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.5.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Filled.Link,
+                                                        contentDescription = "Link person block",
+                                                        tint = if (isLinkSource) Color.White else HeritageNavy,
+                                                        modifier = Modifier.size(10.dp)
+                                                    )
+                                                    Text(
+                                                        text = if (isLinkSource) "Cancel" else "Link",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontSize = 9.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = if (isLinkSource) Color.White else HeritageNavy,
+                                                        maxLines = 1
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -2834,6 +2902,8 @@ private fun InteractiveGraphCanvas(
                                             relations = relationsByPersonId[member.id].orEmpty(),
                                             displayName = PersonNameDisambiguator.displayName(member, displayNameByPersonId),
                                             anniversaryDate = anniversaryByPersonId[member.id].orEmpty(),
+                                            memoryCount = memoryCountByPersonId[member.id] ?: 0,
+                                            onOpenFolder = { onOpenPersonFolder(member) },
                                             modifier = Modifier
                                                 .unboundedRequiredSize(width = splitCardW, height = splitCardH)
                                                 .graphicsLayer {
@@ -3485,6 +3555,8 @@ private fun SplitGraphPersonCard(
     relations: List<ResolvedRelation>,
     displayName: String = person.fullName,
     anniversaryDate: String = "",
+    memoryCount: Int = 0,
+    onOpenFolder: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val activeRelations = relations.filter { it.kinshipKey != KinshipKey.NO_VISIBLE_CONNECTION }
@@ -3581,17 +3653,29 @@ private fun SplitGraphPersonCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false).padding(end = 3.dp)
+                    modifier = Modifier.weight(1f, fill = false).padding(end = 4.dp)
                 )
-                Text(
-                    text = "Profile →",
-                    style = MaterialTheme.typography.labelSmall,
-                    fontSize = 9.sp,
-                    lineHeight = 11.sp,
-                    color = vitalAccent,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1
-                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    PersonFolderMiniTabButton(
+                        personName = displayName,
+                        memoryCount = memoryCount,
+                        accentColor = vitalAccent,
+                        onClick = onOpenFolder,
+                        modifier = Modifier.testTag("graph_person_folder_${person.id}")
+                    )
+                    Text(
+                        text = "Profile →",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontSize = 9.sp,
+                        lineHeight = 11.sp,
+                        color = vitalAccent,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1
+                    )
+                }
             }
         }
     }

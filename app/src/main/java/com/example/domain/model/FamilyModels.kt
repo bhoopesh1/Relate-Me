@@ -3,6 +3,7 @@ package com.example.domain.model
 import androidx.annotation.Keep
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.DocumentId
+import com.google.firebase.firestore.Exclude
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.IgnoreExtraProperties
 
@@ -377,9 +378,14 @@ data class FamilyMemory(
     val mediaUri: String = "",
     val voiceNoteUri: String = "",
     val linkedPersonIds: List<String> = emptyList(),
+    @get:Exclude val createdAtMillis: Long = 0L,
     val createdAt: Timestamp? = null,
     val updatedAt: Timestamp? = null,
 ) {
+    @get:Exclude
+    val effectiveSortMillis: Long
+        get() = createdAtMillis.takeIf { it > 0L } ?: createdAt?.toDate()?.time ?: 0L
+
     fun toCreateMap(): Map<String, Any> = mapOf(
         "spaceId" to spaceId,
         "ownerId" to ownerId,

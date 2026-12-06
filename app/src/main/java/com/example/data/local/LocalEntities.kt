@@ -432,6 +432,7 @@ data class CachedMemoryEntity(
     val mediaUri: String,
     val voiceNoteUri: String,
     val linkedPersonIdsJoined: String,
+    val createdAtMillis: Long = 0L,
 ) {
     fun toDomain() = FamilyMemory(
         id = id,
@@ -444,7 +445,8 @@ data class CachedMemoryEntity(
         eventDate = eventDate,
         mediaUri = mediaUri,
         voiceNoteUri = voiceNoteUri,
-        linkedPersonIds = linkedPersonIdsJoined.split("|").filter { it.isNotBlank() }
+        linkedPersonIds = linkedPersonIdsJoined.split("|").filter { it.isNotBlank() },
+        createdAtMillis = createdAtMillis
     )
 
     companion object {
@@ -459,7 +461,8 @@ data class CachedMemoryEntity(
             eventDate = m.eventDate,
             mediaUri = m.mediaUri,
             voiceNoteUri = m.voiceNoteUri,
-            linkedPersonIdsJoined = m.linkedPersonIds.joinToString("|")
+            linkedPersonIdsJoined = m.linkedPersonIds.joinToString("|"),
+            createdAtMillis = m.effectiveSortMillis
         )
     }
 }

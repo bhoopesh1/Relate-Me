@@ -231,7 +231,10 @@ fun RelateYouAppShell(
                     onSaveCustomCallingName = viewModel::saveCustomCallingName,
                     onDeleteCustomCallingName = viewModel::deleteCustomCallingName,
                     onSaveCloseOne = viewModel::saveCloseOne,
-                    onUpdatePersonPhoto = viewModel::updatePersonPhoto
+                    onUpdatePersonPhoto = viewModel::updatePersonPhoto,
+                    onSavePersonMemory = viewModel::savePersonMemory,
+                    onUpdatePersonMemory = viewModel::updatePersonMemory,
+                    onDeleteMemory = viewModel::deleteMemory
                 )
             } else {
                 val useNavRail = adaptiveMetrics.isMediumOrExpanded
@@ -385,9 +388,7 @@ fun RelateYouAppShell(
                                         },
                                         onSetNoDirectConnection = viewModel::setNoDirectConnectionBetween,
                                         connectionStyleConfig = prefs.connectionStyleConfig,
-                                        onOpenSpacesManager = { showSpacesManager = true },
-                                        onSaveMemory = viewModel::saveMemory,
-                                        onDeleteMemory = viewModel::deleteMemory
+                                        onOpenSpacesManager = { showSpacesManager = true }
                                     )
 
                                     MainTab.DISCOVER -> DiscoverScreen(

@@ -39,6 +39,7 @@ import com.example.domain.model.Gender
 import com.example.domain.model.Invitation
 import com.example.domain.model.LendingDirection
 import com.example.domain.model.LendingRecord
+import com.example.domain.model.MemoryEmotionColor
 import com.example.domain.model.MemoryType
 import com.example.domain.model.PartnershipStatus
 import com.example.domain.model.Person
@@ -1708,6 +1709,7 @@ class FamilyRepository(private val context: Context) {
         eventDate: String,
         mediaUri: String,
         linkedPersonIds: List<String>,
+        emotionColor: MemoryEmotionColor = MemoryEmotionColor.NONE,
     ): Result<FamilyMemory> {
         val resolvedTitle = PersonMemoriesHelper.resolveMemoryTitle(title, description)
         if (resolvedTitle.isBlank()) {
@@ -1725,6 +1727,7 @@ class FamilyRepository(private val context: Context) {
             memoryType = memoryType.name,
             eventDate = eventDate.trim(),
             mediaUri = mediaUri.trim(),
+            voiceNoteUri = PersonMemoriesHelper.encodeEmotionTag("", emotionColor),
             linkedPersonIds = linkedPersonIds.distinct(),
             createdAtMillis = nowMillis
         )
@@ -1740,6 +1743,88 @@ class FamilyRepository(private val context: Context) {
         } catch (e: Exception) {
             if (e is CancellationException) throw e
             handleFirestoreError(e, OperationType.CREATE, "spaces/${space.id}/memories/$id")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateMemoryEmotion(
+        space: FamilySpace,
+        uid: String,
+        memory: FamilyMemory,
+        emotionColor: MemoryEmotionColor,
+    ): Result<FamilyMemory> {
+        val nextVoiceNoteUri = PersonMemoriesHelper.encodeEmotionTag(memory.voiceNoteUri, emotionColor)
+        val updated = memory.copy(voiceNoteUri = nextVoiceNoteUri)
+        if (isGuestUid(uid)) {
+            dao.upsertMemories(listOf(CachedMemoryEntity.fromDomain(updated)))
+            return Result.success(updated)
+        }
+        return try {
+            db.collection("spaces").document(space.id).collection("memories").document(memory.id)
+                .update(
+                    mapOf(
+                        "voiceNoteUri" to nextVoiceNoteUri,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            dao.upsertMemories(listOf(CachedMemoryEntity.fromDomain(updated)))
+            Result.success(updated)
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            handleFirestoreError(e, OperationType.UPDATE, "spaces/${space.id}/memories/${memory.id}")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateMemory(
+        space: FamilySpace,
+        uid: String,
+        existing: FamilyMemory,
+        title: String,
+        description: String,
+        memoryType: MemoryType,
+        eventDate: String,
+        mediaUri: String,
+        emotionColor: MemoryEmotionColor,
+    ): Result<FamilyMemory> {
+        val resolvedTitle = PersonMemoriesHelper.resolveMemoryTitle(title, description)
+        if (resolvedTitle.isBlank()) {
+            return Result.failure(IllegalArgumentException("Please enter a memory title or story."))
+        }
+        val cleanDescription = description.trim().take(4000)
+        val cleanDate = eventDate.trim().take(32)
+        val cleanMediaUri = mediaUri.trim().take(1000)
+        val nextVoiceNoteUri = PersonMemoriesHelper.encodeEmotionTag(existing.voiceNoteUri, emotionColor)
+        val updated = existing.copy(
+            title = resolvedTitle,
+            description = cleanDescription,
+            memoryType = memoryType.name,
+            eventDate = cleanDate,
+            mediaUri = cleanMediaUri,
+            voiceNoteUri = nextVoiceNoteUri
+        )
+        if (isGuestUid(uid)) {
+            dao.upsertMemories(listOf(CachedMemoryEntity.fromDomain(updated)))
+            return Result.success(updated)
+        }
+        return try {
+            db.collection("spaces").document(space.id).collection("memories").document(existing.id)
+                .update(
+                    mapOf(
+                        "title" to updated.title.take(160),
+                        "description" to updated.description,
+                        "memoryType" to updated.memoryType,
+                        "eventDate" to updated.eventDate,
+                        "mediaUri" to updated.mediaUri,
+                        "voiceNoteUri" to updated.voiceNoteUri,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            dao.upsertMemories(listOf(CachedMemoryEntity.fromDomain(updated)))
+            Result.success(updated)
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            handleFirestoreError(e, OperationType.UPDATE, "spaces/${space.id}/memories/${existing.id}")
             Result.failure(e)
         }
     }

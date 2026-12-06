@@ -340,6 +340,59 @@ class MultilingualAndBackupTest {
     }
 
     @Test
+    fun `close one metadata encodes DOB and important details within 120 chars and round trips`() {
+        val pavayii = Person(id = "pavayii", fullName = "Pavayii", gender = Gender.FEMALE.name)
+        val encoded = CallingNameResolver.encodeCloseOneDetails(
+            birthDate = "1988-05-14",
+            phone = "+91 98765 43210",
+            location = "Madurai | Tamil Nadu",
+            occupation = "Retired School Teacher & Community Organizer With A Very Long Title Exceeding Normal Size"
+        )
+        assertTrue(encoded.length <= 120)
+
+        val closeOneEntry = CustomCallingName(
+            id = "co_2",
+            targetType = CallingNameTargetType.RELATIONSHIP.name,
+            targetId = CallingNameResolver.closeOneTargetId("pavayii", "def456"),
+            languageCode = "en",
+            callingName = "Meenakshi",
+            transliteration = "Lives near temple street",
+            pronunciation = encoded,
+            familyTradition = "Sister",
+            preferred = true
+        )
+
+        val records = CallingNameResolver.closeOnesForPerson("pavayii", listOf(closeOneEntry))
+        assertEquals(1, records.size)
+        val record = records.first()
+        assertEquals("1988-05-14", record.birthDate)
+        assertEquals("+91 98765 43210", record.phone)
+        assertEquals("Madurai   Tamil Nadu", record.location)
+        assertTrue(record.occupation.startsWith("Retired School Teacher"))
+        assertEquals("Lives near temple street", record.note)
+
+        // Searching by Close One's location or DOB finds owner person
+        val byLocation = CallingNameResolver.searchPersonsMultilingual(
+            query = "Madurai",
+            persons = listOf(pavayii),
+            trees = emptyList(),
+            customNames = listOf(closeOneEntry),
+            relationsByPersonId = emptyMap(),
+            activeLanguages = listOf("en"),
+            regionCode = "IN-TN"
+        )
+        assertEquals(listOf(pavayii), byLocation)
+
+        // Legacy entries without encoded details keep empty DOB/details cleanly
+        val legacyEntry = closeOneEntry.copy(id = "co_legacy", pronunciation = "")
+        val legacyRecord = CallingNameResolver.closeOnesForPerson("pavayii", listOf(legacyEntry)).single()
+        assertEquals("", legacyRecord.birthDate)
+        assertEquals("", legacyRecord.phone)
+        assertEquals("", legacyRecord.location)
+        assertEquals("", legacyRecord.occupation)
+    }
+
+    @Test
     fun `friend best friend known person and known relative translate across all 25 languages`() {
         val customLabels = listOf("Friend", "Best Friend", "Known Person", "Known Relative")
         for (label in customLabels) {

@@ -40,6 +40,7 @@ import com.example.domain.model.Gender
 import com.example.domain.model.Invitation
 import com.example.domain.model.LendingDirection
 import com.example.domain.model.LendingRecord
+import com.example.domain.model.MemoryEmotionColor
 import com.example.domain.model.MemoryType
 import com.example.domain.model.PartnershipStatus
 import com.example.domain.model.Person
@@ -1305,12 +1306,22 @@ class RelateYouViewModel(application: Application) : AndroidViewModel(applicatio
         relativeName: String,
         relationType: String,
         note: String = "",
+        birthDate: String = "",
+        phone: String = "",
+        location: String = "",
+        occupation: String = "",
     ) {
-        val cleanName = relativeName.trim()
-        val cleanType = relationType.trim()
+        val cleanName = relativeName.trim().take(120)
+        val cleanType = relationType.trim().take(120)
         if (cleanName.isBlank() || cleanType.isBlank()) return
         val session = activeSessionPair() ?: return
         val currentData = (workspaceState.value as? UiState.Success)?.data
+        val encodedDetails = CallingNameResolver.encodeCloseOneDetails(
+            birthDate = birthDate,
+            phone = phone,
+            location = location,
+            occupation = occupation
+        )
         viewModelScope.launch {
             val existingEntry = existingEntryId?.let { id ->
                 currentData?.callingNames?.firstOrNull { it.id == id }
@@ -1327,12 +1338,13 @@ class RelateYouViewModel(application: Application) : AndroidViewModel(applicatio
                 targetId = targetId,
                 languageCode = "en",
                 callingName = cleanName,
-                transliteration = note.trim(),
-                pronunciation = "",
+                transliteration = note.trim().take(120),
+                pronunciation = encodedDetails,
                 familyTradition = cleanType,
                 preferred = true
             ).onSuccess {
-                _statusBanner.value = "Added \"$cleanName\" ($cleanType) under Close Ones."
+                val verb = if (existingEntry != null) "Updated" else "Added"
+                _statusBanner.value = "$verb \"$cleanName\" ($cleanType) under Close Ones."
             }
         }
     }
@@ -1366,11 +1378,76 @@ class RelateYouViewModel(application: Application) : AndroidViewModel(applicatio
         mediaUri: String,
         linkedPersonIds: List<String>,
     ) {
+        savePersonMemory(
+            title = title,
+            description = description,
+            memoryType = memoryType,
+            eventDate = eventDate,
+            mediaUri = mediaUri,
+            linkedPersonIds = linkedPersonIds,
+            emotionColor = MemoryEmotionColor.NONE
+        )
+    }
+
+    fun savePersonMemory(
+        title: String,
+        description: String,
+        memoryType: MemoryType,
+        eventDate: String,
+        mediaUri: String,
+        linkedPersonIds: List<String>,
+        emotionColor: MemoryEmotionColor,
+    ) {
         val session = activeSessionPair() ?: return
         viewModelScope.launch {
-            repo.saveMemory(session.second, session.first.userId, title, description, memoryType, eventDate, mediaUri, linkedPersonIds)
+            repo.saveMemory(
+                space = session.second,
+                uid = session.first.userId,
+                title = title,
+                description = description,
+                memoryType = memoryType,
+                eventDate = eventDate,
+                mediaUri = mediaUri,
+                linkedPersonIds = linkedPersonIds,
+                emotionColor = emotionColor
+            )
                 .onSuccess { saved -> _statusBanner.value = "Saved memory \"${saved.title}\"." }
                 .onFailure { err -> _statusBanner.value = err.localizedMessage ?: "Failed to save memory." }
+        }
+    }
+
+    fun updateMemoryEmotion(memory: FamilyMemory, emotionColor: MemoryEmotionColor) {
+        val session = activeSessionPair() ?: return
+        viewModelScope.launch {
+            repo.updateMemoryEmotion(session.second, session.first.userId, memory, emotionColor)
+                .onFailure { err -> _statusBanner.value = err.localizedMessage ?: "Failed to update emotion color." }
+        }
+    }
+
+    fun updatePersonMemory(
+        existing: FamilyMemory,
+        title: String,
+        description: String,
+        memoryType: MemoryType,
+        eventDate: String,
+        mediaUri: String,
+        emotionColor: MemoryEmotionColor,
+    ) {
+        val session = activeSessionPair() ?: return
+        viewModelScope.launch {
+            repo.updateMemory(
+                space = session.second,
+                uid = session.first.userId,
+                existing = existing,
+                title = title,
+                description = description,
+                memoryType = memoryType,
+                eventDate = eventDate,
+                mediaUri = mediaUri,
+                emotionColor = emotionColor
+            )
+                .onSuccess { updated -> _statusBanner.value = "Updated memory \"${updated.title}\"." }
+                .onFailure { err -> _statusBanner.value = err.localizedMessage ?: "Failed to update memory." }
         }
     }
 

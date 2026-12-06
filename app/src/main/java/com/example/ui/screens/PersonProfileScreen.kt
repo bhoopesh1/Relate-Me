@@ -68,29 +68,40 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import com.example.domain.engine.CoupleGroupingHelper
 import com.example.domain.engine.DateFormatHelper
+import com.example.domain.engine.PersonMemoriesHelper
 import com.example.domain.engine.PersonNameDisambiguator
 import com.example.domain.i18n.CallingNameResolver
 import com.example.domain.i18n.CloseOneRecord
 import com.example.domain.model.BiologicalStatus
 import com.example.domain.model.CallingNameTargetType
 import com.example.domain.model.DeletionImpactPreview
+import com.example.domain.model.FamilyMemory
 import com.example.domain.model.FamilyTree
 import com.example.domain.model.Gender
+import com.example.domain.model.KinshipKey
+import com.example.domain.model.MemoryEmotionColor
+import com.example.domain.model.MemoryType
 import com.example.domain.model.PartnershipStatus
 import com.example.domain.model.Person
 import com.example.domain.model.Relationship
 import com.example.domain.model.RelationshipType
 import com.example.domain.model.ResolvedRelation
 import com.example.ui.components.AvatarBadge
+import com.example.ui.components.CloseOneAddEditDialog
+import com.example.ui.components.CloseOneDetailDialog
 import com.example.ui.components.CustomizePairRelationDialog
+import com.example.ui.components.PersonMemoryFolderDialog
+import com.example.ui.components.PersonProfileMemoryFolderCard
 import com.example.ui.components.RelationNameStackBlock
 import com.example.ui.theme.DeceasedAccent
 import com.example.ui.theme.DeceasedContainer
@@ -128,8 +139,37 @@ fun PersonProfileScreen(
     defaultCallingLanguage: String = "ta",
     onSaveCustomCallingName: (CallingNameTargetType, String, String, String, String, String, String) -> Unit = { _, _, _, _, _, _, _ -> },
     onDeleteCustomCallingName: (String) -> Unit = {},
-    onSaveCloseOne: (ownerPersonId: String, existingEntryId: String?, relativeName: String, relationType: String, note: String) -> Unit = { _, _, _, _, _ -> },
+    onSaveCloseOne: (
+        ownerPersonId: String,
+        existingEntryId: String?,
+        relativeName: String,
+        relationType: String,
+        note: String,
+        birthDate: String,
+        phone: String,
+        location: String,
+        occupation: String,
+    ) -> Unit = { _, _, _, _, _, _, _, _, _ -> },
     onUpdatePersonPhoto: (Person, String) -> Unit = { _, _ -> },
+    onSavePersonMemory: (
+        title: String,
+        description: String,
+        memoryType: MemoryType,
+        eventDate: String,
+        mediaUri: String,
+        linkedPersonIds: List<String>,
+        emotionColor: MemoryEmotionColor,
+    ) -> Unit = { _, _, _, _, _, _, _ -> },
+    onUpdatePersonMemory: (
+        existing: FamilyMemory,
+        title: String,
+        description: String,
+        memoryType: MemoryType,
+        eventDate: String,
+        mediaUri: String,
+        emotionColor: MemoryEmotionColor,
+    ) -> Unit = { _, _, _, _, _, _, _ -> },
+    onDeleteMemory: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     BackHandler { onBack() }
@@ -156,9 +196,12 @@ fun PersonProfileScreen(
     var customizingRelation by remember { mutableStateOf<ResolvedRelation?>(null) }
     var showCloseOneDialog by remember { mutableStateOf(false) }
     var editingCloseOne by remember { mutableStateOf<CloseOneRecord?>(null) }
+    var viewingCloseOne by remember { mutableStateOf<CloseOneRecord?>(null) }
     var showRemovePhotoConfirm by remember { mutableStateOf(false) }
     var pendingDeleteCloseOne by remember { mutableStateOf<CloseOneRecord?>(null) }
     var pendingDeleteRelationship by remember { mutableStateOf<Pair<Relationship, String>?>(null) }
+    var showMemoryFolderDialog by remember { mutableStateOf(false) }
+    var folderInitialEmotionColor by remember { mutableStateOf(MemoryEmotionColor.NONE) }
 
     val relations = remember(person.id, data.relationsByPersonId) {
         data.relationsByPersonId[person.id].orEmpty()
@@ -212,7 +255,7 @@ fun PersonProfileScreen(
         personMap[partnerId]?.let { PersonNameDisambiguator.displayName(it, data.displayNameByPersonId) }.orEmpty()
     }
     val linkedMemories = remember(person.id, data.memories) {
-        data.memories.filter { person.id in it.linkedPersonIds }
+        PersonMemoriesHelper.memoriesForPerson(person.id, data.memories)
     }
     val linkedEvents = remember(person.id, data.events) {
         data.events.filter { it.personId == person.id }
@@ -605,6 +648,19 @@ fun PersonProfileScreen(
                     }
                 }
 
+                // Person's Special Memories Folder with Green / Blue / Red Head Coloring & Search
+                item(key = "special_memories_folder_card") {
+                    val shortName = person.fullName.substringBefore(" ").ifBlank { personDisplayName }
+                    PersonProfileMemoryFolderCard(
+                        personShortName = shortName,
+                        personMemories = linkedMemories,
+                        onOpenFolder = { initialEmotion ->
+                            folderInitialEmotionColor = initialEmotion
+                            showMemoryFolderDialog = true
+                        }
+                    )
+                }
+
                 // Close Ones (inline relatives/contacts for this person without creating a separate tree block)
                 item {
                     val shortName = person.fullName.substringBefore(" ").ifBlank { personDisplayName }
@@ -671,12 +727,23 @@ fun PersonProfileScreen(
                                             .take(2)
                                             .joinToString("") { it.first().uppercase() }
                                             .ifBlank { "?" }
+                                        val summaryParts = listOfNotNull(
+                                            entry.birthDate.takeIf { it.isNotBlank() }?.let {
+                                                "Born ${DateFormatHelper.formatDate(it, dateFormat)}"
+                                            },
+                                            entry.location.takeIf { it.isNotBlank() },
+                                            entry.occupation.takeIf { it.isNotBlank() },
+                                            entry.phone.takeIf { it.isNotBlank() },
+                                            entry.note.takeIf { it.isNotBlank() }
+                                        )
                                         Surface(
                                             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
                                             shape = RoundedCornerShape(12.dp),
                                             border = BorderStroke(1.dp, SageTeal.copy(alpha = 0.25f)),
                                             modifier = Modifier
                                                 .fillMaxWidth()
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .clickable { viewingCloseOne = entry }
                                                 .testTag("close_one_item_${entry.id}")
                                         ) {
                                             Row(
@@ -712,13 +779,17 @@ fun PersonProfileScreen(
                                                         fontWeight = FontWeight.Medium,
                                                         color = SageTeal
                                                     )
-                                                    if (entry.note.isNotBlank()) {
-                                                        Text(
-                                                            text = entry.note,
-                                                            style = MaterialTheme.typography.bodySmall,
-                                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                        )
-                                                    }
+                                                    Text(
+                                                        text = if (summaryParts.isNotEmpty()) {
+                                                            summaryParts.joinToString(" • ")
+                                                        } else {
+                                                            "Tap to view or add details"
+                                                        },
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
                                                 }
                                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                                     IconButton(
@@ -1141,8 +1212,8 @@ fun PersonProfileScreen(
                     }
                 }
 
-                // Linked Events & Memories
-                if (linkedEvents.isNotEmpty() || linkedMemories.isNotEmpty()) {
+                // Linked Events
+                if (linkedEvents.isNotEmpty()) {
                     item {
                         Card(
                             shape = RoundedCornerShape(18.dp),
@@ -1153,12 +1224,9 @@ fun PersonProfileScreen(
                                 modifier = Modifier.padding(16.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Text("Events & Memories", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                Text("Events & Milestones", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                                 linkedEvents.forEach { evt ->
                                     Text("• ${evt.title} (${DateFormatHelper.formatDate(evt.eventDate, dateFormat)})", style = MaterialTheme.typography.bodyMedium)
-                                }
-                                linkedMemories.forEach { mem ->
-                                    Text("• ${mem.title} (${mem.memoryType})", style = MaterialTheme.typography.bodyMedium)
                                 }
                             }
                         }
@@ -1398,141 +1466,45 @@ fun PersonProfileScreen(
         )
     }
 
+    viewingCloseOne?.let { selectedCloseOne ->
+        val shortName = person.fullName.substringBefore(" ").ifBlank { personDisplayName }
+        CloseOneDetailDialog(
+            entry = selectedCloseOne,
+            ownerShortName = shortName,
+            onDismiss = { viewingCloseOne = null },
+            onEdit = {
+                viewingCloseOne = null
+                editingCloseOne = selectedCloseOne
+                showCloseOneDialog = true
+            }
+        )
+    }
+
     if (showCloseOneDialog) {
         val shortName = person.fullName.substringBefore(" ").ifBlank { personDisplayName }
         val currentEdit = editingCloseOne
-        var relativeName by remember(currentEdit?.id) {
-            mutableStateOf(currentEdit?.relativeName ?: "")
-        }
-        var relationType by remember(currentEdit?.id) {
-            mutableStateOf(currentEdit?.relationType ?: "")
-        }
-        var noteText by remember(currentEdit?.id) {
-            mutableStateOf(currentEdit?.note ?: "")
-        }
-        val commonRelationTypes = listOf(
-            "Father",
-            "Mother",
-            "Brother",
-            "Sister",
-            "Husband",
-            "Wife",
-            "Son",
-            "Daughter",
-            "Uncle",
-            "Aunt",
-            "Cousin",
-            "Grandparent",
-            "Friend",
-            "Best Friend",
-            "Known Person",
-            "Known Relative"
-        )
-
-        val adaptiveMetrics = LocalAdaptiveScreenMetrics.current
-        AlertDialog(
-            onDismissRequest = {
+        CloseOneAddEditDialog(
+            personDisplayName = personDisplayName,
+            ownerShortName = shortName,
+            existingEntry = currentEdit,
+            onDismiss = {
                 showCloseOneDialog = false
                 editingCloseOne = null
             },
-            properties = DialogProperties(usePlatformDefaultWidth = false),
-            modifier = responsiveDialogModifier(),
-            title = {
-                Text(
-                    text = if (currentEdit == null) "Add Close One for $shortName" else "Edit Close One",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
+            onSave = { relativeName, relationType, noteText, birthDate, phone, location, occupation ->
+                onSaveCloseOne(
+                    person.id,
+                    currentEdit?.id,
+                    relativeName,
+                    relationType,
+                    noteText,
+                    birthDate,
+                    phone,
+                    location,
+                    occupation
                 )
-            },
-            text = {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = adaptiveMetrics.dialogMaxBodyHeight)
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text(
-                        text = "Add a relative or close contact directly under $personDisplayName without creating a separate block in the family tree.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    OutlinedTextField(
-                        value = relativeName,
-                        onValueChange = { relativeName = it },
-                        label = { Text("Name *") },
-                        placeholder = { Text("e.g. Velusamy") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("close_one_name_input")
-                    )
-                    Text(
-                        text = "Type of Relation to $shortName",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        commonRelationTypes.forEach { preset ->
-                            FilterChip(
-                                selected = relationType.equals(preset, ignoreCase = true),
-                                onClick = { relationType = preset },
-                                label = { Text(preset, style = MaterialTheme.typography.labelSmall) }
-                            )
-                        }
-                    }
-                    OutlinedTextField(
-                        value = relationType,
-                        onValueChange = { relationType = it },
-                        label = { Text("Relation Type * (e.g. Brother, Mother, Cousin)") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("close_one_type_input")
-                    )
-                    OutlinedTextField(
-                        value = noteText,
-                        onValueChange = { noteText = it },
-                        label = { Text("Note (optional, e.g. Village or Phone)") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("close_one_note_input")
-                    )
-                }
-            },
-            confirmButton = {
-                Button(
-                    enabled = relativeName.isNotBlank() && relationType.isNotBlank(),
-                    onClick = {
-                        onSaveCloseOne(
-                            person.id,
-                            currentEdit?.id,
-                            relativeName,
-                            relationType,
-                            noteText
-                        )
-                        showCloseOneDialog = false
-                        editingCloseOne = null
-                    },
-                    modifier = Modifier.testTag("save_close_one_button")
-                ) {
-                    Text(if (currentEdit == null) "Add" else "Save")
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = {
-                        showCloseOneDialog = false
-                        editingCloseOne = null
-                    }
-                ) { Text("Cancel") }
+                showCloseOneDialog = false
+                editingCloseOne = null
             }
         )
     }
@@ -1567,6 +1539,30 @@ fun PersonProfileScreen(
             confirmTestTag = "confirm_delete_relation_button",
             onConfirm = { onDeleteRelationship(rel.id) },
             onDismiss = { pendingDeleteRelationship = null }
+        )
+    }
+
+    if (showMemoryFolderDialog) {
+        val folderRelTitle = if (person.id == data.referencePerson?.id) {
+            "Self (Reference)"
+        } else {
+            relations
+                .firstOrNull { it.kinshipKey != KinshipKey.NO_VISIBLE_CONNECTION }
+                ?.displayTitle
+                ?: "Family Member"
+        }
+        PersonMemoryFolderDialog(
+            person = person,
+            displayName = personDisplayName,
+            primaryRelationTitle = folderRelTitle,
+            personMemories = linkedMemories,
+            allPersons = data.persons,
+            displayNameByPersonId = data.displayNameByPersonId,
+            initialEmotionFilter = folderInitialEmotionColor,
+            onSaveMemory = onSavePersonMemory,
+            onUpdateMemory = onUpdatePersonMemory,
+            onDeleteMemory = onDeleteMemory,
+            onDismiss = { showMemoryFolderDialog = false }
         )
     }
 }

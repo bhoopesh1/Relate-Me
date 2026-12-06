@@ -115,6 +115,7 @@ data class BackupMemoryDto(
     val mediaUri: String = "",
     val voiceNoteUri: String = "",
     val linkedPersonIds: List<String> = emptyList(),
+    val createdAtMillis: Long = 0L,
 )
 
 @JsonClass(generateAdapter = true)
@@ -293,7 +294,8 @@ object BackupManager {
                     eventDate = it.eventDate,
                     mediaUri = it.mediaUri,
                     voiceNoteUri = it.voiceNoteUri,
-                    linkedPersonIds = it.linkedPersonIds
+                    linkedPersonIds = it.linkedPersonIds,
+                    createdAtMillis = it.effectiveSortMillis
                 )
             },
             lendingRecords = lendingRecords.map {
@@ -432,7 +434,8 @@ object BackupManager {
                     eventDate = it.eventDate,
                     mediaUri = it.mediaUri,
                     voiceNoteUri = it.voiceNoteUri,
-                    linkedPersonIds = it.linkedPersonIds
+                    linkedPersonIds = it.linkedPersonIds,
+                    createdAtMillis = it.createdAtMillis
                 )
             }
 

@@ -339,3 +339,75 @@ enum class AppDateFormat(
     }
 }
 
+enum class MemoryEmotionColor(
+    val displayLabel: String,
+    val emotionLabel: String,
+    val accentHex: Long,
+    val darkAccentHex: Long,
+    val lightBgHex: Long,
+    val darkBgHex: Long,
+) {
+    NONE(
+        displayLabel = "Default",
+        emotionLabel = "All / Neutral",
+        accentHex = 0xFFB45309,
+        darkAccentHex = 0xFFF59E0B,
+        lightBgHex = 0xFFFEF3C7,
+        darkBgHex = 0xFF3A280A
+    ),
+    GREEN(
+        displayLabel = "Green",
+        emotionLabel = "Green Emotion",
+        accentHex = 0xFF15803D,
+        darkAccentHex = 0xFF4ADE80,
+        lightBgHex = 0xFFDCFCE7,
+        darkBgHex = 0xFF123320
+    ),
+    BLUE(
+        displayLabel = "Blue",
+        emotionLabel = "Blue Emotion",
+        accentHex = 0xFF1D4ED8,
+        darkAccentHex = 0xFF60A5FA,
+        lightBgHex = 0xFFDBEAFE,
+        darkBgHex = 0xFF13294B
+    ),
+    RED(
+        displayLabel = "Red",
+        emotionLabel = "Red Emotion",
+        accentHex = 0xFFDC2626,
+        darkAccentHex = 0xFFF87171,
+        lightBgHex = 0xFFFEE2E2,
+        darkBgHex = 0xFF42161B
+    );
+
+    companion object {
+        val selectableColors: List<MemoryEmotionColor> = listOf(GREEN, BLUE, RED)
+
+        fun safeValueOf(raw: String?): MemoryEmotionColor =
+            entries.firstOrNull { it.name.equals(raw?.trim(), ignoreCase = true) } ?: NONE
+    }
+}
+
+enum class MemoryFolderViewMode(val displayLabel: String) {
+    SMART_LISTS("Lists"),
+    TIMELINE("Timeline"),
+    MOSAIC("Board");
+
+    companion object {
+        fun safeValueOf(raw: String?): MemoryFolderViewMode =
+            entries.firstOrNull { it.name.equals(raw?.trim(), ignoreCase = true) } ?: SMART_LISTS
+    }
+}
+
+enum class MemoryGroupBy(val displayLabel: String) {
+    EMOTION("By Color"),
+    TYPE("By Type"),
+    PERIOD("By Date");
+
+    companion object {
+        fun safeValueOf(raw: String?): MemoryGroupBy =
+            entries.firstOrNull { it.name.equals(raw?.trim(), ignoreCase = true) } ?: EMOTION
+    }
+}
+
+

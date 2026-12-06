@@ -39,6 +39,17 @@ data class CloseOneRecord(
     val relativeName: String,
     val relationType: String,
     val note: String = "",
+    val birthDate: String = "",
+    val phone: String = "",
+    val location: String = "",
+    val occupation: String = "",
+)
+
+data class CloseOneDetailsMetadata(
+    val birthDate: String = "",
+    val phone: String = "",
+    val location: String = "",
+    val occupation: String = "",
 )
 
 object CallingNameResolver {
@@ -74,6 +85,75 @@ object CallingNameResolver {
     fun closeOneTargetId(personId: String, entryKey: String): String =
         "closeone:$personId:$entryKey".take(160)
 
+    fun encodeCloseOneDetails(
+        birthDate: String = "",
+        phone: String = "",
+        location: String = "",
+        occupation: String = "",
+    ): String {
+        fun clean(value: String): String =
+            value.replace('|', ' ')
+                .replace('\n', ' ')
+                .replace('\r', ' ')
+                .trim()
+
+        val rawFields = listOf(
+            "d" to clean(birthDate).take(16),
+            "p" to clean(phone).take(24),
+            "l" to clean(location).take(40),
+            "o" to clean(occupation).take(48)
+        ).filter { it.second.isNotEmpty() }
+        if (rawFields.isEmpty()) return ""
+
+        val maxLen = 120
+        val result = StringBuilder()
+        for ((key, value) in rawFields) {
+            val prefix = if (result.isEmpty()) "$key=" else "|$key="
+            val remaining = maxLen - result.length - prefix.length
+            if (remaining <= 0) break
+            val clippedValue = value.take(remaining).trimEnd()
+            if (clippedValue.isNotEmpty()) {
+                result.append(prefix).append(clippedValue)
+            }
+        }
+        return result.toString()
+    }
+
+    fun decodeCloseOneDetails(raw: String): CloseOneDetailsMetadata {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return CloseOneDetailsMetadata()
+        val hasTaggedFormat = trimmed.split("|").any { segment ->
+            segment.startsWith("d=") ||
+                segment.startsWith("p=") ||
+                segment.startsWith("l=") ||
+                segment.startsWith("o=")
+        }
+        if (!hasTaggedFormat) return CloseOneDetailsMetadata()
+        var birthDate = ""
+        var phone = ""
+        var location = ""
+        var occupation = ""
+        trimmed.split("|").forEach { segment ->
+            val idx = segment.indexOf('=')
+            if (idx > 0) {
+                val key = segment.substring(0, idx)
+                val value = segment.substring(idx + 1).trim()
+                when (key) {
+                    "d" -> birthDate = value
+                    "p" -> phone = value
+                    "l" -> location = value
+                    "o" -> occupation = value
+                }
+            }
+        }
+        return CloseOneDetailsMetadata(
+            birthDate = birthDate,
+            phone = phone,
+            location = location,
+            occupation = occupation
+        )
+    }
+
     fun closeOnesForPerson(
         personId: String,
         customNames: List<CustomCallingName>,
@@ -86,12 +166,17 @@ object CallingNameResolver {
                     it.callingName.isNotBlank()
             }
             .map { entry ->
+                val details = decodeCloseOneDetails(entry.pronunciation)
                 CloseOneRecord(
                     id = entry.id,
                     ownerPersonId = personId,
                     relativeName = entry.callingName,
                     relationType = entry.familyTradition.ifBlank { "Close One" },
-                    note = entry.transliteration
+                    note = entry.transliteration,
+                    birthDate = details.birthDate,
+                    phone = details.phone,
+                    location = details.location,
+                    occupation = details.occupation
                 )
             }
     }
@@ -470,7 +555,14 @@ object CallingNameResolver {
                 customMatches.forEach {
                     appendToken(it.callingName)
                     appendToken(it.transliteration)
-                    if (isCloseOneTargetId(it.targetId)) appendToken(it.familyTradition)
+                    if (isCloseOneTargetId(it.targetId)) {
+                        appendToken(it.familyTradition)
+                        val details = decodeCloseOneDetails(it.pronunciation)
+                        appendToken(details.birthDate)
+                        appendToken(details.phone)
+                        appendToken(details.location)
+                        appendToken(details.occupation)
+                    }
                 }
                 resolvedTerms.forEach {
                     appendToken(it.displayTerm)

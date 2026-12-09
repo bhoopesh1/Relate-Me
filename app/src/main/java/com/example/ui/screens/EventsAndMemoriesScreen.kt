@@ -288,7 +288,7 @@ fun EventsAndMemoriesScreen(
                 }
             }
 
-            item {
+            item(key = "events_mode_tabs") {
                 SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                     listOf("Events & Calendar", "Family Memories").forEachIndexed { idx, label ->
                         SegmentedButton(
@@ -303,7 +303,7 @@ fun EventsAndMemoriesScreen(
             }
 
             if (selectedTab == 0) {
-                item {
+                item(key = "events_filter_row") {
                     Row(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -321,7 +321,7 @@ fun EventsAndMemoriesScreen(
                 }
 
                 if (filteredMilestones.isEmpty()) {
-                    item {
+                    item(key = "events_empty_state") {
                         Card(
                             shape = RoundedCornerShape(16.dp),
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -365,6 +365,7 @@ fun EventsAndMemoriesScreen(
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
                                 .clickable(enabled = primaryPerson != null) {
                                     primaryPerson?.let { onOpenPerson(it.id) }
                                 }

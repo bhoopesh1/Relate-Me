@@ -328,6 +328,7 @@ fun DiscoverScreen(
                         } else null,
                         label = { Text("Search across connected trees (name, city, district, relation)") },
                         singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
                         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
                         modifier = Modifier
                             .fillMaxWidth()

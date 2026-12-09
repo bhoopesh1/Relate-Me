@@ -20,8 +20,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.filled.Cake
 import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.outlined.AccountTree
+import androidx.compose.material.icons.outlined.Cake
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -80,12 +85,17 @@ import com.example.ui.theme.LocalAdaptiveScreenMetrics
 import com.example.ui.viewmodel.RelateYouViewModel
 import com.example.ui.viewmodel.WorkspaceData
 
-enum class MainTab(val route: String, val label: String, val icon: ImageVector) {
-    HOME("home", "Home", Icons.Filled.Home),
-    TREES("trees", "Trees", Icons.Filled.AccountTree),
-    DISCOVER("discover", "Discover", Icons.Filled.Search),
-    EVENTS("events", "Events", Icons.Filled.Cake),
-    PROFILE("profile", "Settings", Icons.Filled.Person)
+enum class MainTab(
+    val route: String,
+    val label: String,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector,
+) {
+    HOME("home", "Home", Icons.Filled.Home, Icons.Outlined.Home),
+    TREES("trees", "Trees", Icons.Filled.AccountTree, Icons.Outlined.AccountTree),
+    DISCOVER("discover", "Discover", Icons.Filled.Search, Icons.Outlined.Search),
+    EVENTS("events", "Events", Icons.Filled.Cake, Icons.Outlined.Cake),
+    PROFILE("profile", "Settings", Icons.Filled.Settings, Icons.Outlined.Settings)
 }
 
 @Composable
@@ -246,10 +256,16 @@ fun RelateYouAppShell(
                             if (!useNavRail) {
                                 NavigationBar {
                                     MainTab.entries.forEach { tab ->
+                                        val isSelected = currentTab == tab
                                         NavigationBarItem(
-                                            selected = currentTab == tab,
+                                            selected = isSelected,
                                             onClick = { currentTab = tab },
-                                            icon = { Icon(tab.icon, contentDescription = tab.label) },
+                                            icon = {
+                                                Icon(
+                                                    imageVector = if (isSelected) tab.selectedIcon else tab.unselectedIcon,
+                                                    contentDescription = tab.label
+                                                )
+                                            },
                                             label = {
                                                 Text(
                                                     tab.label,
@@ -273,10 +289,16 @@ fun RelateYouAppShell(
                             if (useNavRail) {
                                 NavigationRail {
                                     MainTab.entries.forEach { tab ->
+                                        val isSelected = currentTab == tab
                                         NavigationRailItem(
-                                            selected = currentTab == tab,
+                                            selected = isSelected,
                                             onClick = { currentTab = tab },
-                                            icon = { Icon(tab.icon, contentDescription = tab.label) },
+                                            icon = {
+                                                Icon(
+                                                    imageVector = if (isSelected) tab.selectedIcon else tab.unselectedIcon,
+                                                    contentDescription = tab.label
+                                                )
+                                            },
                                             label = { Text(tab.label, maxLines = 1, softWrap = false) },
                                             modifier = Modifier.testTag("rail_tab_${tab.route}")
                                         )

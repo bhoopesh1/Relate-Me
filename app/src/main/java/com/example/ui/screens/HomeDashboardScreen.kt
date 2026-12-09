@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -8,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -52,6 +54,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -147,13 +153,26 @@ fun HomeDashboardScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             // Editorial Header & Perspective Switcher
-            item {
+            item(key = "home_hero_header") {
+                val heroPrimary = MaterialTheme.colorScheme.primary
+                val heroSecondary = MaterialTheme.colorScheme.secondary
+                val heroBrush = remember(heroPrimary, heroSecondary) {
+                    Brush.linearGradient(
+                        colors = listOf(
+                            heroPrimary,
+                            lerp(heroPrimary, heroSecondary, 0.34f)
+                        )
+                    )
+                }
                 Card(
-                    shape = RoundedCornerShape(20.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primary)
+                    shape = RoundedCornerShape(22.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color.Transparent),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
                 ) {
                     Column(
-                        modifier = Modifier.padding(18.dp),
+                        modifier = Modifier
+                            .background(heroBrush)
+                            .padding(18.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Row(
@@ -203,6 +222,7 @@ fun HomeDashboardScreen(
                                     color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.22f),
                                     shape = RoundedCornerShape(10.dp),
                                     modifier = Modifier
+                                        .clip(RoundedCornerShape(10.dp))
                                         .testTag("home_switch_space_button")
                                         .clickable(onClick = onOpenSpacesManager)
                                 ) {
@@ -229,6 +249,7 @@ fun HomeDashboardScreen(
                                     color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.14f),
                                     shape = RoundedCornerShape(10.dp),
                                     modifier = Modifier
+                                        .clip(RoundedCornerShape(10.dp))
                                         .testTag("guest_privacy_toggle")
                                         .clickable { onToggleGuestPrivacy(!includeHiddenForSelf) }
                                 ) {
@@ -260,6 +281,7 @@ fun HomeDashboardScreen(
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
                                     .testTag("reference_person_selector")
                                     .clickable { refMenuExpanded = true }
                             ) {
@@ -320,7 +342,7 @@ fun HomeDashboardScreen(
             }
 
             // Alternate Spaces Switcher Strip (Friends & Custom Distant Relatives)
-            item {
+            item(key = "home_spaces_strip") {
                 val alternateSpaces = data.spaces.filter { SpaceHelper.isAlternateSpace(it) }
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(
@@ -421,6 +443,7 @@ fun HomeDashboardScreen(
                                     ),
                                     modifier = Modifier
                                         .widthIn(min = 160.dp, max = 210.dp)
+                                        .clip(RoundedCornerShape(14.dp))
                                         .testTag("home_space_chip_${sp.id}")
                                         .clickable { onSwitchSpace(sp.id) }
                                 ) {
@@ -458,7 +481,7 @@ fun HomeDashboardScreen(
 
             // Guest Mode local banner
             if (data.isGuestMode) {
-                item {
+                item(key = "home_guest_banner") {
                     Card(
                         shape = RoundedCornerShape(16.dp),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
@@ -499,7 +522,7 @@ fun HomeDashboardScreen(
 
             // Sample Extended Family Onboarding Card if primary family workspace is new
             if (!data.isAlternateSpace && data.persons.size <= 2) {
-                item {
+                item(key = "home_sample_onboarding") {
                     Card(
                         shape = RoundedCornerShape(16.dp),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer),
@@ -532,7 +555,7 @@ fun HomeDashboardScreen(
             }
 
             // Quick Actions Grid
-            item {
+            item(key = "home_quick_actions") {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
                         text = "Quick Actions",
@@ -585,7 +608,7 @@ fun HomeDashboardScreen(
             }
 
             // Multiple Family Trees Switcher
-            item {
+            item(key = "home_trees_switcher") {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -649,7 +672,7 @@ fun HomeDashboardScreen(
             }
 
             // Upcoming Birthdays & Milestones snippet (sorted from today)
-            item {
+            item(key = "home_upcoming_milestones") {
                 val dateFormat = LocalAppDateFormat.current
                 val upcomingMilestones = remember(
                     data.persons,
@@ -691,7 +714,9 @@ fun HomeDashboardScreen(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clickable { onOpenPersonClick(milestone.primaryPersonId) },
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable { onOpenPersonClick(milestone.primaryPersonId) }
+                                        .padding(vertical = 4.dp, horizontal = 4.dp),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
@@ -721,7 +746,7 @@ fun HomeDashboardScreen(
             }
 
             // Relatives with ALL relation names & calling names stacked down below
-            item {
+            item(key = "home_members_header") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -740,6 +765,33 @@ fun HomeDashboardScreen(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                }
+            }
+
+            if (displayUnits.isEmpty()) {
+                item(key = "home_members_empty") {
+                    Card(
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(18.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "No members added yet in ${data.space.spaceName}",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = "Tap Add Relative above to start building your family blocks.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
                 }
             }
 
@@ -918,6 +970,8 @@ private fun QuickActionButton(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
         modifier = modifier
+            .defaultMinSize(minHeight = 68.dp)
+            .clip(RoundedCornerShape(16.dp))
             .testTag(tag)
             .clickable(onClick = onClick)
     ) {
@@ -973,6 +1027,7 @@ private fun TreeSwitcherCard(
         ),
         modifier = Modifier
             .widthIn(min = 170.dp, max = 230.dp)
+            .clip(RoundedCornerShape(16.dp))
             .testTag("tree_card_${tree.id}")
             .clickable(onClick = onClick)
     ) {

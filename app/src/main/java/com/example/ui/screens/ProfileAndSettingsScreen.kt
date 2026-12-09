@@ -1,76 +1,63 @@
 package com.example.ui.screens
 
-import android.content.Intent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.FormatTextdirectionRToL
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Login
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AccountTree
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Brightness6
 import androidx.compose.material.icons.filled.CalendarToday
-import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDone
-import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.CompareArrows
 import androidx.compose.material.icons.filled.Diversity3
 import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SyncProblem
+import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.Upload
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExposedDropdownMenuBox
-import androidx.compose.material3.ExposedDropdownMenuDefaults
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -78,54 +65,42 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.DialogProperties
 import com.example.data.local.BackupImportPreview
 import com.example.domain.i18n.KinshipTerminologyCatalog
 import com.example.domain.i18n.LanguageRegistry
 import com.example.domain.model.AppDateFormat
 import com.example.domain.model.AppThemePalette
 import com.example.domain.model.ConnectionStyleConfig
-import com.example.domain.model.ConnectionStyleSpec
 import com.example.domain.model.CustomRelationTemplate
 import com.example.domain.model.EdgeColorToken
 import com.example.domain.model.EdgeLineStyle
+import com.example.domain.model.FamilySpace
 import com.example.domain.model.RelationshipType
-import com.example.domain.model.SpaceHelper
 import com.example.domain.model.ThemeMode
 import com.example.domain.model.VisualMode
-import com.example.ui.components.ConnectionStylePreviewLine
-import com.example.ui.theme.LocalAdaptiveScreenMetrics
-import com.example.ui.theme.responsiveDialogModifier
+import com.example.ui.components.ColorPalettePickerDialog
+import com.example.ui.components.ComparisonLanguagesDialog
+import com.example.ui.components.ConfirmDeleteDialog
+import com.example.ui.components.ConnectionFormTemplateEditorDialog
+import com.example.ui.components.ConnectionFormsSheetDialog
+import com.example.ui.components.DateFormatPickerDialog
+import com.example.ui.components.EditBuiltInConnectionStyleDialog
+import com.example.ui.components.EditNonBioConnectionStyleDialog
+import com.example.ui.components.ExportBackupDialog
+import com.example.ui.components.ImportBackupDialog
+import com.example.ui.components.LanguagePickerDialog
+import com.example.ui.components.RegionPickerDialog
+import com.example.ui.components.SpacesSettingsDialog
+import com.example.ui.components.SyncSettingsDialog
+import com.example.ui.components.ThemeModePickerDialog
+import com.example.ui.components.VisualStylePickerDialog
 import com.example.ui.viewmodel.WorkspaceData
 
-private data class ConnectionPresetSeed(
-    val templateName: String,
-    val forwardLabel: String,
-    val inverseLabel: String,
-    val symmetric: Boolean,
-    val category: String,
-    val color: EdgeColorToken,
-    val style: EdgeLineStyle,
-)
-
-private val BUILTIN_CONNECTION_PRESETS = listOf(
-    ConnectionPresetSeed("Best Friend", "Best Friend", "Best Friend", true, "Friends", EdgeColorToken.TEAL, EdgeLineStyle.GLOW),
-    ConnectionPresetSeed("Godparent & Godchild", "Godparent", "Godchild", false, "Ceremonial", EdgeColorToken.GOLD, EdgeLineStyle.DOUBLE),
-    ConnectionPresetSeed("Chosen Sibling", "Chosen Sibling", "Chosen Sibling", true, "Chosen Family", EdgeColorToken.CORAL, EdgeLineStyle.WAVE),
-    ConnectionPresetSeed("Mentor / Guide", "Mentor", "Mentee", false, "Community", EdgeColorToken.PURPLE, EdgeLineStyle.ARROW),
-    ConnectionPresetSeed("Distant Relative", "Distant Relative", "Distant Relative", true, "Distant Kin", EdgeColorToken.SLATE, EdgeLineStyle.DASH_DOT),
-    ConnectionPresetSeed("Business Partner", "Business Partner", "Business Partner", true, "Work", EdgeColorToken.NAVY, EdgeLineStyle.DOUBLE),
-    ConnectionPresetSeed("Neighbor", "Neighbor", "Neighbor", true, "Community", EdgeColorToken.EMERALD, EdgeLineStyle.DOTTED),
-    ConnectionPresetSeed("Caretaker / Support", "Caretaker", "In Care Of", false, "Support", EdgeColorToken.ROSE, EdgeLineStyle.ARROW)
-)
-
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun ProfileAndSettingsScreen(
     data: WorkspaceData,
@@ -173,983 +148,469 @@ fun ProfileAndSettingsScreen(
     onDeleteAlternateSpace: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
-    val context = LocalContext.current
-    var expPrimary by remember { mutableStateOf(false) }
-    var expSecondary by remember { mutableStateOf(false) }
-    var expRegion by remember { mutableStateOf(false) }
+    var settingsQuery by remember { mutableStateOf("") }
+
+    var showSpacesDialog by remember { mutableStateOf(false) }
+    var showSyncDialog by remember { mutableStateOf(false) }
+    var showPrimaryLangDialog by remember { mutableStateOf(false) }
+    var showSecondaryLangDialog by remember { mutableStateOf(false) }
+    var showRegionDialog by remember { mutableStateOf(false) }
     var showComparisonDialog by remember { mutableStateOf(false) }
+    var showThemeModeDialog by remember { mutableStateOf(false) }
+    var showPaletteDialog by remember { mutableStateOf(false) }
+    var showDateFormatDialog by remember { mutableStateOf(false) }
+    var showVisualModeDialog by remember { mutableStateOf(false) }
+    var showConnectionFormsDialog by remember { mutableStateOf(false) }
     var showImportDialog by remember { mutableStateOf(false) }
+
     var editingBuiltInType by remember { mutableStateOf<RelationshipType?>(null) }
     var editingNonBioStyle by remember { mutableStateOf(false) }
     var showTemplateEditorDialog by remember { mutableStateOf(false) }
     var editingTemplate by remember { mutableStateOf<CustomRelationTemplate?>(null) }
-    var pendingDeleteSpace by remember { mutableStateOf<com.example.domain.model.FamilySpace?>(null) }
+    var pendingDeleteSpace by remember { mutableStateOf<FamilySpace?>(null) }
     var pendingDeleteTemplate by remember { mutableStateOf<CustomRelationTemplate?>(null) }
+
+    val primaryInfo = remember(primaryLang) { LanguageRegistry.byCode(primaryLang) }
+    val secondaryInfo = remember(secondaryLang) { LanguageRegistry.byCode(secondaryLang) }
+    val regionProfile = remember(regionCode) {
+        LanguageRegistry.regionalProfiles.firstOrNull { it.code == regionCode }
+            ?: LanguageRegistry.regionalProfiles.first()
+    }
+    val q = settingsQuery.trim().lowercase()
+    fun matches(vararg keywords: String): Boolean =
+        q.isEmpty() || keywords.any { it.lowercase().contains(q) }
+
+    val showWorkspaceGroup = matches("space", "spaces", "board", "alternate", "sync", "offline", "invite", "collaboration", "cloud")
+    val showLanguageGroup = matches("language", "languages", "primary", "secondary", "region", "tradition", "culture", "tamil", "english", "comparison")
+    val showAppearanceGroup = matches("theme", "appearance", "dark", "light", "system", "brightness", "color", "palette", "date", "format", "rtl", "arabic", "urdu")
+    val showTreeGroup = matches("tree", "star", "orbit", "network", "visual", "connection", "line", "style", "custom", "form", "link")
+    val showBackupGroup = matches("backup", "json", "export", "import", "restore", "save", "share")
 
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .widthIn(max = 840.dp),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+                .widthIn(max = 760.dp),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            item {
-                Text(
-                    text = "Languages, Backup & Settings",
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-
-            // User Account Card
-            item {
-                Card(
-                    shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-                ) {
-                    Column(
+            item(key = "settings_top_header") {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Settings",
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    OutlinedTextField(
+                        value = settingsQuery,
+                        onValueChange = { settingsQuery = it },
+                        placeholder = { Text("Search settings (theme, language, date, backup...)") },
+                        leadingIcon = {
+                            Icon(
+                                Icons.Filled.Search,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        },
+                        trailingIcon = if (settingsQuery.isNotEmpty()) {
+                            {
+                                IconButton(onClick = { settingsQuery = "" }) {
+                                    Icon(Icons.Filled.Close, contentDescription = "Clear search", modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        } else null,
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+                            focusedContainerColor = MaterialTheme.colorScheme.surface,
+                            unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)
+                        ),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = if (data.isGuestMode) "Guest Mode (Local Storage)" else data.userProfile.displayName,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    text = if (data.isGuestMode) {
-                                        "Stored privately on this device. Sign in with Google to sync & invite family."
-                                    } else {
-                                        "Space: ${data.space.spaceName}"
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            if (!data.isGuestMode) {
-                                OutlinedButton(
-                                    onClick = onSignOut,
-                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                                    modifier = Modifier.testTag("sign_out_button")
-                                ) {
-                                    Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Sign Out")
-                                }
-                            }
-                        }
-
-                        if (data.isGuestMode) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Button(
-                                    onClick = onSignInToSync,
-                                    modifier = Modifier.weight(1f).testTag("guest_upgrade_signin_button")
-                                ) {
-                                    Icon(Icons.AutoMirrored.Filled.Login, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Sign In to Sync")
-                                }
-                                OutlinedButton(
-                                    onClick = onSignOut,
-                                    modifier = Modifier.testTag("sign_out_button")
-                                ) {
-                                    Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Exit Guest")
-                                }
-                            }
-                        }
-                    }
+                            .testTag("settings_search_input")
+                    )
                 }
             }
 
-            // Spaces & Alternate Workspaces Card
-            item {
-                Card(
-                    shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+            // Compact Profile / Account Card
+            if (q.isEmpty() || matches("account", "profile", "guest", "google", "sign", "space")) {
+                item(key = "settings_account_card") {
+                    val displayName = if (data.isGuestMode) "Guest Mode" else data.userProfile.displayName.ifBlank { "Family Member" }
+                    val initials = remember(displayName) {
+                        displayName.split(" ")
+                            .filter { it.isNotBlank() }
+                            .take(2)
+                            .joinToString("") { it.first().uppercase() }
+                            .ifBlank { "U" }
+                    }
+                    Card(
+                        shape = RoundedCornerShape(18.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.75f))
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             Row(
+                                modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.weight(1f)
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                Icon(Icons.Filled.Diversity3, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                                Text(
-                                    text = "Spaces & Alternate Boards (${data.spaces.size.coerceAtLeast(1)})",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold
-                                )
+                                Surface(
+                                    color = MaterialTheme.colorScheme.primaryContainer,
+                                    shape = CircleShape,
+                                    modifier = Modifier.size(48.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        if (data.isGuestMode) {
+                                            Icon(
+                                                Icons.Filled.Person,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(24.dp)
+                                            )
+                                        } else {
+                                            Text(
+                                                text = initials,
+                                                style = MaterialTheme.typography.titleMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
+                                    }
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = displayName,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = if (data.isGuestMode) {
+                                            "Saved privately on this device"
+                                        } else {
+                                            "Active space: ${data.space.spaceName}"
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                if (!data.isGuestMode) {
+                                    OutlinedButton(
+                                        onClick = onSignOut,
+                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                        modifier = Modifier.testTag("sign_out_button")
+                                    ) {
+                                        Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Sign Out", maxLines = 1, softWrap = false)
+                                    }
+                                }
                             }
-                            OutlinedButton(
-                                onClick = onCreateAlternateSpace,
-                                modifier = Modifier.testTag("settings_create_alternate_space_button")
-                            ) {
-                                Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("New Space")
-                            }
-                        }
-                        Text(
-                            text = "Keep friends and custom distant relatives in separate spaces. Unconnected people appear as standalone blocks.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        data.spaces.forEach { sp ->
-                            val isActive = sp.id == data.space.id
-                            val isAlt = SpaceHelper.isAlternateSpace(sp)
-                            Surface(
-                                color = if (isActive) {
-                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
-                                } else {
-                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
-                                },
-                                shape = RoundedCornerShape(12.dp),
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
-                                ),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("settings_space_${sp.id}")
-                                    .clickable { onSwitchSpace(sp.id) }
-                            ) {
+                            if (data.isGuestMode) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = sp.spaceName,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            fontWeight = FontWeight.Bold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            text = if (isAlt) "Alternate Space • Friends & Custom Blocks" else "Primary Family Space",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                    if (isActive) {
-                                        Surface(
-                                            color = MaterialTheme.colorScheme.primary,
-                                            shape = RoundedCornerShape(6.dp)
-                                        ) {
-                                            Text(
-                                                text = "Active",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onPrimary,
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                            )
-                                        }
-                                    } else {
-                                        TextButton(onClick = { onSwitchSpace(sp.id) }) {
-                                            Text("Switch")
-                                        }
-                                    }
-                                    if (isAlt) {
-                                        IconButton(
-                                            onClick = { pendingDeleteSpace = sp },
-                                            modifier = Modifier.testTag("settings_delete_space_${sp.id}")
-                                        ) {
-                                            Icon(
-                                                Icons.Filled.DeleteOutline,
-                                                contentDescription = "Delete ${sp.spaceName}",
-                                                tint = MaterialTheme.colorScheme.error
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        if (data.spaces.size > 1) {
-                            TextButton(
-                                onClick = onOpenSpacesManager,
-                                modifier = Modifier.testTag("settings_open_spaces_manager_button")
-                            ) {
-                                Text("Open Spaces Manager")
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Global Multilingual System Settings (25 languages + completeness + regional convention)
-            item {
-                Card(
-                    shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Icon(Icons.Filled.Language, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                            Text("Global Multilingual Kinship System (25 Languages)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                        }
-
-                        ExposedDropdownMenuBox(expanded = expPrimary, onExpandedChange = { expPrimary = it }) {
-                            val pInfo = LanguageRegistry.byCode(primaryLang)
-                            val pct = KinshipTerminologyCatalog.completenessPercentForLanguage(primaryLang)
-                            OutlinedTextField(
-                                value = "${pInfo.englishName} (${pInfo.nativeName}) — $pct% coverage",
-                                onValueChange = {},
-                                readOnly = true,
-                                label = { Text("Primary Language") },
-                                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expPrimary) },
-                                modifier = Modifier.menuAnchor().fillMaxWidth()
-                            )
-                            ExposedDropdownMenu(expanded = expPrimary, onDismissRequest = { expPrimary = false }) {
-                                LanguageRegistry.allLanguages.forEach { l ->
-                                    val c = KinshipTerminologyCatalog.completenessPercentForLanguage(l.code)
-                                    DropdownMenuItem(
-                                        text = { Text("${l.englishName} (${l.nativeName}) • $c%") },
-                                        onClick = {
-                                            expPrimary = false
-                                            onUpdateLanguages(l.code, secondaryLang, comparisonLangs, regionCode)
-                                        }
-                                    )
-                                }
-                            }
-                        }
-
-                        ExposedDropdownMenuBox(expanded = expSecondary, onExpandedChange = { expSecondary = it }) {
-                            val sInfo = LanguageRegistry.byCode(secondaryLang)
-                            val pct = KinshipTerminologyCatalog.completenessPercentForLanguage(secondaryLang)
-                            OutlinedTextField(
-                                value = "${sInfo.englishName} (${sInfo.nativeName}) — $pct% coverage",
-                                onValueChange = {},
-                                readOnly = true,
-                                label = { Text("Secondary Language") },
-                                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expSecondary) },
-                                modifier = Modifier.menuAnchor().fillMaxWidth()
-                            )
-                            ExposedDropdownMenu(expanded = expSecondary, onDismissRequest = { expSecondary = false }) {
-                                LanguageRegistry.allLanguages.forEach { l ->
-                                    val c = KinshipTerminologyCatalog.completenessPercentForLanguage(l.code)
-                                    DropdownMenuItem(
-                                        text = { Text("${l.englishName} (${l.nativeName}) • $c%") },
-                                        onClick = {
-                                            expSecondary = false
-                                            onUpdateLanguages(primaryLang, l.code, comparisonLangs, regionCode)
-                                        }
-                                    )
-                                }
-                            }
-                        }
-
-                        ExposedDropdownMenuBox(expanded = expRegion, onExpandedChange = { expRegion = it }) {
-                            val reg = LanguageRegistry.regionalProfiles.firstOrNull { it.code == regionCode }
-                                ?: LanguageRegistry.regionalProfiles.first()
-                            OutlinedTextField(
-                                value = reg.displayName,
-                                onValueChange = {},
-                                readOnly = true,
-                                label = { Text("Regional Cultural Tradition") },
-                                supportingText = { Text(reg.description) },
-                                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expRegion) },
-                                modifier = Modifier.menuAnchor().fillMaxWidth()
-                            )
-                            ExposedDropdownMenu(expanded = expRegion, onDismissRequest = { expRegion = false }) {
-                                LanguageRegistry.regionalProfiles.forEach { r ->
-                                    DropdownMenuItem(
-                                        text = { Text(r.displayName) },
-                                        onClick = {
-                                            expRegion = false
-                                            onUpdateLanguages(primaryLang, secondaryLang, comparisonLangs, r.code)
-                                        }
-                                    )
-                                }
-                            }
-                        }
-
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text("Comparison Languages (${comparisonLangs.size}):", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                comparisonLangs.forEach { code ->
-                                    val info = LanguageRegistry.byCode(code)
-                                    Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = RoundedCornerShape(8.dp)) {
-                                        Text(
-                                            text = "${info.nativeName} (${KinshipTerminologyCatalog.completenessPercentForLanguage(code)}%)",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                        )
-                                    }
-                                }
-                            }
-                            OutlinedButton(onClick = { showComparisonDialog = true }) {
-                                Text("Choose Comparison Languages")
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Theme & Appearance Settings (Brightness Mode + 6 Color Palettes + RTL)
-            item {
-                Card(
-                    shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Icon(Icons.Filled.Palette, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                            Text("Appearance & Multiple Themes", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                        }
-                        Text("Brightness Mode:", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
-                        Row(
-                            modifier = Modifier.horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            ThemeMode.entries.forEach { mode ->
-                                FilterChip(
-                                    selected = themeMode == mode,
-                                    onClick = { onUpdateTheme(mode, themePalette, rtlPreviewEnabled) },
-                                    label = { Text(mode.displayLabel) },
-                                    modifier = Modifier.testTag("settings_theme_mode_${mode.name}")
-                                )
-                            }
-                        }
-
-                        Text("Color Theme Palette:", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
-                        AppThemePalette.entries.chunked(2).forEach { pair ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                pair.forEach { palette ->
-                                    val isSelected = themePalette == palette
-                                    Surface(
-                                        color = if (isSelected) {
-                                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
-                                        } else {
-                                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
-                                        },
-                                        shape = RoundedCornerShape(14.dp),
-                                        border = BorderStroke(
-                                            width = if (isSelected) 2.dp else 1.dp,
-                                            color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)
-                                        ),
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .clickable { onUpdateTheme(themeMode, palette, rtlPreviewEnabled) }
-                                            .testTag("settings_theme_palette_${palette.name}")
+                                    Button(
+                                        onClick = onSignInToSync,
+                                        modifier = Modifier.weight(1f).testTag("guest_upgrade_signin_button")
                                     ) {
-                                        Column(
-                                            modifier = Modifier.padding(10.dp),
-                                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                                        ) {
+                                        Icon(Icons.AutoMirrored.Filled.Login, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Sign In to Sync")
+                                    }
+                                    OutlinedButton(
+                                        onClick = onSignOut,
+                                        modifier = Modifier.testTag("sign_out_button")
+                                    ) {
+                                        Text("Exit Guest")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Group 1: Workspace & Sync
+            if (showWorkspaceGroup) {
+                item(key = "settings_group_workspace") {
+                    SettingsSectionGroup(title = "Workspace & Sync") {
+                        val showSpaces = matches("space", "spaces", "board", "alternate")
+                        val showSync = matches("sync", "offline", "invite", "collaboration", "cloud", "conflict")
+                        if (showSpaces) {
+                            SettingsRowItem(
+                                icon = Icons.Filled.Diversity3,
+                                iconTint = MaterialTheme.colorScheme.primary,
+                                iconBg = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                                title = "Spaces & Alternate Boards",
+                                subtitle = "${data.space.spaceName} • ${data.spaces.size.coerceAtLeast(1)} space(s)",
+                                onClick = { showSpacesDialog = true },
+                                testTag = "settings_row_spaces"
+                            )
+                        }
+                        if (showSpaces && showSync) SettingsRowDivider()
+                        if (showSync) {
+                            val hasIssues = data.conflicts.isNotEmpty()
+                            val syncStatus = when {
+                                hasIssues -> "${data.conflicts.size} conflict(s) to review"
+                                data.pendingMutations.isNotEmpty() -> "${data.pendingMutations.size} pending offline edits"
+                                data.invitations.isNotEmpty() -> "Up to date • ${data.invitations.size} invitation(s)"
+                                else -> "Up to date • All saved"
+                            }
+                            SettingsRowItem(
+                                icon = if (hasIssues) Icons.Filled.SyncProblem else Icons.Filled.CloudDone,
+                                iconTint = if (hasIssues) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary,
+                                iconBg = if (hasIssues) {
+                                    MaterialTheme.colorScheme.errorContainer
+                                } else {
+                                    MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.75f)
+                                },
+                                title = "Sync & Invitations",
+                                subtitle = syncStatus,
+                                onClick = { showSyncDialog = true },
+                                testTag = "settings_row_sync"
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Group 2: Language & Region
+            if (showLanguageGroup) {
+                item(key = "settings_group_language") {
+                    SettingsSectionGroup(title = "Language & Region") {
+                        val rows = listOfNotNull(
+                            if (matches("primary", "language", "languages", "english", "tamil")) {
+                                @Composable {
+                                    SettingsRowItem(
+                                        icon = Icons.Filled.Language,
+                                        iconTint = MaterialTheme.colorScheme.primary,
+                                        iconBg = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                                        title = "Primary Language",
+                                        subtitle = "${primaryInfo.englishName} (${primaryInfo.nativeName}) • ${KinshipTerminologyCatalog.completenessPercentForLanguage(primaryLang)}%",
+                                        onClick = { showPrimaryLangDialog = true },
+                                        testTag = "settings_row_primary_lang"
+                                    )
+                                }
+                            } else null,
+                            if (matches("secondary", "calling", "language", "languages", "english", "tamil")) {
+                                @Composable {
+                                    SettingsRowItem(
+                                        icon = Icons.Filled.Translate,
+                                        iconTint = MaterialTheme.colorScheme.secondary,
+                                        iconBg = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.75f),
+                                        title = "Secondary Calling Language",
+                                        subtitle = "${secondaryInfo.englishName} (${secondaryInfo.nativeName}) • ${KinshipTerminologyCatalog.completenessPercentForLanguage(secondaryLang)}%",
+                                        onClick = { showSecondaryLangDialog = true },
+                                        testTag = "settings_row_secondary_lang"
+                                    )
+                                }
+                            } else null,
+                            if (matches("region", "tradition", "culture", "cultural")) {
+                                @Composable {
+                                    SettingsRowItem(
+                                        icon = Icons.Filled.Public,
+                                        iconTint = MaterialTheme.colorScheme.tertiary,
+                                        iconBg = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.75f),
+                                        title = "Regional Cultural Tradition",
+                                        subtitle = regionProfile.displayName,
+                                        onClick = { showRegionDialog = true },
+                                        testTag = "settings_row_region"
+                                    )
+                                }
+                            } else null,
+                            if (matches("comparison", "compare", "language", "languages")) {
+                                @Composable {
+                                    SettingsRowItem(
+                                        icon = Icons.Filled.CompareArrows,
+                                        iconTint = MaterialTheme.colorScheme.primary,
+                                        iconBg = MaterialTheme.colorScheme.surfaceVariant,
+                                        title = "Comparison Languages",
+                                        subtitle = "${comparisonLangs.size} selected",
+                                        onClick = { showComparisonDialog = true },
+                                        testTag = "settings_row_comparison"
+                                    )
+                                }
+                            } else null
+                        )
+                        rows.forEachIndexed { idx, rowContent ->
+                            if (idx > 0) SettingsRowDivider()
+                            rowContent()
+                        }
+                    }
+                }
+            }
+
+            // Group 3: Appearance & Display
+            if (showAppearanceGroup) {
+                item(key = "settings_group_appearance") {
+                    SettingsSectionGroup(title = "Appearance & Display") {
+                        val rows = listOfNotNull(
+                            if (matches("brightness", "theme", "mode", "dark", "light", "system", "appearance")) {
+                                @Composable {
+                                    SettingsRowItem(
+                                        icon = Icons.Filled.Brightness6,
+                                        iconTint = MaterialTheme.colorScheme.primary,
+                                        iconBg = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                                        title = "Theme Brightness",
+                                        subtitle = themeMode.displayLabel,
+                                        onClick = { showThemeModeDialog = true },
+                                        testTag = "settings_row_theme_mode"
+                                    )
+                                }
+                            } else null,
+                            if (matches("color", "palette", "theme", "appearance")) {
+                                @Composable {
+                                    SettingsRowItem(
+                                        icon = Icons.Filled.Palette,
+                                        iconTint = MaterialTheme.colorScheme.secondary,
+                                        iconBg = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.75f),
+                                        title = "Color Theme Palette",
+                                        subtitle = themePalette.displayLabel,
+                                        trailingContent = {
                                             Row(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                horizontalArrangement = Arrangement.SpaceBetween,
-                                                verticalAlignment = Alignment.CenterVertically
+                                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                modifier = Modifier.padding(end = 4.dp)
                                             ) {
-                                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                                    listOf(
-                                                        palette.previewPrimaryHex,
-                                                        palette.previewSecondaryHex,
-                                                        palette.previewTertiaryHex
-                                                    ).forEach { hex ->
-                                                        Box(
-                                                            modifier = Modifier
-                                                                .size(14.dp)
-                                                                .clip(CircleShape)
-                                                                .background(Color(hex))
-                                                        )
-                                                    }
-                                                }
-                                                if (isSelected) {
-                                                    Icon(
-                                                        Icons.Filled.CheckCircle,
-                                                        contentDescription = "Selected theme",
-                                                        tint = MaterialTheme.colorScheme.primary,
-                                                        modifier = Modifier.size(16.dp)
+                                                listOf(
+                                                    themePalette.previewPrimaryHex,
+                                                    themePalette.previewSecondaryHex,
+                                                    themePalette.previewTertiaryHex
+                                                ).forEach { hex ->
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(10.dp)
+                                                            .clip(CircleShape)
+                                                            .background(Color(hex))
                                                     )
                                                 }
                                             }
-                                            Text(
-                                                text = palette.displayLabel,
-                                                style = MaterialTheme.typography.labelLarge,
-                                                fontWeight = FontWeight.Bold,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            Text(
-                                                text = palette.description,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                    }
-                                }
-                                if (pair.size == 1) Spacer(Modifier.weight(1f))
-                            }
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("RTL Layout Mode (Arabic / Urdu)", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                                Text("Automatically active when Arabic or Urdu is primary, or toggle manually.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            Switch(
-                                checked = rtlPreviewEnabled,
-                                onCheckedChange = { onUpdateTheme(themeMode, themePalette, it) },
-                                modifier = Modifier.testTag("rtl_preview_switch")
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Date Display & Input Format
-            item {
-                Card(
-                    shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                    modifier = Modifier.testTag("settings_date_format_card")
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(Icons.Filled.CalendarToday, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                            Text(
-                                text = "Date Format",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                        Text(
-                            text = "Choose how birthdays, anniversaries, death dates, and event dates are displayed and entered across the app.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        AppDateFormat.entries.forEach { fmt ->
-                            val selected = dateFormat == fmt
-                            Surface(
-                                color = if (selected) {
-                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
-                                } else {
-                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f)
-                                },
-                                shape = RoundedCornerShape(12.dp),
-                                border = BorderStroke(
-                                    width = if (selected) 2.dp else 1.dp,
-                                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
-                                ),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { onUpdateDateFormat(fmt) }
-                                    .testTag("settings_date_format_${fmt.name}")
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = fmt.patternLabel,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                        Text(
-                                            text = fmt.description,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                    Surface(
-                                        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
-                                        shape = RoundedCornerShape(8.dp)
-                                    ) {
-                                        Text(
-                                            text = fmt.example,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                        )
-                                    }
-                                    if (selected) {
-                                        Icon(
-                                            Icons.Filled.CheckCircle,
-                                            contentDescription = "Selected date format",
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Tree & Star Visualization Styles (5 interactive layouts)
-            item {
-                Card(
-                    shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                    modifier = Modifier.testTag("settings_tree_styles_card")
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                            Text(
-                                text = "Tree & Star Visualization Styles (3)",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                        Text(
-                            text = "Switch between Classic Tree, Network Ring, and Star Orbit. In Star Orbit, tapping any planet reveals its own connected system.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        VisualMode.entries.forEach { mode ->
-                            val selected = visualMode == mode
-                            val modeIcon = when (mode) {
-                                VisualMode.TRADITIONAL_TREE -> Icons.Filled.AccountTree
-                                VisualMode.NETWORK_GRAPH -> Icons.Filled.Hub
-                                VisualMode.STAR_ORBIT -> Icons.Filled.AutoAwesome
-                            }
-                            Surface(
-                                color = if (selected) {
-                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
-                                } else {
-                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f)
-                                },
-                                shape = RoundedCornerShape(14.dp),
-                                border = BorderStroke(
-                                    width = if (selected) 2.dp else 1.dp,
-                                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
-                                ),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { onVisualModeChange(mode) }
-                                    .testTag("settings_visual_mode_${mode.name}")
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Surface(
-                                        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
-                                        shape = CircleShape,
-                                        modifier = Modifier.size(34.dp)
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
                                             Icon(
-                                                imageVector = modeIcon,
+                                                Icons.AutoMirrored.Filled.KeyboardArrowRight,
                                                 contentDescription = null,
-                                                tint = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                        }
-                                    }
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = mode.displayLabel,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                        Text(
-                                            text = mode.description,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                    if (selected) {
-                                        Icon(
-                                            imageVector = Icons.Filled.CheckCircle,
-                                            contentDescription = "Selected tree style",
-                                            tint = MaterialTheme.colorScheme.primary
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Connection Forms & Line Styles Settings Card
-            item {
-                Card(
-                    shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                    modifier = Modifier.testTag("settings_connection_forms_card")
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Icon(Icons.Filled.AccountTree, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                                Text("Connection Forms & Line Styles", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                            }
-                            TextButton(
-                                onClick = { onUpdateConnectionStyles(ConnectionStyleConfig()) },
-                                modifier = Modifier.testTag("settings_reset_connection_styles_button")
-                            ) {
-                                Text("Reset")
-                            }
-                        }
-                        Text(
-                            text = "Customize how family, marriage, custom, and non-biological links are drawn across trees, plus edit reusable connection forms.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-
-                        // Built-in connection type styles
-                        RelationshipType.entries.forEach { rType ->
-                            val spec = connectionStyleConfig.specFor(rType)
-                            Surface(
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { editingBuiltInType = rType }
-                                    .testTag("settings_connection_type_${rType.name}")
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    ConnectionStylePreviewLine(
-                                        color = Color(spec.colorToken.hex),
-                                        lineStyle = spec.lineStyle
-                                    )
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(rType.displayLabel, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-                                        Text(
-                                            text = "${spec.lineStyle.displayLabel} • ${spec.colorToken.displayLabel}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                    IconButton(
-                                        onClick = { editingBuiltInType = rType },
-                                        modifier = Modifier.testTag("settings_edit_connection_style_${rType.name}")
-                                    ) {
-                                        Icon(Icons.Filled.Edit, contentDescription = "Edit ${rType.displayLabel} style", tint = MaterialTheme.colorScheme.primary)
-                                    }
-                                }
-                            }
-                        }
-
-                        // Step / Adoptive / Divorced override line form
-                        Surface(
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { editingNonBioStyle = true }
-                                .testTag("settings_connection_non_bio_style")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                ConnectionStylePreviewLine(
-                                    color = MaterialTheme.colorScheme.secondary,
-                                    lineStyle = connectionStyleConfig.nonBioOverrideStyle
-                                )
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text("Step / Adoptive / Divorced", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-                                    Text(
-                                        text = "Line form: ${connectionStyleConfig.nonBioOverrideStyle.displayLabel}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                IconButton(
-                                    onClick = { editingNonBioStyle = true },
-                                    modifier = Modifier.testTag("settings_edit_non_bio_style_button")
-                                ) {
-                                    Icon(Icons.Filled.Edit, contentDescription = "Edit non-biological line form", tint = MaterialTheme.colorScheme.primary)
-                                }
-                            }
-                        }
-
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
-
-                        // Custom Connection Forms Library
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "Custom Connection Forms (${data.customTemplates.size})",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold
-                            )
-                            OutlinedButton(
-                                onClick = {
-                                    editingTemplate = null
-                                    showTemplateEditorDialog = true
-                                },
-                                modifier = Modifier.testTag("settings_add_connection_form_button")
-                            ) {
-                                Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("New Form")
-                            }
-                        }
-
-                        val availablePresets = remember(data.customTemplates) {
-                            val existingNames = data.customTemplates.map { it.forwardLabel.lowercase() }.toSet()
-                            BUILTIN_CONNECTION_PRESETS.filter { it.forwardLabel.lowercase() !in existingNames }
-                        }
-                        if (availablePresets.isNotEmpty()) {
-                            Text("Quick Add Connection Forms:", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Row(
-                                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                availablePresets.forEach { preset ->
-                                    AssistChip(
-                                        onClick = {
-                                            onSaveOrUpdateCustomTemplate(
-                                                null,
-                                                preset.templateName,
-                                                preset.forwardLabel,
-                                                preset.inverseLabel,
-                                                preset.symmetric,
-                                                preset.category,
-                                                preset.color,
-                                                preset.style
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                         },
-                                        leadingIcon = { Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(14.dp)) },
-                                        label = { Text("${preset.forwardLabel} (${preset.style.displayLabel})") }
+                                        onClick = { showPaletteDialog = true },
+                                        testTag = "settings_row_palette"
                                     )
                                 }
-                            }
-                        }
-
-                        if (data.customTemplates.isEmpty()) {
-                            Text(
-                                text = "No saved connection forms in this space yet. Tap Quick Add above or New Form to create your own.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        } else {
-                            data.customTemplates.forEach { tpl ->
-                                val tplColor = EdgeColorToken.safeValueOf(tpl.colorToken)
-                                val tplStyle = EdgeLineStyle.safeValueOf(tpl.lineStyle)
-                                Surface(
-                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("settings_template_${tpl.id}")
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                    ) {
-                                        ConnectionStylePreviewLine(
-                                            color = Color(tplColor.hex),
-                                            lineStyle = tplStyle
-                                        )
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(tpl.templateName, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-                                            val pairText = if (tpl.symmetric) tpl.forwardLabel else "${tpl.forwardLabel} ↔ ${tpl.inverseLabel}"
-                                            Text(
-                                                text = "$pairText • ${tpl.categoryTag} • ${tplStyle.displayLabel}",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
+                            } else null,
+                            if (matches("date", "format", "dd/mm", "mm/dd", "yyyy")) {
+                                @Composable {
+                                    SettingsRowItem(
+                                        icon = Icons.Filled.CalendarToday,
+                                        iconTint = MaterialTheme.colorScheme.tertiary,
+                                        iconBg = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.75f),
+                                        title = "Date Format",
+                                        subtitle = "${dateFormat.patternLabel} (e.g. ${dateFormat.example})",
+                                        onClick = { showDateFormatDialog = true },
+                                        testTag = "settings_date_format_card"
+                                    )
+                                }
+                            } else null,
+                            if (matches("rtl", "arabic", "urdu", "layout", "direction")) {
+                                @Composable {
+                                    SettingsRowItem(
+                                        icon = Icons.AutoMirrored.Filled.FormatTextdirectionRToL,
+                                        iconTint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        iconBg = MaterialTheme.colorScheme.surfaceVariant,
+                                        title = "RTL Layout Mode",
+                                        subtitle = "Right-to-left for Arabic & Urdu",
+                                        onClick = { onUpdateTheme(themeMode, themePalette, !rtlPreviewEnabled) },
+                                        trailingContent = {
+                                            Switch(
+                                                checked = rtlPreviewEnabled,
+                                                onCheckedChange = { onUpdateTheme(themeMode, themePalette, it) },
+                                                modifier = Modifier.testTag("rtl_preview_switch")
                                             )
                                         }
-                                        IconButton(
-                                            onClick = {
-                                                editingTemplate = tpl
-                                                showTemplateEditorDialog = true
-                                            },
-                                            modifier = Modifier.testTag("settings_edit_template_${tpl.id}")
-                                        ) {
-                                            Icon(Icons.Filled.Edit, contentDescription = "Edit ${tpl.templateName}", tint = MaterialTheme.colorScheme.primary)
-                                        }
-                                        IconButton(
-                                            onClick = { pendingDeleteTemplate = tpl },
-                                            modifier = Modifier.testTag("settings_delete_template_${tpl.id}")
-                                        ) {
-                                            Icon(Icons.Filled.DeleteOutline, contentDescription = "Delete ${tpl.templateName}", tint = MaterialTheme.colorScheme.error)
-                                        }
-                                    }
+                                    )
                                 }
-                            }
+                            } else null
+                        )
+                        rows.forEachIndexed { idx, rowContent ->
+                            if (idx > 0) SettingsRowDivider()
+                            rowContent()
                         }
                     }
                 }
             }
 
-            // Sync Status, Offline Queue & Conflicts
-            item {
-                Card(
-                    shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Icon(
-                                imageVector = if (data.conflicts.isNotEmpty()) Icons.Filled.SyncProblem else Icons.Filled.CloudDone,
-                                contentDescription = null,
-                                tint = if (data.conflicts.isNotEmpty()) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary
+            // Group 4: Tree & Connections
+            if (showTreeGroup) {
+                item(key = "settings_group_trees") {
+                    SettingsSectionGroup(title = "Family Tree & Connections") {
+                        val showStyle = matches("tree", "star", "orbit", "network", "visual", "style")
+                        val showForms = matches("connection", "line", "form", "style", "custom", "link")
+                        if (showStyle) {
+                            SettingsRowItem(
+                                icon = Icons.Filled.AutoAwesome,
+                                iconTint = MaterialTheme.colorScheme.primary,
+                                iconBg = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                                title = "Tree & Star Visualization",
+                                subtitle = visualMode.displayLabel,
+                                onClick = { showVisualModeDialog = true },
+                                testTag = "settings_tree_styles_card"
                             )
-                            Text("Sync & Collaboration", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         }
-                        Text(
-                            text = "Pending offline edits: ${data.pendingMutations.size} • Version conflicts: ${data.conflicts.size} • Invitations: ${data.invitations.size}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        if (!lastInviteSecret.isNullOrBlank()) {
-                            Surface(color = MaterialTheme.colorScheme.tertiaryContainer, shape = RoundedCornerShape(10.dp)) {
-                                Text(
-                                    text = "Latest Invite Code: $lastInviteSecret",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(10.dp)
-                                )
-                            }
-                        }
-                        data.invitations.forEach { inv ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text("${inv.role} invite (${inv.status})", style = MaterialTheme.typography.bodySmall)
-                                if (inv.status == "PENDING") {
-                                    TextButton(onClick = { onRevokeInvite(inv.id) }) { Text("Revoke") }
-                                }
-                            }
-                        }
-                        data.conflicts.forEach { conflict ->
-                            Surface(color = MaterialTheme.colorScheme.errorContainer, shape = RoundedCornerShape(10.dp)) {
-                                Column(modifier = Modifier.padding(10.dp)) {
-                                    Text("${conflict.entityTitle}: ${conflict.remoteSummary}", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
-                                    Text(conflict.localSummary, style = MaterialTheme.typography.labelSmall)
-                                    TextButton(onClick = { onDismissConflict(conflict.id) }) { Text("Acknowledge Remote Version") }
-                                }
-                            }
+                        if (showStyle && showForms) SettingsRowDivider()
+                        if (showForms) {
+                            SettingsRowItem(
+                                icon = Icons.Filled.AccountTree,
+                                iconTint = MaterialTheme.colorScheme.secondary,
+                                iconBg = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.75f),
+                                title = "Connection Forms & Line Styles",
+                                subtitle = "${data.customTemplates.size} custom form(s) • Customize link lines",
+                                onClick = { showConnectionFormsDialog = true },
+                                testTag = "settings_connection_forms_card"
+                            )
                         }
                     }
                 }
             }
 
-            // JSON Backup Export & Import
-            item {
-                Card(
-                    shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Text("Portable JSON Backup & Restore", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                        Text(
-                            text = "Export all trees, profiles, custom relations, calling names, events, and memories as validated JSON.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Button(
+            // Group 5: Backup & Restore
+            if (showBackupGroup) {
+                item(key = "settings_group_backup") {
+                    SettingsSectionGroup(title = "Backup & Data") {
+                        val showExport = matches("export", "backup", "json", "save", "share")
+                        val showImport = matches("import", "restore", "backup", "json")
+                        if (showExport) {
+                            SettingsRowItem(
+                                icon = Icons.Filled.Download,
+                                iconTint = MaterialTheme.colorScheme.primary,
+                                iconBg = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                                title = "Export Backup (JSON)",
+                                subtitle = "Save or share trees, profiles & memories",
                                 onClick = onExportJson,
-                                modifier = Modifier.weight(1f).testTag("export_backup_button")
-                            ) {
-                                Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Export JSON")
-                            }
-                            OutlinedButton(
+                                testTag = "export_backup_button"
+                            )
+                        }
+                        if (showExport && showImport) SettingsRowDivider()
+                        if (showImport) {
+                            SettingsRowItem(
+                                icon = Icons.Filled.Upload,
+                                iconTint = MaterialTheme.colorScheme.secondary,
+                                iconBg = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.75f),
+                                title = "Restore from Backup (JSON)",
+                                subtitle = "Validate & import a saved backup",
                                 onClick = { showImportDialog = true },
-                                modifier = Modifier.weight(1f).testTag("import_backup_button")
-                            ) {
-                                Icon(Icons.Filled.Upload, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Import JSON")
-                            }
+                                testTag = "import_backup_button"
+                            )
                         }
                     }
                 }
@@ -1157,405 +618,179 @@ fun ProfileAndSettingsScreen(
         }
     }
 
+    // Focused, Clean Settings Dialogs
+    if (showSpacesDialog) {
+        SpacesSettingsDialog(
+            spaces = data.spaces,
+            activeSpaceId = data.space.id,
+            onCreateAlternateSpace = onCreateAlternateSpace,
+            onSwitchSpace = onSwitchSpace,
+            onDeleteSpaceRequest = { pendingDeleteSpace = it },
+            onOpenSpacesManager = onOpenSpacesManager,
+            onDismiss = { showSpacesDialog = false }
+        )
+    }
+
+    if (showSyncDialog) {
+        SyncSettingsDialog(
+            pendingCount = data.pendingMutations.size,
+            conflicts = data.conflicts,
+            invitations = data.invitations,
+            lastInviteSecret = lastInviteSecret,
+            onRevokeInvite = onRevokeInvite,
+            onDismissConflict = onDismissConflict,
+            onDismiss = { showSyncDialog = false }
+        )
+    }
+
+    if (showPrimaryLangDialog) {
+        LanguagePickerDialog(
+            title = "Primary Language",
+            selectedCode = primaryLang,
+            onSelect = { code -> onUpdateLanguages(code, secondaryLang, comparisonLangs, regionCode) },
+            onDismiss = { showPrimaryLangDialog = false }
+        )
+    }
+
+    if (showSecondaryLangDialog) {
+        LanguagePickerDialog(
+            title = "Secondary Calling Language",
+            selectedCode = secondaryLang,
+            onSelect = { code -> onUpdateLanguages(primaryLang, code, comparisonLangs, regionCode) },
+            onDismiss = { showSecondaryLangDialog = false }
+        )
+    }
+
+    if (showRegionDialog) {
+        RegionPickerDialog(
+            selectedRegionCode = regionCode,
+            onSelect = { code -> onUpdateLanguages(primaryLang, secondaryLang, comparisonLangs, code) },
+            onDismiss = { showRegionDialog = false }
+        )
+    }
+
     if (showComparisonDialog) {
-        val adaptiveMetrics = LocalAdaptiveScreenMetrics.current
-        val selected = remember { mutableStateListOf<String>().apply { addAll(comparisonLangs) } }
-        AlertDialog(
-            onDismissRequest = { showComparisonDialog = false },
-            properties = DialogProperties(usePlatformDefaultWidth = false),
-            modifier = responsiveDialogModifier(),
-            title = { Text("Comparison Languages") },
-            text = {
-                LazyColumn(modifier = Modifier.heightIn(max = adaptiveMetrics.dialogMaxBodyHeight)) {
-                    items(LanguageRegistry.allLanguages.size) { idx ->
-                        val lang = LanguageRegistry.allLanguages[idx]
-                        val checked = lang.code in selected
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { if (checked) selected.remove(lang.code) else selected.add(lang.code) }
-                        ) {
-                            Checkbox(checked = checked, onCheckedChange = { if (it) selected.add(lang.code) else selected.remove(lang.code) })
-                            Text("${lang.englishName} (${lang.nativeName}) — ${KinshipTerminologyCatalog.completenessPercentForLanguage(lang.code)}%")
-                        }
-                    }
-                }
+        ComparisonLanguagesDialog(
+            comparisonLangs = comparisonLangs,
+            onApply = { updated -> onUpdateLanguages(primaryLang, secondaryLang, updated, regionCode) },
+            onDismiss = { showComparisonDialog = false }
+        )
+    }
+
+    if (showThemeModeDialog) {
+        ThemeModePickerDialog(
+            selectedMode = themeMode,
+            onSelect = { mode -> onUpdateTheme(mode, themePalette, rtlPreviewEnabled) },
+            onDismiss = { showThemeModeDialog = false }
+        )
+    }
+
+    if (showPaletteDialog) {
+        ColorPalettePickerDialog(
+            selectedPalette = themePalette,
+            onSelect = { palette -> onUpdateTheme(themeMode, palette, rtlPreviewEnabled) },
+            onDismiss = { showPaletteDialog = false }
+        )
+    }
+
+    if (showDateFormatDialog) {
+        DateFormatPickerDialog(
+            selectedFormat = dateFormat,
+            onSelect = onUpdateDateFormat,
+            onDismiss = { showDateFormatDialog = false }
+        )
+    }
+
+    if (showVisualModeDialog) {
+        VisualStylePickerDialog(
+            selectedMode = visualMode,
+            onSelect = onVisualModeChange,
+            onDismiss = { showVisualModeDialog = false }
+        )
+    }
+
+    if (showConnectionFormsDialog) {
+        ConnectionFormsSheetDialog(
+            connectionStyleConfig = connectionStyleConfig,
+            customTemplates = data.customTemplates,
+            onResetStyles = { onUpdateConnectionStyles(ConnectionStyleConfig()) },
+            onEditBuiltInType = { editingBuiltInType = it },
+            onEditNonBioStyle = { editingNonBioStyle = true },
+            onQuickAddPreset = { name, fwd, inv, sym, cat, col, style ->
+                onSaveOrUpdateCustomTemplate(null, name, fwd, inv, sym, cat, col, style)
             },
-            confirmButton = {
-                Button(onClick = {
-                    onUpdateLanguages(primaryLang, secondaryLang, selected.toList(), regionCode)
-                    showComparisonDialog = false
-                }) { Text("Apply") }
+            onNewFormClick = {
+                editingTemplate = null
+                showTemplateEditorDialog = true
             },
-            dismissButton = { TextButton(onClick = { showComparisonDialog = false }) { Text("Cancel") } }
+            onEditFormClick = { tpl ->
+                editingTemplate = tpl
+                showTemplateEditorDialog = true
+            },
+            onDeleteFormClick = { pendingDeleteTemplate = it },
+            onDismiss = { showConnectionFormsDialog = false }
         )
     }
 
     if (!exportJsonOutput.isNullOrBlank()) {
-        val adaptiveMetrics = LocalAdaptiveScreenMetrics.current
-        AlertDialog(
-            onDismissRequest = onClearExportJson,
-            properties = DialogProperties(usePlatformDefaultWidth = false),
-            modifier = responsiveDialogModifier(),
-            title = { Text("Relate-Me Backup JSON") },
-            text = {
-                OutlinedTextField(
-                    value = exportJsonOutput,
-                    onValueChange = {},
-                    readOnly = true,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp, max = adaptiveMetrics.dialogMaxBodyHeight)
-                )
-            },
-            confirmButton = {
-                Button(onClick = {
-                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                        type = "application/json"
-                        putExtra(Intent.EXTRA_SUBJECT, "Relate-Me Family Backup")
-                        putExtra(Intent.EXTRA_TEXT, exportJsonOutput)
-                    }
-                    context.startActivity(Intent.createChooser(shareIntent, "Share Relate-Me JSON Backup"))
-                }) { Text("Share JSON") }
-            },
-            dismissButton = { TextButton(onClick = onClearExportJson) { Text("Close") } }
+        ExportBackupDialog(
+            exportJsonOutput = exportJsonOutput,
+            onDismiss = onClearExportJson
         )
     }
 
     if (showImportDialog) {
-        val adaptiveMetrics = LocalAdaptiveScreenMetrics.current
-        var rawJson by remember { mutableStateOf("") }
-        AlertDialog(
-            onDismissRequest = {
-                onCancelImport()
+        ImportBackupDialog(
+            importPreview = importPreview,
+            onPreviewImportJson = onPreviewImportJson,
+            onConfirmImport = {
+                onConfirmImport()
                 showImportDialog = false
             },
-            properties = DialogProperties(usePlatformDefaultWidth = false),
-            modifier = responsiveDialogModifier(),
-            title = { Text("Import Family Backup JSON") },
-            text = {
-                Column(
-                    modifier = Modifier
-                        .heightIn(max = adaptiveMetrics.dialogMaxBodyHeight)
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedTextField(
-                        value = rawJson,
-                        onValueChange = { rawJson = it },
-                        label = { Text("Paste Relate-Me Backup JSON") },
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 110.dp, max = 200.dp)
-                    )
-                    if (importPreview != null) {
-                        Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = RoundedCornerShape(10.dp)) {
-                            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text(
-                                    text = "Validated: ${importPreview.newTreeCount} tree(s), ${importPreview.newPersonCount} people, ${importPreview.newRelationshipCount} links",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                if (importPreview.duplicatePersonNames.isNotEmpty()) {
-                                    Text(
-                                        text = "Duplicate check: matches existing ${importPreview.duplicatePersonNames.joinToString()}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.tertiary
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                if (importPreview == null) {
-                    Button(enabled = rawJson.isNotBlank(), onClick = { onPreviewImportJson(rawJson) }) {
-                        Text("Validate & Check Duplicates")
-                    }
-                } else {
-                    Button(onClick = {
-                        onConfirmImport()
-                        showImportDialog = false
-                    }) { Text("Import Now") }
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = {
-                    onCancelImport()
-                    showImportDialog = false
-                }) { Text("Cancel") }
+            onDismiss = {
+                onCancelImport()
+                showImportDialog = false
             }
         )
     }
 
     editingBuiltInType?.let { targetType ->
-        val adaptiveMetrics = LocalAdaptiveScreenMetrics.current
-        val currentSpec = connectionStyleConfig.specFor(targetType)
-        var pickedStyle by remember(targetType) { mutableStateOf(currentSpec.lineStyle) }
-        var pickedColor by remember(targetType) { mutableStateOf(currentSpec.colorToken) }
-        AlertDialog(
-            onDismissRequest = { editingBuiltInType = null },
-            properties = DialogProperties(usePlatformDefaultWidth = false),
-            modifier = responsiveDialogModifier(),
-            title = { Text("Edit ${targetType.displayLabel} Style") },
-            text = {
-                Column(
-                    modifier = Modifier
-                        .heightIn(max = adaptiveMetrics.dialogMaxBodyHeight)
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Text("Preview:", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                        ConnectionStylePreviewLine(color = Color(pickedColor.hex), lineStyle = pickedStyle)
-                    }
-                    Text("Line Color:", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        EdgeColorToken.entries.forEach { ct ->
-                            Box(
-                                modifier = Modifier
-                                    .size(30.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(ct.hex))
-                                    .border(
-                                        width = if (pickedColor == ct) 2.5.dp else 1.dp,
-                                        color = if (pickedColor == ct) MaterialTheme.colorScheme.onSurface else Color.Transparent,
-                                        shape = CircleShape
-                                    )
-                                    .clickable { pickedColor = ct }
-                            )
-                        }
-                    }
-                    Text("Connection Form:", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        EdgeLineStyle.entries.forEach { ls ->
-                            FilterChip(
-                                selected = pickedStyle == ls,
-                                onClick = { pickedStyle = ls },
-                                label = { Text(ls.displayLabel) }
-                            )
-                        }
-                    }
-                }
+        EditBuiltInConnectionStyleDialog(
+            targetType = targetType,
+            currentSpec = connectionStyleConfig.specFor(targetType),
+            onApply = { newSpec ->
+                onUpdateConnectionStyles(connectionStyleConfig.withSpec(targetType, newSpec))
+                editingBuiltInType = null
             },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        onUpdateConnectionStyles(
-                            connectionStyleConfig.withSpec(
-                                targetType,
-                                ConnectionStyleSpec(pickedStyle, pickedColor)
-                            )
-                        )
-                        editingBuiltInType = null
-                    }
-                ) { Text("Apply") }
-            },
-            dismissButton = { TextButton(onClick = { editingBuiltInType = null }) { Text("Cancel") } }
+            onDismiss = { editingBuiltInType = null }
         )
     }
 
     if (editingNonBioStyle) {
-        val adaptiveMetrics = LocalAdaptiveScreenMetrics.current
-        var pickedStyle by remember { mutableStateOf(connectionStyleConfig.nonBioOverrideStyle) }
-        AlertDialog(
-            onDismissRequest = { editingNonBioStyle = false },
-            properties = DialogProperties(usePlatformDefaultWidth = false),
-            modifier = responsiveDialogModifier(),
-            title = { Text("Step / Adoptive / Divorced Form") },
-            text = {
-                Column(
-                    modifier = Modifier
-                        .heightIn(max = adaptiveMetrics.dialogMaxBodyHeight)
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Text("Preview:", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                        ConnectionStylePreviewLine(
-                            color = MaterialTheme.colorScheme.secondary,
-                            lineStyle = pickedStyle
-                        )
-                    }
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        EdgeLineStyle.entries.forEach { ls ->
-                            FilterChip(
-                                selected = pickedStyle == ls,
-                                onClick = { pickedStyle = ls },
-                                label = { Text(ls.displayLabel) }
-                            )
-                        }
-                    }
-                }
+        EditNonBioConnectionStyleDialog(
+            currentStyle = connectionStyleConfig.nonBioOverrideStyle,
+            onApply = { newStyle ->
+                onUpdateConnectionStyles(connectionStyleConfig.copy(nonBioOverrideStyle = newStyle))
+                editingNonBioStyle = false
             },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        onUpdateConnectionStyles(connectionStyleConfig.copy(nonBioOverrideStyle = pickedStyle))
-                        editingNonBioStyle = false
-                    }
-                ) { Text("Apply") }
-            },
-            dismissButton = { TextButton(onClick = { editingNonBioStyle = false }) { Text("Cancel") } }
+            onDismiss = { editingNonBioStyle = false }
         )
     }
 
     if (showTemplateEditorDialog) {
         val existing = editingTemplate
-        var tplName by remember(existing?.id) { mutableStateOf(existing?.templateName.orEmpty()) }
-        var fwdLabel by remember(existing?.id) { mutableStateOf(existing?.forwardLabel.orEmpty()) }
-        var invLabel by remember(existing?.id) { mutableStateOf(existing?.inverseLabel.orEmpty()) }
-        var symmetric by remember(existing?.id) { mutableStateOf(existing?.symmetric ?: true) }
-        var categoryTag by remember(existing?.id) { mutableStateOf(existing?.categoryTag ?: "Custom") }
-        var colorToken by remember(existing?.id) { mutableStateOf(EdgeColorToken.safeValueOf(existing?.colorToken)) }
-        var lineStyle by remember(existing?.id) { mutableStateOf(EdgeLineStyle.safeValueOf(existing?.lineStyle)) }
-
-        val adaptiveMetrics = LocalAdaptiveScreenMetrics.current
-        AlertDialog(
-            onDismissRequest = { showTemplateEditorDialog = false },
-            properties = DialogProperties(usePlatformDefaultWidth = false),
-            modifier = responsiveDialogModifier(),
-            title = { Text(if (existing == null) "New Connection Form" else "Edit Connection Form") },
-            text = {
-                LazyColumn(
-                    modifier = Modifier.heightIn(max = adaptiveMetrics.dialogMaxBodyHeight),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    item {
-                        OutlinedTextField(
-                            value = tplName,
-                            onValueChange = { tplName = it },
-                            label = { Text("Form Name *") },
-                            placeholder = { Text("e.g. Childhood Friend, Godparent") },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
-                            modifier = Modifier.fillMaxWidth().testTag("settings_template_name_input")
-                        )
-                    }
-                    item {
-                        OutlinedTextField(
-                            value = fwdLabel,
-                            onValueChange = { fwdLabel = it },
-                            label = { Text("Forward Label (A → B) *") },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
-                            modifier = Modifier.fillMaxWidth().testTag("settings_template_forward_input")
-                        )
-                    }
-                    item {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("Same label both directions")
-                            Switch(checked = symmetric, onCheckedChange = { symmetric = it })
-                        }
-                        if (!symmetric) {
-                            OutlinedTextField(
-                                value = invLabel,
-                                onValueChange = { invLabel = it },
-                                label = { Text("Reverse Label (B → A)") },
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
-                                modifier = Modifier.fillMaxWidth().testTag("settings_template_inverse_input")
-                            )
-                        }
-                    }
-                    item {
-                        OutlinedTextField(
-                            value = categoryTag,
-                            onValueChange = { categoryTag = it },
-                            label = { Text("Category") },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
-                    item {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Text("Line Preview:", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                            ConnectionStylePreviewLine(color = Color(colorToken.hex), lineStyle = lineStyle)
-                        }
-                        Spacer(Modifier.height(6.dp))
-                        Row(
-                            modifier = Modifier.horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            EdgeColorToken.entries.forEach { ct ->
-                                Box(
-                                    modifier = Modifier
-                                        .size(28.dp)
-                                        .clip(CircleShape)
-                                        .background(Color(ct.hex))
-                                        .border(
-                                            width = if (colorToken == ct) 2.5.dp else 1.dp,
-                                            color = if (colorToken == ct) MaterialTheme.colorScheme.onSurface else Color.Transparent,
-                                            shape = CircleShape
-                                        )
-                                        .clickable { colorToken = ct }
-                                )
-                            }
-                        }
-                        Spacer(Modifier.height(6.dp))
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            EdgeLineStyle.entries.forEach { ls ->
-                                FilterChip(
-                                    selected = lineStyle == ls,
-                                    onClick = { lineStyle = ls },
-                                    label = { Text(ls.displayLabel) }
-                                )
-                            }
-                        }
-                    }
-                }
+        ConnectionFormTemplateEditorDialog(
+            existing = existing,
+            onSave = { name, fwd, inv, sym, cat, col, style ->
+                onSaveOrUpdateCustomTemplate(existing, name, fwd, inv, sym, cat, col, style)
+                showTemplateEditorDialog = false
             },
-            confirmButton = {
-                Button(
-                    enabled = tplName.isNotBlank() && fwdLabel.isNotBlank(),
-                    onClick = {
-                        onSaveOrUpdateCustomTemplate(
-                            existing,
-                            tplName.trim(),
-                            fwdLabel.trim(),
-                            if (symmetric) fwdLabel.trim() else invLabel.trim().ifBlank { fwdLabel.trim() },
-                            symmetric,
-                            categoryTag.trim().ifBlank { "Custom" },
-                            colorToken,
-                            lineStyle
-                        )
-                        showTemplateEditorDialog = false
-                    },
-                    modifier = Modifier.testTag("settings_save_template_button")
-                ) { Text("Save Form") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showTemplateEditorDialog = false }) { Text("Cancel") }
-            }
+            onDismiss = { showTemplateEditorDialog = false }
         )
     }
 
     pendingDeleteSpace?.let { sp ->
-        com.example.ui.components.ConfirmDeleteDialog(
+        ConfirmDeleteDialog(
             title = "Delete \"${sp.spaceName}\"?",
             message = "This removes this alternate space and its people, blocks, and custom links. Your primary family space stays safe.",
             confirmLabel = "Delete Space",
@@ -1566,7 +801,7 @@ fun ProfileAndSettingsScreen(
     }
 
     pendingDeleteTemplate?.let { tpl ->
-        com.example.ui.components.ConfirmDeleteDialog(
+        ConfirmDeleteDialog(
             title = "Delete \"${tpl.templateName}\"?",
             message = "This removes this custom connection form template from your presets. Existing links already on the tree are kept.",
             confirmLabel = "Delete Form",
@@ -1574,5 +809,103 @@ fun ProfileAndSettingsScreen(
             onConfirm = { onDeleteCustomTemplate(tpl.id) },
             onDismiss = { pendingDeleteTemplate = null }
         )
+    }
+}
+
+@Composable
+private fun SettingsSectionGroup(
+    title: String,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.padding(horizontal = 4.dp)
+        )
+        Card(
+            shape = RoundedCornerShape(18.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                content = content
+            )
+        }
+    }
+}
+
+@Composable
+private fun SettingsRowDivider() {
+    HorizontalDivider(
+        modifier = Modifier.padding(start = 62.dp, end = 14.dp),
+        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+    )
+}
+
+@Composable
+private fun SettingsRowItem(
+    icon: ImageVector,
+    iconTint: Color,
+    iconBg: Color,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+    testTag: String? = null,
+    trailingContent: (@Composable () -> Unit)? = null,
+) {
+    val rowMod = Modifier
+        .fillMaxWidth()
+        .defaultMinSize(minHeight = 58.dp)
+        .clickable(onClick = onClick)
+        .let { if (testTag != null) it.testTag(testTag) else it }
+    Row(
+        modifier = rowMod.padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Surface(
+            color = iconBg,
+            shape = RoundedCornerShape(10.dp),
+            modifier = Modifier.size(36.dp)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = iconTint,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        if (trailingContent != null) {
+            trailingContent()
+        } else {
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
     }
 }

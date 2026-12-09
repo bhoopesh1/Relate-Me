@@ -1,6 +1,7 @@
 package com.example.ui.viewmodel
 
 import android.app.Application
+import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.core.UiState
@@ -74,6 +75,7 @@ import kotlinx.coroutines.launch
 import java.util.TimeZone
 import java.util.UUID
 
+@Immutable
 data class WorkspaceData(
     val userProfile: UserProfile,
     val space: FamilySpace,
@@ -246,37 +248,6 @@ class RelateYouViewModel(application: Application) : AndroidViewModel(applicatio
                             ?: defaultSpace
                         sortedSpaces to activeSpace
                     }.distinctUntilChanged().flatMapLatest { (sortedSpaces, space) ->
-                        val coreFlow = combine(
-                            repo.observeTrees(space.id, uid),
-                            repo.observePersons(space.id, uid),
-                            repo.observePrivateContacts(space.id, uid),
-                            repo.observeRelationships(space.id, uid),
-                            repo.observeCustomTemplates(space.id, uid)
-                        ) { trees, persons, contacts, rels, templates ->
-                            CoreSlice(trees, persons, contacts, rels, templates)
-                        }
-
-                        val secondaryFlow = combine(
-                            repo.observeCallingNames(space.id, uid),
-                            repo.observeEvents(space.id, uid),
-                            repo.observeMemories(space.id, uid),
-                            repo.observeLendingRecords(space.id, uid),
-                            repo.observeInvitations(uid),
-                            repo.observePendingMutations(),
-                            repo.observeConflicts()
-                        ) { args ->
-                            @Suppress("UNCHECKED_CAST")
-                            SecondarySlice(
-                                callingNames = args[0] as List<CustomCallingName>,
-                                events = args[1] as List<FamilyEvent>,
-                                memories = args[2] as List<FamilyMemory>,
-                                lendingRecords = args[3] as List<LendingRecord>,
-                                invitations = args[4] as List<Invitation>,
-                                pending = args[5] as List<PendingMutationEntity>,
-                                conflicts = args[6] as List<SyncConflictEntity>
-                            )
-                        }
-
                         val computePrefsFlow = localPrefs
                             .map { p ->
                                 WorkspaceComputePrefs(
@@ -291,108 +262,164 @@ class RelateYouViewModel(application: Application) : AndroidViewModel(applicatio
                             }
                             .distinctUntilChanged()
 
-                        combine(coreFlow, secondaryFlow, computePrefsFlow, _treeViewMode) { core, sec, prefs, viewMode ->
-                        val activeTrees = core.trees.sortedWith(compareBy<FamilyTree> { it.archived }.thenBy { it.treeName })
-                        val immediatePrimaryTree = TreeConnectivityHelper.partitionImmediateAndOtherTrees(
-                            trees = activeTrees,
-                            includeArchived = true,
-                            spaceSelfPersonId = space.selfPersonId
-                        ).primaryImmediateTree
-                        val activeTree = activeTrees.firstOrNull { it.id == prefs.activeTreeId }
-                            ?: immediatePrimaryTree
-                            ?: activeTrees.firstOrNull { !it.archived }
-                            ?: activeTrees.firstOrNull()
-
-                        val includeHidden = prefs.includeHiddenForSelf
-                        val accessiblePersons = if (includeHidden) core.persons else core.persons.filter { !it.hiddenFromGuests }
-
-                        val refPerson = accessiblePersons.firstOrNull { it.id == prefs.referencePersonId }
-                            ?: accessiblePersons.firstOrNull { it.id == activeTree?.referencePersonId }
-                            ?: accessiblePersons.firstOrNull { it.id == space.selfPersonId }
-                            ?: accessiblePersons.firstOrNull()
-
-                        val filteredForView = computePersonsInViewMode(
-                            mode = viewMode,
-                            activeTree = activeTree,
-                            referencePerson = refPerson,
-                            persons = accessiblePersons,
-                            relationships = core.relationships
-                        )
-
-                        val activeLanguages = buildList {
-                            add(prefs.primaryLanguage)
-                            add(prefs.secondaryLanguage)
-                            addAll(prefs.comparisonLanguages)
-                        }.distinct()
-
-                        val legacyScopeOwnerId = space.selfPersonId.ifBlank { refPerson?.id }
-
-                        val rawRelationsByPerson = if (refPerson != null) {
-                            RelationshipGraphEngine.findAllRelationshipsBatch(
-                                fromPersonId = refPerson.id,
-                                targetPersonIds = accessiblePersons.map { it.id },
-                                allPersons = accessiblePersons,
-                                allRelationships = core.relationships,
-                                includeHidden = includeHidden
+                        val graphCoreFlow = combine(
+                            repo.observeTrees(space.id, uid),
+                            repo.observePersons(space.id, uid),
+                            repo.observeRelationships(space.id, uid),
+                            repo.observeCallingNames(space.id, uid),
+                            computePrefsFlow
+                        ) { trees, persons, rels, callingNames, prefs ->
+                            GraphInputSlice(trees, persons, rels, callingNames, prefs)
+                        }.distinctUntilChanged().map { input ->
+                            val activeTrees = input.trees.sortedWith(
+                                compareBy<FamilyTree> { it.archived }.thenBy { it.treeName }
                             )
-                        } else emptyMap()
-
-                        val relationsByPerson = rawRelationsByPerson.mapValues { (personId, rels) ->
-                            CallingNameResolver.applyCustomRelationshipTitles(
-                                fromPersonId = refPerson?.id,
-                                targetPersonId = personId,
-                                relations = rels,
-                                customNames = sec.callingNames
-                            )
-                        }
-
-                        val callingNamesByPerson = accessiblePersons.associate { person ->
-                            val rels = relationsByPerson[person.id].orEmpty()
-                            val resolved = CallingNameResolver.resolveAllCallingNamesForPerson(
-                                relations = rels,
-                                personId = person.id,
-                                languages = activeLanguages,
-                                regionCode = prefs.regionCode,
-                                customNames = sec.callingNames,
-                                fromPersonId = refPerson?.id,
-                                legacyPersonScopeOwnerId = legacyScopeOwnerId
-                            )
-                            person.id to resolved
-                        }
-
-                        val displayNamesByPerson = PersonNameDisambiguator.buildDisplayNameMap(
-                            persons = accessiblePersons,
-                            trees = activeTrees,
-                            relationships = core.relationships
-                        )
-
-                        UiState.Success(
-                            WorkspaceData(
-                                userProfile = profile,
-                                space = space,
-                                spaces = sortedSpaces,
-                                isAlternateSpace = SpaceHelper.isAlternateSpace(space),
+                            val immediatePrimaryTree = TreeConnectivityHelper.partitionImmediateAndOtherTrees(
                                 trees = activeTrees,
+                                includeArchived = true,
+                                spaceSelfPersonId = space.selfPersonId
+                            ).primaryImmediateTree
+                            val activeTree = activeTrees.firstOrNull { it.id == input.prefs.activeTreeId }
+                                ?: immediatePrimaryTree
+                                ?: activeTrees.firstOrNull { !it.archived }
+                                ?: activeTrees.firstOrNull()
+
+                            val includeHidden = input.prefs.includeHiddenForSelf
+                            val accessiblePersons = if (includeHidden) {
+                                input.persons
+                            } else {
+                                input.persons.filter { !it.hiddenFromGuests }
+                            }
+
+                            val refPerson = accessiblePersons.firstOrNull { it.id == input.prefs.referencePersonId }
+                                ?: accessiblePersons.firstOrNull { it.id == activeTree?.referencePersonId }
+                                ?: accessiblePersons.firstOrNull { it.id == space.selfPersonId }
+                                ?: accessiblePersons.firstOrNull()
+
+                            val activeLanguages = buildList {
+                                add(input.prefs.primaryLanguage)
+                                add(input.prefs.secondaryLanguage)
+                                addAll(input.prefs.comparisonLanguages)
+                            }.distinct()
+
+                            val legacyScopeOwnerId = space.selfPersonId.ifBlank { refPerson?.id }
+
+                            val rawRelationsByPerson = if (refPerson != null) {
+                                RelationshipGraphEngine.findAllRelationshipsBatch(
+                                    fromPersonId = refPerson.id,
+                                    targetPersonIds = accessiblePersons.map { it.id },
+                                    allPersons = accessiblePersons,
+                                    allRelationships = input.relationships,
+                                    includeHidden = includeHidden
+                                )
+                            } else emptyMap()
+
+                            val relationsByPerson = rawRelationsByPerson.mapValues { (personId, rels) ->
+                                CallingNameResolver.applyCustomRelationshipTitles(
+                                    fromPersonId = refPerson?.id,
+                                    targetPersonId = personId,
+                                    relations = rels,
+                                    customNames = input.callingNames
+                                )
+                            }
+
+                            val callingNamesByPerson = accessiblePersons.associate { person ->
+                                val rels = relationsByPerson[person.id].orEmpty()
+                                val resolved = CallingNameResolver.resolveAllCallingNamesForPerson(
+                                    relations = rels,
+                                    personId = person.id,
+                                    languages = activeLanguages,
+                                    regionCode = input.prefs.regionCode,
+                                    customNames = input.callingNames,
+                                    fromPersonId = refPerson?.id,
+                                    legacyPersonScopeOwnerId = legacyScopeOwnerId
+                                )
+                                person.id to resolved
+                            }
+
+                            val displayNamesByPerson = PersonNameDisambiguator.buildDisplayNameMap(
                                 persons = accessiblePersons,
-                                privateContacts = core.privateContacts,
-                                relationships = core.relationships,
-                                customTemplates = core.customTemplates,
-                                callingNames = sec.callingNames,
+                                trees = activeTrees,
+                                relationships = input.relationships
+                            )
+
+                            PrecomputedGraphSlice(
+                                activeTrees = activeTrees,
+                                activeTree = activeTree,
+                                accessiblePersons = accessiblePersons,
+                                relationships = input.relationships,
+                                callingNames = input.callingNames,
+                                refPerson = refPerson,
+                                relationsByPerson = relationsByPerson,
+                                callingNamesByPerson = callingNamesByPerson,
+                                displayNamesByPerson = displayNamesByPerson
+                            )
+                        }.flowOn(Dispatchers.Default)
+
+                        val secondaryFlow = combine(
+                            repo.observePrivateContacts(space.id, uid),
+                            repo.observeCustomTemplates(space.id, uid),
+                            repo.observeEvents(space.id, uid),
+                            repo.observeMemories(space.id, uid),
+                            repo.observeLendingRecords(space.id, uid),
+                            repo.observeInvitations(uid),
+                            repo.observePendingMutations(),
+                            repo.observeConflicts()
+                        ) { args ->
+                            @Suppress("UNCHECKED_CAST")
+                            SecondarySlice(
+                                privateContacts = args[0] as List<PersonPrivateContact>,
+                                customTemplates = args[1] as List<CustomRelationTemplate>,
+                                events = args[2] as List<FamilyEvent>,
+                                memories = args[3] as List<FamilyMemory>,
+                                lendingRecords = args[4] as List<LendingRecord>,
+                                invitations = args[5] as List<Invitation>,
+                                pending = args[6] as List<PendingMutationEntity>,
+                                conflicts = args[7] as List<SyncConflictEntity>
+                            )
+                        }.distinctUntilChanged().map { sec ->
+                            sec.copy(
                                 events = sec.events.sortedBy { it.eventDate },
                                 memories = PersonMemoriesHelper.sortNewestFirst(sec.memories),
-                                lendingRecords = LendingTrackerHelper.sortByReturnDate(sec.lendingRecords),
-                                invitations = sec.invitations,
-                                activeTree = activeTree,
-                                referencePerson = refPerson,
-                                visiblePersonsInView = filteredForView,
-                                relationsByPersonId = relationsByPerson,
-                                callingNamesByPersonId = callingNamesByPerson,
-                                pendingMutations = sec.pending,
-                                conflicts = sec.conflicts,
-                                isGuestMode = FamilyRepository.isGuestUid(profile.userId),
-                                displayNameByPersonId = displayNamesByPerson
+                                lendingRecords = LendingTrackerHelper.sortByReturnDate(sec.lendingRecords)
                             )
-                        ) as UiState<WorkspaceData>
+                        }.flowOn(Dispatchers.Default)
+
+                        combine(graphCoreFlow, secondaryFlow, _treeViewMode) { graph, sec, viewMode ->
+                            val filteredForView = computePersonsInViewMode(
+                                mode = viewMode,
+                                activeTree = graph.activeTree,
+                                referencePerson = graph.refPerson,
+                                persons = graph.accessiblePersons,
+                                relationships = graph.relationships
+                            )
+                            UiState.Success(
+                                WorkspaceData(
+                                    userProfile = profile,
+                                    space = space,
+                                    spaces = sortedSpaces,
+                                    isAlternateSpace = SpaceHelper.isAlternateSpace(space),
+                                    trees = graph.activeTrees,
+                                    persons = graph.accessiblePersons,
+                                    privateContacts = sec.privateContacts,
+                                    relationships = graph.relationships,
+                                    customTemplates = sec.customTemplates,
+                                    callingNames = graph.callingNames,
+                                    events = sec.events,
+                                    memories = sec.memories,
+                                    lendingRecords = sec.lendingRecords,
+                                    invitations = sec.invitations,
+                                    activeTree = graph.activeTree,
+                                    referencePerson = graph.refPerson,
+                                    visiblePersonsInView = filteredForView,
+                                    relationsByPersonId = graph.relationsByPerson,
+                                    callingNamesByPersonId = graph.callingNamesByPerson,
+                                    pendingMutations = sec.pending,
+                                    conflicts = sec.conflicts,
+                                    isGuestMode = FamilyRepository.isGuestUid(profile.userId),
+                                    displayNameByPersonId = graph.displayNamesByPerson
+                                )
+                            ) as UiState<WorkspaceData>
                         }
                             .flowOn(Dispatchers.Default)
                             .catch { flowErr ->
@@ -404,16 +431,29 @@ class RelateYouViewModel(application: Application) : AndroidViewModel(applicatio
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UiState.Loading)
 
-    private data class CoreSlice(
+    private data class GraphInputSlice(
         val trees: List<FamilyTree>,
         val persons: List<Person>,
-        val privateContacts: List<PersonPrivateContact>,
         val relationships: List<Relationship>,
-        val customTemplates: List<CustomRelationTemplate>,
+        val callingNames: List<CustomCallingName>,
+        val prefs: WorkspaceComputePrefs,
+    )
+
+    private data class PrecomputedGraphSlice(
+        val activeTrees: List<FamilyTree>,
+        val activeTree: FamilyTree?,
+        val accessiblePersons: List<Person>,
+        val relationships: List<Relationship>,
+        val callingNames: List<CustomCallingName>,
+        val refPerson: Person?,
+        val relationsByPerson: Map<String, List<ResolvedRelation>>,
+        val callingNamesByPerson: Map<String, List<Pair<ResolvedRelation, List<ResolvedCallingName>>>>,
+        val displayNamesByPerson: Map<String, String>,
     )
 
     private data class SecondarySlice(
-        val callingNames: List<CustomCallingName>,
+        val privateContacts: List<PersonPrivateContact>,
+        val customTemplates: List<CustomRelationTemplate>,
         val events: List<FamilyEvent>,
         val memories: List<FamilyMemory>,
         val lendingRecords: List<LendingRecord>,

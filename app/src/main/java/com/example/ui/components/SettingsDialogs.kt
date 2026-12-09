@@ -37,8 +37,13 @@ import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Hub
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.SyncProblem
+import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
@@ -58,6 +63,12 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import com.example.core.LocalCryptoHelper
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -308,13 +319,39 @@ fun SyncSettingsDialog(
                     }
                 }
                 if (!lastInviteSecret.isNullOrBlank()) {
-                    Surface(color = MaterialTheme.colorScheme.tertiaryContainer, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
-                        Text(
-                            text = "Latest Invite Code: $lastInviteSecret",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(10.dp)
-                        )
+                    var revealInvite by remember(lastInviteSecret) { mutableStateOf(false) }
+                    Surface(
+                        color = MaterialTheme.colorScheme.tertiaryContainer,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Private Invite Code",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.78f)
+                                )
+                                Text(
+                                    text = if (revealInvite) lastInviteSecret else "••••-••••-••••-••••-${lastInviteSecret.takeLast(4)}",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            IconButton(
+                                onClick = { revealInvite = !revealInvite },
+                                modifier = Modifier.testTag("toggle_reveal_invite_code")
+                            ) {
+                                Icon(
+                                    imageVector = if (revealInvite) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                                    contentDescription = if (revealInvite) "Hide code" else "Reveal code"
+                                )
+                            }
+                        }
                     }
                 }
                 if (invitations.isNotEmpty()) {
@@ -1131,32 +1168,94 @@ fun ComparisonLanguagesDialog(
 @Composable
 fun ExportBackupDialog(
     exportJsonOutput: String,
+    onRegenerateWithPassphrase: (String) -> Unit = {},
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
     val adaptiveMetrics = LocalAdaptiveScreenMetrics.current
+    var passphrase by remember { mutableStateOf("") }
+    val isCurrentlyEncrypted = remember(exportJsonOutput) {
+        LocalCryptoHelper.isEncryptedBackupEnvelope(exportJsonOutput)
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
-        modifier = responsiveDialogModifier(),
-        title = { Text("Relate-Me Backup JSON", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) },
+        modifier = responsiveDialogModifier().imePadding(),
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(
+                    imageVector = Icons.Filled.Lock,
+                    contentDescription = null,
+                    tint = if (isCurrentlyEncrypted) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary
+                )
+                Text(
+                    text = if (isCurrentlyEncrypted) "Encrypted Backup Ready" else "Export Family Backup",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        },
         text = {
-            OutlinedTextField(
-                value = exportJsonOutput,
-                onValueChange = {},
-                readOnly = true,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp, max = adaptiveMetrics.dialogMaxBodyHeight)
-            )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = adaptiveMetrics.dialogMaxBodyHeight)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedTextField(
+                    value = passphrase,
+                    onValueChange = { passphrase = it },
+                    label = { Text("Backup Passphrase (6+ chars, recommended)") },
+                    placeholder = { Text("Protect export with AES-256 encryption") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("backup_export_passphrase_input"),
+                    trailingIcon = {
+                        if (passphrase.trim().length >= 6) {
+                            TextButton(
+                                onClick = { onRegenerateWithPassphrase(passphrase.trim()) },
+                                modifier = Modifier.testTag("encrypt_backup_button")
+                            ) {
+                                Text("Encrypt")
+                            }
+                        }
+                    }
+                )
+                if (isCurrentlyEncrypted) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "AES-256-GCM sealed. Cannot be opened without your passphrase.",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = exportJsonOutput,
+                    onValueChange = {},
+                    readOnly = true,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 110.dp, max = 210.dp)
+                )
+            }
         },
         confirmButton = {
             Button(onClick = {
                 val shareIntent = Intent(Intent.ACTION_SEND).apply {
                     type = "application/json"
-                    putExtra(Intent.EXTRA_SUBJECT, "Relate-Me Family Backup")
+                    putExtra(
+                        Intent.EXTRA_SUBJECT,
+                        if (isCurrentlyEncrypted) "Relate-Me Encrypted Backup" else "Relate-Me Family Backup"
+                    )
                     putExtra(Intent.EXTRA_TEXT, exportJsonOutput)
                 }
-                context.startActivity(Intent.createChooser(shareIntent, "Share Relate-Me JSON Backup"))
-            }) { Text("Share JSON") }
+                context.startActivity(Intent.createChooser(shareIntent, "Share Relate-Me Backup"))
+            }) { Text(if (isCurrentlyEncrypted) "Share Sealed" else "Share JSON") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Close") } }
     )
@@ -1165,17 +1264,19 @@ fun ExportBackupDialog(
 @Composable
 fun ImportBackupDialog(
     importPreview: BackupImportPreview?,
-    onPreviewImportJson: (String) -> Unit,
+    onPreviewImportJson: (String, String) -> Unit,
     onConfirmImport: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val adaptiveMetrics = LocalAdaptiveScreenMetrics.current
     var rawJson by remember { mutableStateOf("") }
+    var passphrase by remember { mutableStateOf("") }
+    val needsPassphrase = remember(rawJson) { LocalCryptoHelper.isEncryptedBackupEnvelope(rawJson) }
     AlertDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
         modifier = responsiveDialogModifier().imePadding(),
-        title = { Text("Import Family Backup JSON", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) },
+        title = { Text("Import Family Backup", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) },
         text = {
             Column(
                 modifier = Modifier
@@ -1187,8 +1288,18 @@ fun ImportBackupDialog(
                     value = rawJson,
                     onValueChange = { rawJson = it },
                     label = { Text("Paste Relate-Me Backup JSON") },
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 110.dp, max = 200.dp)
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 110.dp, max = 180.dp)
                 )
+                if (needsPassphrase) {
+                    OutlinedTextField(
+                        value = passphrase,
+                        onValueChange = { passphrase = it },
+                        label = { Text("Backup Passphrase *") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("backup_import_passphrase_input")
+                    )
+                }
                 if (importPreview != null) {
                     Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = RoundedCornerShape(10.dp)) {
                         Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -1211,8 +1322,11 @@ fun ImportBackupDialog(
         },
         confirmButton = {
             if (importPreview == null) {
-                Button(enabled = rawJson.isNotBlank(), onClick = { onPreviewImportJson(rawJson) }) {
-                    Text("Validate & Check")
+                Button(
+                    enabled = rawJson.isNotBlank() && (!needsPassphrase || passphrase.isNotBlank()),
+                    onClick = { onPreviewImportJson(rawJson, passphrase) }
+                ) {
+                    Text(if (needsPassphrase) "Decrypt & Check" else "Validate & Check")
                 }
             } else {
                 Button(onClick = onConfirmImport) { Text("Import Now") }
@@ -1495,3 +1609,130 @@ fun ConnectionFormTemplateEditorDialog(
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )
 }
+
+@Composable
+fun SetAppPinDialog(
+    isUpdatingExisting: Boolean,
+    onSavePin: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var pin by remember { mutableStateOf("") }
+    var confirmPin by remember { mutableStateOf("") }
+    val digitsOnlyPin = pin.filter { it.isDigit() }.take(8)
+    val digitsOnlyConfirm = confirmPin.filter { it.isDigit() }.take(8)
+    val isValid = digitsOnlyPin.length in 4..8 && digitsOnlyPin == digitsOnlyConfirm
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+        modifier = responsiveDialogModifier().imePadding(),
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(Icons.Filled.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                Text(
+                    text = if (isUpdatingExisting) "Change App PIN" else "Set App Security PIN",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Locks Relate-Me whenever you leave or reopen the app. Verified with salted PBKDF2-HMAC-SHA256.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = digitsOnlyPin,
+                    onValueChange = { pin = it.filter { c -> c.isDigit() }.take(8) },
+                    label = { Text("Enter 4-8 digit PIN *") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("app_pin_input")
+                )
+                OutlinedTextField(
+                    value = digitsOnlyConfirm,
+                    onValueChange = { confirmPin = it.filter { c -> c.isDigit() }.take(8) },
+                    label = { Text("Confirm PIN *") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("app_pin_confirm_input")
+                )
+                if (digitsOnlyConfirm.isNotEmpty() && digitsOnlyPin != digitsOnlyConfirm) {
+                    Text(
+                        text = "PINs do not match yet.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = isValid,
+                onClick = {
+                    onSavePin(digitsOnlyPin)
+                    onDismiss()
+                },
+                modifier = Modifier.testTag("save_app_pin_button")
+            ) { Text("Save PIN") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
+}
+
+@Composable
+fun SecurityOverviewDialog(
+    appLockEnabled: Boolean,
+    screenPrivacyEnabled: Boolean,
+    isGuestMode: Boolean,
+    onDismiss: () -> Unit,
+) {
+    val adaptiveMetrics = LocalAdaptiveScreenMetrics.current
+    val items = listOf(
+        "Hardware Keystore AES-256-GCM" to "Private phone numbers, emails, notes, memories & lending notes are encrypted on-device before SQLite storage.",
+        "Cloud Space Isolation & App Check" to "Every cloud document requires verified parent space membership, owner-only member management, and Firebase App Check verification.",
+        "HTTPS-Only & Signed-Out Wipe" to "Cleartext HTTP traffic is blocked system-wide, Android backups are disabled, and cached cloud records wipe automatically on sign-out.",
+        "App PIN & Screen Shield" to "App PIN Lock: ${if (appLockEnabled) "ON" else "OFF (enable above)"} • Screen Privacy Shield: ${if (screenPrivacyEnabled) "ON" else "OFF"} • Mode: ${if (isGuestMode) "Offline Vault" else "Cloud + Encrypted Cache"}"
+    )
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+        modifier = responsiveDialogModifier(),
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(Icons.Filled.VerifiedUser, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
+                Text("Security Protections", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = adaptiveMetrics.dialogMaxBodyHeight)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                items.forEach { (title, desc) ->
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(title, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                            Text(desc, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Done") }
+        }
+    )
+}
+

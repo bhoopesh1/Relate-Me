@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.core.LocalCryptoHelper
 import com.example.core.UiState
 import com.example.data.local.BackupImportPreview
 import com.example.data.local.BackupManager
@@ -606,6 +607,57 @@ class RelateYouViewModel(application: Application) : AndroidViewModel(applicatio
             prefsRepo.updateDateFormat(format)
             _statusBanner.value = "Date format set to ${format.displayLabel}."
         }
+    }
+
+    fun updateScreenPrivacy(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsRepo.updateScreenPrivacy(enabled)
+            _statusBanner.value = if (enabled) {
+                "Screen Privacy Shield enabled: screenshots & previews blocked."
+            } else {
+                "Screen Privacy Shield disabled."
+            }
+        }
+    }
+
+    fun setAppPin(pin: String) {
+        viewModelScope.launch {
+            runCatching {
+                LocalCryptoHelper.hashPin(pin)
+            }.onSuccess { hash ->
+                prefsRepo.updateAppPinHash(hash)
+                _statusBanner.value = "App PIN Lock enabled."
+            }.onFailure { err ->
+                _statusBanner.value = err.message ?: "PIN must be 4 to 8 digits."
+            }
+        }
+    }
+
+    fun disableAppPin() {
+        viewModelScope.launch {
+            prefsRepo.updateAppPinHash("")
+            _statusBanner.value = "App PIN Lock turned off."
+        }
+    }
+
+    suspend fun clearCloudSessionOnSignOut() {
+        _session.value = null
+        activeUid = ""
+        _selectedPersonId.value = null
+        _comparePersonAId.value = null
+        _comparePersonBId.value = null
+        _proposedChanges.value = null
+        _exportJsonOutput.value = null
+        _importPreview.value = null
+        _lastInviteSecret.value = null
+        repo.clearCloudCacheOnSignOut()
+    }
+
+    suspend fun wipeAllLocalVaultForReset() {
+        clearCloudSessionOnSignOut()
+        repo.wipeAllLocalVaultData()
+        prefsRepo.updateAppPinHash("")
+        prefsRepo.setGuestModeEnabled(false)
     }
 
     fun saveOrUpdateCustomTemplate(
@@ -1611,7 +1663,7 @@ class RelateYouViewModel(application: Application) : AndroidViewModel(applicatio
             repo.createInvitation(session.second, session.first.userId, treeId, role, email)
                 .onSuccess { (_, secret) ->
                     _lastInviteSecret.value = secret
-                    _statusBanner.value = "Invitation created. Share code: $secret"
+                    _statusBanner.value = "Invitation created. View your private code in Settings → Sync & Invitations."
                 }
                 .onFailure { err ->
                     _statusBanner.value = err.message ?: "Unable to create invitation."
@@ -1629,25 +1681,46 @@ class RelateYouViewModel(application: Application) : AndroidViewModel(applicatio
 
     // --- Backup Export / Import & Sample Seed ---
 
-    fun generateBackupJson() {
+    fun generateBackupJson(passphrase: String = "") {
         val data = (workspaceState.value as? UiState.Success)?.data ?: return
-        _exportJsonOutput.value = BackupManager.exportToJson(
-            trees = data.trees,
-            persons = data.persons,
-            relationships = data.relationships,
-            customTemplates = data.customTemplates,
-            callingNames = data.callingNames,
-            events = data.events,
-            memories = data.memories,
-            lendingRecords = data.lendingRecords
-        )
+        val trimmedPass = passphrase.trim()
+        runCatching {
+            if (trimmedPass.isNotEmpty()) {
+                BackupManager.exportEncryptedToJson(
+                    trees = data.trees,
+                    persons = data.persons,
+                    relationships = data.relationships,
+                    customTemplates = data.customTemplates,
+                    callingNames = data.callingNames,
+                    events = data.events,
+                    memories = data.memories,
+                    lendingRecords = data.lendingRecords,
+                    passphrase = trimmedPass
+                )
+            } else {
+                BackupManager.exportToJson(
+                    trees = data.trees,
+                    persons = data.persons,
+                    relationships = data.relationships,
+                    customTemplates = data.customTemplates,
+                    callingNames = data.callingNames,
+                    events = data.events,
+                    memories = data.memories,
+                    lendingRecords = data.lendingRecords
+                )
+            }
+        }.onSuccess { json ->
+            _exportJsonOutput.value = json
+        }.onFailure { err ->
+            _statusBanner.value = err.message ?: "Unable to generate backup."
+        }
     }
 
     fun clearExportJson() { _exportJsonOutput.value = null }
 
-    fun previewImportJson(rawJson: String) {
+    fun previewImportJson(rawJson: String, passphrase: String = "") {
         val data = (workspaceState.value as? UiState.Success)?.data ?: return
-        BackupManager.parseAndPreviewImport(rawJson, data.persons)
+        BackupManager.parseAndPreviewImport(rawJson, data.persons, passphrase)
             .onSuccess { _importPreview.value = it }
             .onFailure { _statusBanner.value = it.message ?: "Invalid backup JSON." }
     }

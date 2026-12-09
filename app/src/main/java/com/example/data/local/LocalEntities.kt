@@ -2,6 +2,8 @@ package com.example.data.local
 
 import androidx.room.Entity
 import androidx.room.PrimaryKey
+import com.example.core.LocalCryptoHelper
+import com.example.core.SecuritySanitizer
 import com.example.domain.model.CustomCallingName
 import com.example.domain.model.CustomRelationTemplate
 import com.example.domain.model.FamilyEvent
@@ -128,8 +130,8 @@ data class CachedPersonEntity(
         fullName = fullName,
         nickname = nickname,
         gender = gender,
-        birthDate = birthDate,
-        deathDate = deathDate,
+        birthDate = LocalCryptoHelper.decrypt(birthDate),
+        deathDate = LocalCryptoHelper.decrypt(deathDate),
         birthOrder = birthOrder,
         birthOrderRank = birthOrderRank,
         living = living,
@@ -140,7 +142,7 @@ data class CachedPersonEntity(
         city = city,
         occupation = occupation,
         languagesSpoken = languagesJoined.split("|").filter { it.isNotBlank() },
-        notes = notes,
+        notes = LocalCryptoHelper.decrypt(notes),
         hiddenFromGuests = hiddenFromGuests,
         version = version,
         updatedBy = updatedBy
@@ -155,8 +157,8 @@ data class CachedPersonEntity(
             fullName = p.fullName,
             nickname = p.nickname,
             gender = p.gender,
-            birthDate = p.birthDate,
-            deathDate = p.deathDate,
+            birthDate = LocalCryptoHelper.encrypt(SecuritySanitizer.sanitizeText(p.birthDate, 32, allowNewlines = false)),
+            deathDate = LocalCryptoHelper.encrypt(SecuritySanitizer.sanitizeText(p.deathDate, 32, allowNewlines = false)),
             birthOrder = p.birthOrder,
             birthOrderRank = p.birthOrderRank,
             living = p.living,
@@ -167,7 +169,7 @@ data class CachedPersonEntity(
             city = p.city,
             occupation = p.occupation,
             languagesJoined = p.languagesSpoken.joinToString("|"),
-            notes = p.notes,
+            notes = LocalCryptoHelper.encrypt(SecuritySanitizer.sanitizeText(p.notes, 2000)),
             hiddenFromGuests = p.hiddenFromGuests,
             version = p.version,
             updatedBy = p.updatedBy
@@ -189,9 +191,9 @@ data class CachedPrivateContactEntity(
         spaceId = spaceId,
         ownerId = ownerId,
         personId = personId,
-        phone = phone,
-        email = email,
-        privateNotes = privateNotes
+        phone = LocalCryptoHelper.decrypt(phone),
+        email = LocalCryptoHelper.decrypt(email),
+        privateNotes = LocalCryptoHelper.decrypt(privateNotes)
     )
 
     companion object {
@@ -199,9 +201,9 @@ data class CachedPrivateContactEntity(
             personId = c.personId,
             spaceId = c.spaceId,
             ownerId = c.ownerId,
-            phone = c.phone,
-            email = c.email,
-            privateNotes = c.privateNotes
+            phone = LocalCryptoHelper.encrypt(SecuritySanitizer.sanitizeText(c.phone, 40, allowNewlines = false)),
+            email = LocalCryptoHelper.encrypt(SecuritySanitizer.sanitizeText(c.email, 160, allowNewlines = false)),
+            privateNotes = LocalCryptoHelper.encrypt(SecuritySanitizer.sanitizeText(c.privateNotes, 2000))
         )
     }
 }
@@ -440,11 +442,11 @@ data class CachedMemoryEntity(
         ownerId = ownerId,
         memberUids = memberUidsJoined.split("|").filter { it.isNotBlank() },
         title = title,
-        description = description,
+        description = LocalCryptoHelper.decrypt(description),
         memoryType = memoryType,
         eventDate = eventDate,
-        mediaUri = mediaUri,
-        voiceNoteUri = voiceNoteUri,
+        mediaUri = LocalCryptoHelper.decrypt(mediaUri),
+        voiceNoteUri = LocalCryptoHelper.decrypt(voiceNoteUri),
         linkedPersonIds = linkedPersonIdsJoined.split("|").filter { it.isNotBlank() },
         createdAtMillis = createdAtMillis
     )
@@ -456,11 +458,11 @@ data class CachedMemoryEntity(
             ownerId = m.ownerId,
             memberUidsJoined = m.memberUids.joinToString("|"),
             title = m.title,
-            description = m.description,
+            description = LocalCryptoHelper.encrypt(SecuritySanitizer.sanitizeText(m.description, 4000)),
             memoryType = m.memoryType,
             eventDate = m.eventDate,
-            mediaUri = m.mediaUri,
-            voiceNoteUri = m.voiceNoteUri,
+            mediaUri = LocalCryptoHelper.encrypt(SecuritySanitizer.sanitizeMediaUri(m.mediaUri)),
+            voiceNoteUri = LocalCryptoHelper.encrypt(SecuritySanitizer.sanitizeText(m.voiceNoteUri, 1000, allowNewlines = false)),
             linkedPersonIdsJoined = m.linkedPersonIds.joinToString("|"),
             createdAtMillis = m.effectiveSortMillis
         )
@@ -493,7 +495,7 @@ data class CachedLendingRecordEntity(
         personNameSnapshot = personNameSnapshot,
         direction = direction,
         itemName = itemName,
-        notes = notes,
+        notes = LocalCryptoHelper.decrypt(notes),
         givenOrTakenDate = givenOrTakenDate,
         returnDate = returnDate,
         returned = returned,
@@ -511,7 +513,7 @@ data class CachedLendingRecordEntity(
             personNameSnapshot = r.personNameSnapshot,
             direction = r.direction,
             itemName = r.itemName,
-            notes = r.notes,
+            notes = LocalCryptoHelper.encrypt(SecuritySanitizer.sanitizeText(r.notes, 1000)),
             givenOrTakenDate = r.givenOrTakenDate,
             returnDate = r.returnDate,
             returned = r.returned,

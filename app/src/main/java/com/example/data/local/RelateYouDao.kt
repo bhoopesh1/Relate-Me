@@ -169,4 +169,70 @@ interface RelateYouDao {
 
     @Query("DELETE FROM sync_conflicts WHERE id = :id")
     suspend fun deleteConflict(id: String)
+
+    @Query("DELETE FROM cached_spaces WHERE ownerId != :guestUid AND id != :guestSpaceId AND id NOT LIKE :guestAltPrefix")
+    suspend fun deleteCloudSpaces(guestUid: String, guestSpaceId: String, guestAltPrefix: String)
+
+    @Query("DELETE FROM cached_trees WHERE ownerId != :guestUid AND spaceId != :guestSpaceId AND spaceId NOT LIKE :guestAltPrefix")
+    suspend fun deleteCloudTrees(guestUid: String, guestSpaceId: String, guestAltPrefix: String)
+
+    @Query("DELETE FROM cached_persons WHERE ownerId != :guestUid AND spaceId != :guestSpaceId AND spaceId NOT LIKE :guestAltPrefix")
+    suspend fun deleteCloudPersons(guestUid: String, guestSpaceId: String, guestAltPrefix: String)
+
+    @Query("DELETE FROM cached_private_contacts WHERE ownerId != :guestUid AND spaceId != :guestSpaceId AND spaceId NOT LIKE :guestAltPrefix")
+    suspend fun deleteCloudPrivateContacts(guestUid: String, guestSpaceId: String, guestAltPrefix: String)
+
+    @Query("DELETE FROM cached_relationships WHERE ownerId != :guestUid AND spaceId != :guestSpaceId AND spaceId NOT LIKE :guestAltPrefix")
+    suspend fun deleteCloudRelationships(guestUid: String, guestSpaceId: String, guestAltPrefix: String)
+
+    @Query("DELETE FROM cached_custom_templates WHERE ownerId != :guestUid AND spaceId != :guestSpaceId AND spaceId NOT LIKE :guestAltPrefix")
+    suspend fun deleteCloudCustomTemplates(guestUid: String, guestSpaceId: String, guestAltPrefix: String)
+
+    @Query("DELETE FROM cached_calling_names WHERE ownerId != :guestUid AND spaceId != :guestSpaceId AND spaceId NOT LIKE :guestAltPrefix")
+    suspend fun deleteCloudCallingNames(guestUid: String, guestSpaceId: String, guestAltPrefix: String)
+
+    @Query("DELETE FROM cached_events WHERE ownerId != :guestUid AND spaceId != :guestSpaceId AND spaceId NOT LIKE :guestAltPrefix")
+    suspend fun deleteCloudEvents(guestUid: String, guestSpaceId: String, guestAltPrefix: String)
+
+    @Query("DELETE FROM cached_memories WHERE ownerId != :guestUid AND spaceId != :guestSpaceId AND spaceId NOT LIKE :guestAltPrefix")
+    suspend fun deleteCloudMemories(guestUid: String, guestSpaceId: String, guestAltPrefix: String)
+
+    @Query("DELETE FROM cached_lending_records WHERE ownerId != :guestUid AND spaceId != :guestSpaceId AND spaceId NOT LIKE :guestAltPrefix")
+    suspend fun deleteCloudLendingRecords(guestUid: String, guestSpaceId: String, guestAltPrefix: String)
+
+    @Query("DELETE FROM pending_mutations")
+    suspend fun clearAllPendingMutations()
+
+    @Query("DELETE FROM sync_conflicts")
+    suspend fun clearAllSyncConflicts()
+
+    @Query("DELETE FROM cached_private_contacts")
+    suspend fun wipeAllPrivateContacts()
+
+    @Query("DELETE FROM cached_memories")
+    suspend fun wipeAllMemories()
+
+    @Query("DELETE FROM cached_events")
+    suspend fun wipeAllEvents()
+
+    @Query("DELETE FROM cached_calling_names")
+    suspend fun wipeAllCallingNames()
+
+    @Query("DELETE FROM cached_custom_templates")
+    suspend fun wipeAllCustomTemplates()
+
+    @Query("DELETE FROM cached_lending_records")
+    suspend fun wipeAllLendingRecords()
+
+    @Query("DELETE FROM cached_relationships")
+    suspend fun wipeAllRelationships()
+
+    @Query("DELETE FROM cached_persons")
+    suspend fun wipeAllPersons()
+
+    @Query("DELETE FROM cached_trees")
+    suspend fun wipeAllTrees()
+
+    @Query("DELETE FROM cached_spaces")
+    suspend fun wipeAllSpaces()
 }

@@ -3,6 +3,7 @@ package com.example.ui.screens
 import android.Manifest
 import android.content.Intent
 import android.os.Build
+import com.example.core.SecuritySanitizer
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -553,9 +554,10 @@ fun EventsAndMemoriesScreen(
                                     modifier = Modifier.padding(16.dp),
                                     verticalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    if (mem.mediaUri.isNotBlank()) {
+                                    val safeMediaUri = SecuritySanitizer.sanitizeMediaUri(mem.mediaUri)
+                                    if (safeMediaUri.isNotBlank()) {
                                         AsyncImage(
-                                            model = mem.mediaUri,
+                                            model = safeMediaUri,
                                             contentDescription = mem.title,
                                             contentScale = ContentScale.Crop,
                                             modifier = Modifier

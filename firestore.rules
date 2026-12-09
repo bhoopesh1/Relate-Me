@@ -26,13 +26,41 @@ service cloud.firestore {
     }
 
     function isSpaceMember(data) {
-      return request.auth.uid in data.memberUids;
+      return data.memberUids is list && request.auth.uid in data.memberUids;
+    }
+
+    function isParentSpaceMember(spaceId) {
+      return exists(/databases/$(database)/documents/spaces/$(spaceId)) &&
+             get(/databases/$(database)/documents/spaces/$(spaceId)).data.memberUids is list &&
+             request.auth.uid in get(/databases/$(database)/documents/spaces/$(spaceId)).data.memberUids;
+    }
+
+    function isParentSpaceOwner(spaceId) {
+      return exists(/databases/$(database)/documents/spaces/$(spaceId)) &&
+             get(/databases/$(database)/documents/spaces/$(spaceId)).data.ownerId == request.auth.uid;
+    }
+
+    function canManageSubdocMemberUids() {
+      return incoming().memberUids == existing().memberUids ||
+             (existing().ownerId == request.auth.uid && existing().ownerId in incoming().memberUids);
     }
 
     function isValidStringList(listVal, maxItems, maxLen) {
       return listVal is list &&
              listVal.size() <= maxItems &&
              (listVal.size() == 0 || (listVal[0] is string && listVal[0].size() <= maxLen));
+    }
+
+    function isSafeMediaUri(uri) {
+      return uri is string &&
+             uri.size() <= 1000 &&
+             (uri == '' || uri.matches('^content://.*') || uri.matches('^https://.*'));
+    }
+
+    function isSafeVoiceOrTagValue(val) {
+      return val is string &&
+             val.size() <= 1000 &&
+             !val.matches('^([jJ][aA][vV][aA][sS][cC][rR][iI][pP][tT]|[fF][iI][lL][eE]|[iI][nN][tT][eE][nN][tT]|[dD][aA][tT][aA]|[hH][tT][tT][pP]):.*');
     }
 
     function hasValidTimestamps(data) {
@@ -70,6 +98,7 @@ service cloud.firestore {
       return data.spaceId is string && data.spaceId == spaceId &&
              data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
              data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 25 &&
+             data.ownerId in data.memberUids &&
              data.treeName is string && data.treeName.size() >= 1 && data.treeName.size() <= 120 &&
              (!('description' in data) || (data.description is string && data.description.size() <= 500)) &&
              (!('branchCategory' in data) || (data.branchCategory is string && data.branchCategory.size() <= 64)) &&
@@ -79,7 +108,7 @@ service cloud.firestore {
              data.archived is bool &&
              data.approvalRequired is bool &&
              data.version is int && data.version >= 1 &&
-             data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128 &&
+             data.updatedBy is string && data.updatedBy == request.auth.uid &&
              hasValidTimestamps(data);
     }
 
@@ -87,6 +116,7 @@ service cloud.firestore {
       return data.spaceId is string && data.spaceId == spaceId &&
              data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
              data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 25 &&
+             data.ownerId in data.memberUids &&
              data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 140 &&
              (!('nickname' in data) || (data.nickname is string && data.nickname.size() <= 100)) &&
              data.gender in ['MALE', 'FEMALE', 'NON_BINARY', 'OTHER', 'UNKNOWN'] &&
@@ -95,7 +125,7 @@ service cloud.firestore {
              data.birthOrder in ['ELDER', 'YOUNGER', 'UNKNOWN'] &&
              (!('birthOrderRank' in data) || (data.birthOrderRank is int && data.birthOrderRank >= 0 && data.birthOrderRank <= 100)) &&
              data.living is bool &&
-             (!('photoUri' in data) || (data.photoUri is string && data.photoUri.size() <= 1000)) &&
+             (!('photoUri' in data) || isSafeMediaUri(data.photoUri)) &&
              (!('country' in data) || (data.country is string && data.country.size() <= 100)) &&
              (!('state' in data) || (data.state is string && data.state.size() <= 100)) &&
              (!('district' in data) || (data.district is string && data.district.size() <= 100)) &&
@@ -105,7 +135,7 @@ service cloud.firestore {
              (!('notes' in data) || (data.notes is string && data.notes.size() <= 2000)) &&
              data.hiddenFromGuests is bool &&
              data.version is int && data.version >= 1 &&
-             data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128 &&
+             data.updatedBy is string && data.updatedBy == request.auth.uid &&
              hasValidTimestamps(data);
     }
 
@@ -123,6 +153,7 @@ service cloud.firestore {
       return data.spaceId is string && data.spaceId == spaceId &&
              data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
              data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 25 &&
+             data.ownerId in data.memberUids &&
              data.personAId is string && data.personAId.size() >= 1 && data.personAId.size() <= 128 &&
              data.personBId is string && data.personBId.size() >= 1 && data.personBId.size() <= 128 &&
              data.personAId != data.personBId &&
@@ -140,7 +171,7 @@ service cloud.firestore {
              (!('customTemplateId' in data) || (data.customTemplateId is string && data.customTemplateId.size() <= 128)) &&
              (!('notes' in data) || (data.notes is string && data.notes.size() <= 1000)) &&
              data.version is int && data.version >= 1 &&
-             data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128 &&
+             data.updatedBy is string && data.updatedBy == request.auth.uid &&
              hasValidTimestamps(data);
     }
 
@@ -148,6 +179,7 @@ service cloud.firestore {
       return data.spaceId is string && data.spaceId == spaceId &&
              data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
              data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 25 &&
+             data.ownerId in data.memberUids &&
              data.templateName is string && data.templateName.size() >= 1 && data.templateName.size() <= 100 &&
              data.forwardLabel is string && data.forwardLabel.size() >= 1 && data.forwardLabel.size() <= 100 &&
              data.inverseLabel is string && data.inverseLabel.size() >= 1 && data.inverseLabel.size() <= 100 &&
@@ -162,6 +194,7 @@ service cloud.firestore {
       return data.spaceId is string && data.spaceId == spaceId &&
              data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
              data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 25 &&
+             data.ownerId in data.memberUids &&
              data.targetType in ['PERSON', 'KINSHIP_KEY', 'RELATIONSHIP'] &&
              data.targetId is string && data.targetId.size() >= 1 && data.targetId.size() <= 160 &&
              data.languageCode is string && data.languageCode.size() >= 2 && data.languageCode.size() <= 16 &&
@@ -177,6 +210,7 @@ service cloud.firestore {
       return data.spaceId is string && data.spaceId == spaceId &&
              data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
              data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 25 &&
+             data.ownerId in data.memberUids &&
              (!('personId' in data) || (data.personId is string && data.personId.size() <= 128)) &&
              data.title is string && data.title.size() >= 1 && data.title.size() <= 140 &&
              data.eventType in ['BIRTHDAY', 'WEDDING_ANNIVERSARY', 'DEATH_ANNIVERSARY', 'FAMILY_FUNCTION', 'CUSTOM'] &&
@@ -191,12 +225,13 @@ service cloud.firestore {
       return data.spaceId is string && data.spaceId == spaceId &&
              data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
              data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 25 &&
+             data.ownerId in data.memberUids &&
              data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
              (!('description' in data) || (data.description is string && data.description.size() <= 4000)) &&
              data.memoryType in ['PHOTO', 'STORY', 'TRADITION', 'EVENT', 'VOICE_NOTE'] &&
              (!('eventDate' in data) || (data.eventDate is string && data.eventDate.size() <= 32)) &&
-             (!('mediaUri' in data) || (data.mediaUri is string && data.mediaUri.size() <= 1000)) &&
-             (!('voiceNoteUri' in data) || (data.voiceNoteUri is string && data.voiceNoteUri.size() <= 1000)) &&
+             (!('mediaUri' in data) || isSafeMediaUri(data.mediaUri)) &&
+             (!('voiceNoteUri' in data) || isSafeVoiceOrTagValue(data.voiceNoteUri)) &&
              isValidStringList(data.linkedPersonIds, 50, 128) &&
              hasValidTimestamps(data);
     }
@@ -205,6 +240,7 @@ service cloud.firestore {
       return data.spaceId is string && data.spaceId == spaceId &&
              data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
              data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 25 &&
+             data.ownerId in data.memberUids &&
              (!('personId' in data) || (data.personId is string && data.personId.size() <= 128)) &&
              (!('personNameSnapshot' in data) || (data.personNameSnapshot is string && data.personNameSnapshot.size() <= 140)) &&
              data.direction in ['LENT', 'BORROWED'] &&
@@ -214,26 +250,27 @@ service cloud.firestore {
              (!('returnDate' in data) || (data.returnDate is string && data.returnDate.size() <= 32)) &&
              data.returned is bool &&
              data.version is int && data.version >= 1 &&
-             data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128 &&
+             data.updatedBy is string && data.updatedBy == request.auth.uid &&
              hasValidTimestamps(data);
     }
 
     function isValidInvitation(data) {
-      return data.spaceId is string && data.spaceId.size() >= 1 && data.spaceId.size() <= 128 &&
-             data.treeId is string && data.treeId.size() >= 1 && data.treeId.size() <= 128 &&
+      return data.spaceId is string && isValidId(data.spaceId) &&
+             data.treeId is string && isValidId(data.treeId) &&
              data.ownerId is string && data.ownerId == request.auth.uid &&
              data.role in ['ADMIN', 'EDITOR', 'CONTRIBUTOR', 'VIEWER'] &&
              data.tokenHash is string && data.tokenHash.size() >= 16 && data.tokenHash.size() <= 128 &&
              (!('targetEmail' in data) || (data.targetEmail is string && data.targetEmail.size() <= 160)) &&
              data.status in ['PENDING', 'ACCEPTED', 'REVOKED', 'EXPIRED'] &&
-             data.expiresAtMillis is int &&
+             data.expiresAtMillis is int && data.expiresAtMillis > 0 &&
              hasValidTimestamps(data);
     }
 
     // --- Collection Rules ---
 
     match /users/{userId} {
-      allow get, list: if isSignedIn() && request.auth.uid == userId;
+      allow list: if isSignedIn() && request.auth.uid == userId;
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
       allow create: if isSignedIn() && isValidId(userId) && request.auth.uid == userId &&
                        incoming().keys().hasAll(['userId', 'displayName', 'primaryLanguage', 'secondaryLanguage', 'themeMode', 'rtlPreviewEnabled', 'createdAt', 'updatedAt']) &&
                        incoming().keys().hasOnly(['userId', 'displayName', 'primaryLanguage', 'secondaryLanguage', 'comparisonLanguages', 'countryCode', 'regionCode', 'themeMode', 'rtlPreviewEnabled', 'defaultSpaceId', 'createdAt', 'updatedAt']) &&
@@ -264,53 +301,59 @@ service cloud.firestore {
 
       match /trees/{treeId} {
         allow list: if isSignedIn() && isSpaceMember(resource.data);
-        allow get: if isSignedIn() && isValidId(treeId) && isSpaceMember(existing());
-        allow create: if isSignedIn() && isValidId(treeId) &&
+        allow get: if isSignedIn() && isValidId(spaceId) && isValidId(treeId) && isSpaceMember(existing());
+        allow create: if isSignedIn() && isValidId(spaceId) && isValidId(treeId) &&
                          incoming().ownerId == request.auth.uid &&
                          request.auth.uid in incoming().memberUids &&
                          incoming().keys().hasAll(['spaceId', 'ownerId', 'memberUids', 'treeName', 'archived', 'approvalRequired', 'version', 'updatedBy', 'createdAt', 'updatedAt']) &&
                          incoming().keys().hasOnly(['spaceId', 'ownerId', 'memberUids', 'treeName', 'description', 'branchCategory', 'referencePersonId', 'rootPersonIds', 'personIds', 'archived', 'approvalRequired', 'version', 'updatedBy', 'createdAt', 'updatedAt']) &&
                          isValidFamilyTree(incoming(), spaceId) &&
-                         exists(/databases/$(database)/documents/spaces/$(spaceId));
-        allow update: if isSignedIn() && isValidId(treeId) &&
+                         isParentSpaceMember(spaceId);
+        allow update: if isSignedIn() && isValidId(spaceId) && isValidId(treeId) &&
                          isSpaceMember(existing()) &&
+                         isParentSpaceMember(spaceId) &&
                          incoming().spaceId == existing().spaceId &&
                          incoming().ownerId == existing().ownerId &&
                          incoming().createdAt == existing().createdAt &&
+                         incoming().version >= existing().version &&
+                         canManageSubdocMemberUids() &&
                          isValidFamilyTree(incoming(), spaceId) &&
                          incoming().diff(existing()).affectedKeys().hasOnly(['treeName', 'description', 'branchCategory', 'referencePersonId', 'rootPersonIds', 'personIds', 'archived', 'approvalRequired', 'memberUids', 'version', 'updatedBy', 'updatedAt']);
-        allow delete: if isSignedIn() && isValidId(treeId) && existing().ownerId == request.auth.uid;
+        allow delete: if isSignedIn() && isValidId(spaceId) && isValidId(treeId) && existing().ownerId == request.auth.uid;
       }
 
       match /persons/{personId} {
         allow list: if isSignedIn() && isSpaceMember(resource.data);
-        allow get: if isSignedIn() && isValidId(personId) && isSpaceMember(existing());
-        allow create: if isSignedIn() && isValidId(personId) &&
+        allow get: if isSignedIn() && isValidId(spaceId) && isValidId(personId) && isSpaceMember(existing());
+        allow create: if isSignedIn() && isValidId(spaceId) && isValidId(personId) &&
                          incoming().ownerId == request.auth.uid &&
                          request.auth.uid in incoming().memberUids &&
                          incoming().keys().hasAll(['spaceId', 'ownerId', 'memberUids', 'fullName', 'gender', 'birthOrder', 'living', 'hiddenFromGuests', 'version', 'updatedBy', 'createdAt', 'updatedAt']) &&
                          incoming().keys().hasOnly(['spaceId', 'ownerId', 'memberUids', 'fullName', 'nickname', 'gender', 'birthDate', 'deathDate', 'birthOrder', 'birthOrderRank', 'living', 'photoUri', 'country', 'state', 'district', 'city', 'occupation', 'languagesSpoken', 'notes', 'hiddenFromGuests', 'version', 'updatedBy', 'createdAt', 'updatedAt']) &&
                          isValidPerson(incoming(), spaceId) &&
-                         exists(/databases/$(database)/documents/spaces/$(spaceId));
-        allow update: if isSignedIn() && isValidId(personId) &&
+                         isParentSpaceMember(spaceId);
+        allow update: if isSignedIn() && isValidId(spaceId) && isValidId(personId) &&
                          isSpaceMember(existing()) &&
+                         isParentSpaceMember(spaceId) &&
                          incoming().spaceId == existing().spaceId &&
                          incoming().ownerId == existing().ownerId &&
                          incoming().createdAt == existing().createdAt &&
+                         incoming().version >= existing().version &&
+                         canManageSubdocMemberUids() &&
                          isValidPerson(incoming(), spaceId) &&
                          incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'nickname', 'gender', 'birthDate', 'deathDate', 'birthOrder', 'birthOrderRank', 'living', 'photoUri', 'country', 'state', 'district', 'city', 'occupation', 'languagesSpoken', 'notes', 'hiddenFromGuests', 'memberUids', 'version', 'updatedBy', 'updatedAt']);
-        allow delete: if isSignedIn() && isValidId(personId) && existing().ownerId == request.auth.uid;
+        allow delete: if isSignedIn() && isValidId(spaceId) && isValidId(personId) && existing().ownerId == request.auth.uid;
       }
 
       match /privateContacts/{personId} {
         allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
-        allow get: if isSignedIn() && isValidId(personId) && existing().ownerId == request.auth.uid;
-        allow create: if isSignedIn() && isValidId(personId) &&
+        allow get: if isSignedIn() && isValidId(spaceId) && isValidId(personId) && existing().ownerId == request.auth.uid;
+        allow create: if isSignedIn() && isValidId(spaceId) && isValidId(personId) &&
                          incoming().keys().hasAll(['spaceId', 'ownerId', 'personId', 'createdAt', 'updatedAt']) &&
                          incoming().keys().hasOnly(['spaceId', 'ownerId', 'personId', 'phone', 'email', 'privateNotes', 'createdAt', 'updatedAt']) &&
                          isValidPrivateContact(incoming(), spaceId, personId) &&
-                         exists(/databases/$(database)/documents/spaces/$(spaceId));
-        allow update: if isSignedIn() && isValidId(personId) &&
+                         isParentSpaceMember(spaceId);
+        allow update: if isSignedIn() && isValidId(spaceId) && isValidId(personId) &&
                          existing().ownerId == request.auth.uid &&
                          incoming().spaceId == existing().spaceId &&
                          incoming().ownerId == existing().ownerId &&
@@ -318,127 +361,141 @@ service cloud.firestore {
                          incoming().createdAt == existing().createdAt &&
                          isValidPrivateContact(incoming(), spaceId, personId) &&
                          incoming().diff(existing()).affectedKeys().hasOnly(['phone', 'email', 'privateNotes', 'updatedAt']);
-        allow delete: if isSignedIn() && isValidId(personId) && existing().ownerId == request.auth.uid;
+        allow delete: if isSignedIn() && isValidId(spaceId) && isValidId(personId) && existing().ownerId == request.auth.uid;
       }
 
       match /relationships/{relationshipId} {
         allow list: if isSignedIn() && isSpaceMember(resource.data);
-        allow get: if isSignedIn() && isValidId(relationshipId) && isSpaceMember(existing());
-        allow create: if isSignedIn() && isValidId(relationshipId) &&
+        allow get: if isSignedIn() && isValidId(spaceId) && isValidId(relationshipId) && isSpaceMember(existing());
+        allow create: if isSignedIn() && isValidId(spaceId) && isValidId(relationshipId) &&
                          incoming().ownerId == request.auth.uid &&
                          request.auth.uid in incoming().memberUids &&
                          incoming().keys().hasAll(['spaceId', 'ownerId', 'memberUids', 'personAId', 'personBId', 'relationshipType', 'biologicalStatus', 'partnershipStatus', 'symmetric', 'version', 'updatedBy', 'createdAt', 'updatedAt']) &&
                          incoming().keys().hasOnly(['spaceId', 'ownerId', 'memberUids', 'personAId', 'personBId', 'relationshipType', 'biologicalStatus', 'partnershipStatus', 'startDate', 'endDate', 'customForwardLabel', 'customInverseLabel', 'symmetric', 'customCategory', 'customColorToken', 'customLineStyle', 'customTemplateId', 'notes', 'version', 'updatedBy', 'createdAt', 'updatedAt']) &&
                          isValidRelationship(incoming(), spaceId) &&
-                         exists(/databases/$(database)/documents/spaces/$(spaceId));
-        allow update: if isSignedIn() && isValidId(relationshipId) &&
+                         isParentSpaceMember(spaceId);
+        allow update: if isSignedIn() && isValidId(spaceId) && isValidId(relationshipId) &&
                          isSpaceMember(existing()) &&
+                         isParentSpaceMember(spaceId) &&
                          incoming().spaceId == existing().spaceId &&
                          incoming().ownerId == existing().ownerId &&
                          incoming().createdAt == existing().createdAt &&
+                         incoming().version >= existing().version &&
+                         canManageSubdocMemberUids() &&
                          isValidRelationship(incoming(), spaceId) &&
                          incoming().diff(existing()).affectedKeys().hasOnly(['personAId', 'personBId', 'relationshipType', 'biologicalStatus', 'partnershipStatus', 'startDate', 'endDate', 'customForwardLabel', 'customInverseLabel', 'symmetric', 'customCategory', 'customColorToken', 'customLineStyle', 'customTemplateId', 'notes', 'memberUids', 'version', 'updatedBy', 'updatedAt']);
-        allow delete: if isSignedIn() && isValidId(relationshipId) && existing().ownerId == request.auth.uid;
+        allow delete: if isSignedIn() && isValidId(spaceId) && isValidId(relationshipId) && existing().ownerId == request.auth.uid;
       }
 
       match /customTemplates/{templateId} {
         allow list: if isSignedIn() && isSpaceMember(resource.data);
-        allow get: if isSignedIn() && isValidId(templateId) && isSpaceMember(existing());
-        allow create: if isSignedIn() && isValidId(templateId) &&
+        allow get: if isSignedIn() && isValidId(spaceId) && isValidId(templateId) && isSpaceMember(existing());
+        allow create: if isSignedIn() && isValidId(spaceId) && isValidId(templateId) &&
                          incoming().ownerId == request.auth.uid &&
                          request.auth.uid in incoming().memberUids &&
                          incoming().keys().hasAll(['spaceId', 'ownerId', 'memberUids', 'templateName', 'forwardLabel', 'inverseLabel', 'symmetric', 'categoryTag', 'colorToken', 'lineStyle', 'createdAt', 'updatedAt']) &&
                          incoming().keys().hasOnly(['spaceId', 'ownerId', 'memberUids', 'templateName', 'forwardLabel', 'inverseLabel', 'symmetric', 'categoryTag', 'colorToken', 'lineStyle', 'createdAt', 'updatedAt']) &&
                          isValidCustomTemplate(incoming(), spaceId) &&
-                         exists(/databases/$(database)/documents/spaces/$(spaceId));
-        allow update: if isSignedIn() && isValidId(templateId) &&
+                         isParentSpaceMember(spaceId);
+        allow update: if isSignedIn() && isValidId(spaceId) && isValidId(templateId) &&
                          isSpaceMember(existing()) &&
+                         isParentSpaceMember(spaceId) &&
                          incoming().spaceId == existing().spaceId &&
                          incoming().ownerId == existing().ownerId &&
                          incoming().createdAt == existing().createdAt &&
+                         canManageSubdocMemberUids() &&
                          isValidCustomTemplate(incoming(), spaceId) &&
                          incoming().diff(existing()).affectedKeys().hasOnly(['templateName', 'forwardLabel', 'inverseLabel', 'symmetric', 'categoryTag', 'colorToken', 'lineStyle', 'memberUids', 'updatedAt']);
-        allow delete: if isSignedIn() && isValidId(templateId) && existing().ownerId == request.auth.uid;
+        allow delete: if isSignedIn() && isValidId(spaceId) && isValidId(templateId) && existing().ownerId == request.auth.uid;
       }
 
       match /callingNames/{callingNameId} {
         allow list: if isSignedIn() && isSpaceMember(resource.data);
-        allow get: if isSignedIn() && isValidId(callingNameId) && isSpaceMember(existing());
-        allow create: if isSignedIn() && isValidId(callingNameId) &&
+        allow get: if isSignedIn() && isValidId(spaceId) && isValidId(callingNameId) && isSpaceMember(existing());
+        allow create: if isSignedIn() && isValidId(spaceId) && isValidId(callingNameId) &&
                          incoming().ownerId == request.auth.uid &&
                          request.auth.uid in incoming().memberUids &&
                          incoming().keys().hasAll(['spaceId', 'ownerId', 'memberUids', 'targetType', 'targetId', 'languageCode', 'callingName', 'preferred', 'createdAt', 'updatedAt']) &&
                          incoming().keys().hasOnly(['spaceId', 'ownerId', 'memberUids', 'targetType', 'targetId', 'languageCode', 'callingName', 'transliteration', 'pronunciation', 'familyTradition', 'preferred', 'createdAt', 'updatedAt']) &&
                          isValidCallingName(incoming(), spaceId) &&
-                         exists(/databases/$(database)/documents/spaces/$(spaceId));
-        allow update: if isSignedIn() && isValidId(callingNameId) &&
+                         isParentSpaceMember(spaceId);
+        allow update: if isSignedIn() && isValidId(spaceId) && isValidId(callingNameId) &&
                          isSpaceMember(existing()) &&
+                         isParentSpaceMember(spaceId) &&
                          incoming().spaceId == existing().spaceId &&
                          incoming().ownerId == existing().ownerId &&
                          incoming().createdAt == existing().createdAt &&
+                         canManageSubdocMemberUids() &&
                          isValidCallingName(incoming(), spaceId) &&
                          incoming().diff(existing()).affectedKeys().hasOnly(['targetType', 'targetId', 'languageCode', 'callingName', 'transliteration', 'pronunciation', 'familyTradition', 'preferred', 'memberUids', 'updatedAt']);
-        allow delete: if isSignedIn() && isValidId(callingNameId) && existing().ownerId == request.auth.uid;
+        allow delete: if isSignedIn() && isValidId(spaceId) && isValidId(callingNameId) && existing().ownerId == request.auth.uid;
       }
 
       match /events/{eventId} {
         allow list: if isSignedIn() && isSpaceMember(resource.data);
-        allow get: if isSignedIn() && isValidId(eventId) && isSpaceMember(existing());
-        allow create: if isSignedIn() && isValidId(eventId) &&
+        allow get: if isSignedIn() && isValidId(spaceId) && isValidId(eventId) && isSpaceMember(existing());
+        allow create: if isSignedIn() && isValidId(spaceId) && isValidId(eventId) &&
                          incoming().ownerId == request.auth.uid &&
                          request.auth.uid in incoming().memberUids &&
                          incoming().keys().hasAll(['spaceId', 'ownerId', 'memberUids', 'title', 'eventType', 'eventDate', 'timezoneId', 'reminderEnabled', 'createdAt', 'updatedAt']) &&
                          incoming().keys().hasOnly(['spaceId', 'ownerId', 'memberUids', 'personId', 'title', 'eventType', 'eventDate', 'timezoneId', 'description', 'reminderEnabled', 'createdAt', 'updatedAt']) &&
                          isValidFamilyEvent(incoming(), spaceId) &&
-                         exists(/databases/$(database)/documents/spaces/$(spaceId));
-        allow update: if isSignedIn() && isValidId(eventId) &&
+                         isParentSpaceMember(spaceId);
+        allow update: if isSignedIn() && isValidId(spaceId) && isValidId(eventId) &&
                          isSpaceMember(existing()) &&
+                         isParentSpaceMember(spaceId) &&
                          incoming().spaceId == existing().spaceId &&
                          incoming().ownerId == existing().ownerId &&
                          incoming().createdAt == existing().createdAt &&
+                         canManageSubdocMemberUids() &&
                          isValidFamilyEvent(incoming(), spaceId) &&
                          incoming().diff(existing()).affectedKeys().hasOnly(['personId', 'title', 'eventType', 'eventDate', 'timezoneId', 'description', 'reminderEnabled', 'memberUids', 'updatedAt']);
-        allow delete: if isSignedIn() && isValidId(eventId) && existing().ownerId == request.auth.uid;
+        allow delete: if isSignedIn() && isValidId(spaceId) && isValidId(eventId) && existing().ownerId == request.auth.uid;
       }
 
       match /memories/{memoryId} {
         allow list: if isSignedIn() && isSpaceMember(resource.data);
-        allow get: if isSignedIn() && isValidId(memoryId) && isSpaceMember(existing());
-        allow create: if isSignedIn() && isValidId(memoryId) &&
+        allow get: if isSignedIn() && isValidId(spaceId) && isValidId(memoryId) && isSpaceMember(existing());
+        allow create: if isSignedIn() && isValidId(spaceId) && isValidId(memoryId) &&
                          incoming().ownerId == request.auth.uid &&
                          request.auth.uid in incoming().memberUids &&
                          incoming().keys().hasAll(['spaceId', 'ownerId', 'memberUids', 'title', 'memoryType', 'linkedPersonIds', 'createdAt', 'updatedAt']) &&
                          incoming().keys().hasOnly(['spaceId', 'ownerId', 'memberUids', 'title', 'description', 'memoryType', 'eventDate', 'mediaUri', 'voiceNoteUri', 'linkedPersonIds', 'createdAt', 'updatedAt']) &&
                          isValidFamilyMemory(incoming(), spaceId) &&
-                         exists(/databases/$(database)/documents/spaces/$(spaceId));
-        allow update: if isSignedIn() && isValidId(memoryId) &&
+                         isParentSpaceMember(spaceId);
+        allow update: if isSignedIn() && isValidId(spaceId) && isValidId(memoryId) &&
                          isSpaceMember(existing()) &&
+                         isParentSpaceMember(spaceId) &&
                          incoming().spaceId == existing().spaceId &&
                          incoming().ownerId == existing().ownerId &&
                          incoming().createdAt == existing().createdAt &&
+                         canManageSubdocMemberUids() &&
                          isValidFamilyMemory(incoming(), spaceId) &&
                          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'memoryType', 'eventDate', 'mediaUri', 'voiceNoteUri', 'linkedPersonIds', 'memberUids', 'updatedAt']);
-        allow delete: if isSignedIn() && isValidId(memoryId) && existing().ownerId == request.auth.uid;
+        allow delete: if isSignedIn() && isValidId(spaceId) && isValidId(memoryId) && existing().ownerId == request.auth.uid;
       }
 
       match /lendingItems/{lendingId} {
         allow list: if isSignedIn() && isSpaceMember(resource.data);
-        allow get: if isSignedIn() && isValidId(lendingId) && isSpaceMember(existing());
-        allow create: if isSignedIn() && isValidId(lendingId) &&
+        allow get: if isSignedIn() && isValidId(spaceId) && isValidId(lendingId) && isSpaceMember(existing());
+        allow create: if isSignedIn() && isValidId(spaceId) && isValidId(lendingId) &&
                          incoming().ownerId == request.auth.uid &&
                          request.auth.uid in incoming().memberUids &&
                          incoming().keys().hasAll(['spaceId', 'ownerId', 'memberUids', 'direction', 'itemName', 'returned', 'version', 'updatedBy', 'createdAt', 'updatedAt']) &&
                          incoming().keys().hasOnly(['spaceId', 'ownerId', 'memberUids', 'personId', 'personNameSnapshot', 'direction', 'itemName', 'notes', 'givenOrTakenDate', 'returnDate', 'returned', 'version', 'updatedBy', 'createdAt', 'updatedAt']) &&
                          isValidLendingRecord(incoming(), spaceId) &&
-                         exists(/databases/$(database)/documents/spaces/$(spaceId));
-        allow update: if isSignedIn() && isValidId(lendingId) &&
+                         isParentSpaceMember(spaceId);
+        allow update: if isSignedIn() && isValidId(spaceId) && isValidId(lendingId) &&
                          isSpaceMember(existing()) &&
+                         isParentSpaceMember(spaceId) &&
                          incoming().spaceId == existing().spaceId &&
                          incoming().ownerId == existing().ownerId &&
                          incoming().createdAt == existing().createdAt &&
+                         incoming().version >= existing().version &&
+                         canManageSubdocMemberUids() &&
                          isValidLendingRecord(incoming(), spaceId) &&
                          incoming().diff(existing()).affectedKeys().hasOnly(['personId', 'personNameSnapshot', 'direction', 'itemName', 'notes', 'givenOrTakenDate', 'returnDate', 'returned', 'memberUids', 'version', 'updatedBy', 'updatedAt']);
-        allow delete: if isSignedIn() && isValidId(lendingId) && existing().ownerId == request.auth.uid;
+        allow delete: if isSignedIn() && isValidId(spaceId) && isValidId(lendingId) && existing().ownerId == request.auth.uid;
       }
     }
 
@@ -446,10 +503,11 @@ service cloud.firestore {
       allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
       allow get: if isSignedIn() && isValidId(inviteId) && existing().ownerId == request.auth.uid;
       allow create: if isSignedIn() && isValidId(inviteId) &&
+                       incoming().status == 'PENDING' &&
                        incoming().keys().hasAll(['spaceId', 'treeId', 'ownerId', 'role', 'tokenHash', 'status', 'expiresAtMillis', 'createdAt', 'updatedAt']) &&
                        incoming().keys().hasOnly(['spaceId', 'treeId', 'ownerId', 'role', 'tokenHash', 'targetEmail', 'status', 'expiresAtMillis', 'createdAt', 'updatedAt']) &&
                        isValidInvitation(incoming()) &&
-                       exists(/databases/$(database)/documents/spaces/$(incoming().spaceId));
+                       isParentSpaceOwner(incoming().spaceId);
       allow update: if isSignedIn() && isValidId(inviteId) &&
                        existing().ownerId == request.auth.uid &&
                        incoming().ownerId == existing().ownerId &&
@@ -457,6 +515,7 @@ service cloud.firestore {
                        incoming().treeId == existing().treeId &&
                        incoming().createdAt == existing().createdAt &&
                        existing().status == 'PENDING' &&
+                       incoming().status in ['REVOKED', 'ACCEPTED', 'EXPIRED'] &&
                        isValidInvitation(incoming()) &&
                        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
       allow delete: if isSignedIn() && isValidId(inviteId) && existing().ownerId == request.auth.uid;

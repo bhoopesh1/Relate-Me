@@ -31,7 +31,12 @@ data class LocalAppPreferences(
     val includeHiddenForSelf: Boolean = true,
     val guestModeEnabled: Boolean = false,
     val dateFormat: AppDateFormat = AppDateFormat.DD_MM_YYYY,
+    val screenPrivacyEnabled: Boolean = false,
+    val appPinHash: String = "",
 ) {
+    val isAppLockEnabled: Boolean
+        get() = appPinHash.isNotBlank()
+
     val connectionStyleConfig: ConnectionStyleConfig
         get() = ConnectionStyleConfig.deserialize(connectionStylesRaw)
 }
@@ -54,6 +59,8 @@ class UserPreferencesRepository(private val context: Context) {
         val INCLUDE_HIDDEN = booleanPreferencesKey("include_hidden")
         val GUEST_MODE = booleanPreferencesKey("guest_mode_enabled")
         val DATE_FORMAT = stringPreferencesKey("date_format")
+        val SCREEN_PRIVACY = booleanPreferencesKey("screen_privacy_enabled")
+        val APP_PIN_HASH = stringPreferencesKey("app_pin_hash")
     }
 
     val preferencesFlow: Flow<LocalAppPreferences> = context.relateYouPrefs.data.map { prefs ->
@@ -73,7 +80,9 @@ class UserPreferencesRepository(private val context: Context) {
             referencePersonId = prefs[Keys.REF_PERSON_ID] ?: "",
             includeHiddenForSelf = prefs[Keys.INCLUDE_HIDDEN] ?: true,
             guestModeEnabled = prefs[Keys.GUEST_MODE] ?: false,
-            dateFormat = AppDateFormat.safeValueOf(prefs[Keys.DATE_FORMAT])
+            dateFormat = AppDateFormat.safeValueOf(prefs[Keys.DATE_FORMAT]),
+            screenPrivacyEnabled = prefs[Keys.SCREEN_PRIVACY] ?: false,
+            appPinHash = prefs[Keys.APP_PIN_HASH] ?: ""
         )
     }
 
@@ -136,5 +145,13 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun updateDateFormat(format: AppDateFormat) {
         context.relateYouPrefs.edit { it[Keys.DATE_FORMAT] = format.name }
+    }
+
+    suspend fun updateScreenPrivacy(enabled: Boolean) {
+        context.relateYouPrefs.edit { it[Keys.SCREEN_PRIVACY] = enabled }
+    }
+
+    suspend fun updateAppPinHash(hash: String) {
+        context.relateYouPrefs.edit { it[Keys.APP_PIN_HASH] = hash }
     }
 }

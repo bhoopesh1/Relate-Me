@@ -1,14 +1,27 @@
 package com.example.data.local
 
+import com.example.core.LocalCryptoHelper
+import com.example.core.SecuritySanitizer
+import com.example.domain.engine.PersonMemoriesHelper
 import com.example.domain.engine.RelationshipGraphEngine
+import com.example.domain.model.BiologicalStatus
+import com.example.domain.model.BirthOrder
+import com.example.domain.model.CallingNameTargetType
 import com.example.domain.model.CustomCallingName
 import com.example.domain.model.CustomRelationTemplate
+import com.example.domain.model.EdgeColorToken
+import com.example.domain.model.EdgeLineStyle
+import com.example.domain.model.EventType
 import com.example.domain.model.FamilyEvent
 import com.example.domain.model.FamilyMemory
 import com.example.domain.model.FamilyTree
+import com.example.domain.model.Gender
+import com.example.domain.model.LendingDirection
 import com.example.domain.model.LendingRecord
+import com.example.domain.model.PartnershipStatus
 import com.example.domain.model.Person
 import com.example.domain.model.Relationship
+import com.example.domain.model.RelationshipType
 import com.squareup.moshi.JsonClass
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
@@ -170,6 +183,8 @@ data class BackupImportPreview(
 object BackupManager {
 
     private const val CURRENT_SCHEMA = 1
+    const val MAX_JSON_BYTES = 2_000_000
+    const val MAX_LIST_ITEMS = 1000
 
     private val moshi: Moshi by lazy {
         Moshi.Builder().addLast(KotlinJsonAdapterFactory()).build()
@@ -315,140 +330,197 @@ object BackupManager {
         return adapter.toJson(doc)
     }
 
+    fun exportEncryptedToJson(
+        trees: List<FamilyTree>,
+        persons: List<Person>,
+        relationships: List<Relationship>,
+        customTemplates: List<CustomRelationTemplate>,
+        callingNames: List<CustomCallingName>,
+        events: List<FamilyEvent>,
+        memories: List<FamilyMemory>,
+        lendingRecords: List<LendingRecord> = emptyList(),
+        passphrase: String,
+    ): String {
+        val plainJson = exportToJson(
+            trees = trees,
+            persons = persons,
+            relationships = relationships,
+            customTemplates = customTemplates,
+            callingNames = callingNames,
+            events = events,
+            memories = memories,
+            lendingRecords = lendingRecords
+        )
+        return LocalCryptoHelper.encryptWithPassphrase(plainJson, passphrase)
+    }
+
     fun parseAndPreviewImport(
         jsonString: String,
         existingPersons: List<Person>,
+        passphrase: String = "",
     ): Result<BackupImportPreview> {
         return try {
-            val doc = adapter.fromJson(jsonString)
+            if (jsonString.isBlank()) {
+                return Result.failure(IllegalArgumentException("Empty or unreadable JSON backup."))
+            }
+            if (jsonString.toByteArray(Charsets.UTF_8).size > MAX_JSON_BYTES * 2) {
+                return Result.failure(IllegalArgumentException("Backup file exceeds maximum allowed size."))
+            }
+            val decodedJson = if (LocalCryptoHelper.isEncryptedBackupEnvelope(jsonString)) {
+                LocalCryptoHelper.decryptWithPassphrase(jsonString, passphrase).getOrElse { err ->
+                    return Result.failure(err)
+                }
+            } else {
+                jsonString
+            }
+            if (decodedJson.toByteArray(Charsets.UTF_8).size > MAX_JSON_BYTES) {
+                return Result.failure(IllegalArgumentException("Backup file exceeds maximum allowed size (2 MB)."))
+            }
+            val doc = adapter.fromJson(decodedJson)
                 ?: return Result.failure(IllegalArgumentException("Empty or unreadable JSON backup."))
             if (doc.schemaVersion <= 0 || doc.schemaVersion > CURRENT_SCHEMA) {
                 return Result.failure(IllegalArgumentException("Unsupported or missing backup schemaVersion."))
             }
+            if (doc.persons.size > MAX_LIST_ITEMS ||
+                doc.trees.size > MAX_LIST_ITEMS ||
+                doc.relationships.size > MAX_LIST_ITEMS * 2 ||
+                doc.memories.size > MAX_LIST_ITEMS ||
+                doc.events.size > MAX_LIST_ITEMS
+            ) {
+                return Result.failure(IllegalArgumentException("Backup contains too many records to import safely in one batch."))
+            }
 
-            val trees = doc.trees.map {
+            val trees = doc.trees.take(MAX_LIST_ITEMS).map {
                 FamilyTree(
-                    id = it.id,
-                    treeName = it.treeName.ifBlank { "Imported Branch" },
-                    description = it.description,
-                    branchCategory = it.branchCategory,
-                    referencePersonId = it.referencePersonId,
-                    rootPersonIds = it.rootPersonIds,
-                    personIds = it.personIds,
+                    id = SecuritySanitizer.sanitizeId(it.id),
+                    treeName = SecuritySanitizer.sanitizeText(it.treeName, 120).ifBlank { "Imported Branch" },
+                    description = SecuritySanitizer.sanitizeText(it.description, 500),
+                    branchCategory = SecuritySanitizer.sanitizeText(it.branchCategory, 64, allowNewlines = false).ifBlank { "CUSTOM" },
+                    referencePersonId = SecuritySanitizer.sanitizeId(it.referencePersonId),
+                    rootPersonIds = it.rootPersonIds.map { id -> SecuritySanitizer.sanitizeId(id) }.filter { id -> id.isNotBlank() }.take(50),
+                    personIds = it.personIds.map { id -> SecuritySanitizer.sanitizeId(id) }.filter { id -> id.isNotBlank() }.take(500),
                     archived = it.archived,
                     approvalRequired = it.approvalRequired
                 )
             }
 
-            val persons = doc.persons.map {
-                require(it.fullName.isNotBlank()) { "Every person record in backup must have a non-empty fullName." }
+            val persons = doc.persons.take(MAX_LIST_ITEMS).map {
+                val safeName = SecuritySanitizer.sanitizeText(it.fullName, 140, allowNewlines = false)
+                require(safeName.isNotBlank()) { "Every person record in backup must have a non-empty fullName." }
                 Person(
-                    id = it.id,
-                    fullName = it.fullName,
-                    nickname = it.nickname,
-                    gender = it.gender,
-                    birthDate = it.birthDate,
-                    deathDate = it.deathDate,
-                    birthOrder = it.birthOrder,
-                    birthOrderRank = it.birthOrderRank,
+                    id = SecuritySanitizer.sanitizeId(it.id),
+                    fullName = safeName,
+                    nickname = SecuritySanitizer.sanitizeText(it.nickname, 100, allowNewlines = false),
+                    gender = Gender.safeValueOf(it.gender).name,
+                    birthDate = SecuritySanitizer.sanitizeText(it.birthDate, 32, allowNewlines = false),
+                    deathDate = SecuritySanitizer.sanitizeText(it.deathDate, 32, allowNewlines = false),
+                    birthOrder = BirthOrder.safeValueOf(it.birthOrder).name,
+                    birthOrderRank = it.birthOrderRank.coerceIn(0L, 100L),
                     living = it.living,
-                    photoUri = it.photoUri,
-                    country = it.country,
-                    state = it.state,
-                    district = it.district,
-                    city = it.city,
-                    occupation = it.occupation,
-                    languagesSpoken = it.languagesSpoken,
-                    notes = it.notes,
+                    photoUri = SecuritySanitizer.sanitizeMediaUri(it.photoUri),
+                    country = SecuritySanitizer.sanitizeText(it.country, 100, allowNewlines = false),
+                    state = SecuritySanitizer.sanitizeText(it.state, 100, allowNewlines = false),
+                    district = SecuritySanitizer.sanitizeText(it.district, 100, allowNewlines = false),
+                    city = SecuritySanitizer.sanitizeText(it.city, 100, allowNewlines = false),
+                    occupation = SecuritySanitizer.sanitizeText(it.occupation, 120, allowNewlines = false),
+                    languagesSpoken = it.languagesSpoken.map { lang -> SecuritySanitizer.sanitizeText(lang, 32, allowNewlines = false) }.filter { l -> l.isNotBlank() }.take(25),
+                    notes = SecuritySanitizer.sanitizeText(it.notes, 2000),
                     hiddenFromGuests = it.hiddenFromGuests
                 )
             }
 
-            val rels = doc.relationships.map {
+            val rels = doc.relationships.take(MAX_LIST_ITEMS * 2).map {
                 Relationship(
-                    id = it.id,
-                    personAId = it.personAId,
-                    personBId = it.personBId,
-                    relationshipType = it.relationshipType,
-                    biologicalStatus = it.biologicalStatus,
-                    partnershipStatus = it.partnershipStatus,
-                    startDate = it.startDate,
-                    endDate = it.endDate,
-                    customForwardLabel = it.customForwardLabel,
-                    customInverseLabel = it.customInverseLabel,
+                    id = SecuritySanitizer.sanitizeId(it.id),
+                    personAId = SecuritySanitizer.sanitizeId(it.personAId),
+                    personBId = SecuritySanitizer.sanitizeId(it.personBId),
+                    relationshipType = RelationshipType.safeValueOf(it.relationshipType).name,
+                    biologicalStatus = BiologicalStatus.safeValueOf(it.biologicalStatus).name,
+                    partnershipStatus = PartnershipStatus.safeValueOf(it.partnershipStatus).name,
+                    startDate = SecuritySanitizer.sanitizeText(it.startDate, 32, allowNewlines = false),
+                    endDate = SecuritySanitizer.sanitizeText(it.endDate, 32, allowNewlines = false),
+                    customForwardLabel = SecuritySanitizer.sanitizeText(it.customForwardLabel, 100, allowNewlines = false),
+                    customInverseLabel = SecuritySanitizer.sanitizeText(it.customInverseLabel, 100, allowNewlines = false),
                     symmetric = it.symmetric,
-                    customCategory = it.customCategory,
-                    customColorToken = it.customColorToken,
-                    customLineStyle = it.customLineStyle,
-                    customTemplateId = it.customTemplateId,
-                    notes = it.notes
+                    customCategory = SecuritySanitizer.sanitizeText(it.customCategory, 64, allowNewlines = false),
+                    customColorToken = EdgeColorToken.safeValueOf(it.customColorToken).name,
+                    customLineStyle = EdgeLineStyle.safeValueOf(it.customLineStyle).name,
+                    customTemplateId = SecuritySanitizer.sanitizeId(it.customTemplateId),
+                    notes = SecuritySanitizer.sanitizeText(it.notes, 1000)
                 )
             }
 
-            val templates = doc.customTemplates.map {
+            val templates = doc.customTemplates.take(MAX_LIST_ITEMS).map {
                 CustomRelationTemplate(
-                    id = it.id,
-                    templateName = it.templateName,
-                    forwardLabel = it.forwardLabel,
-                    inverseLabel = it.inverseLabel,
+                    id = SecuritySanitizer.sanitizeId(it.id),
+                    templateName = SecuritySanitizer.sanitizeText(it.templateName, 100, allowNewlines = false).ifBlank { "Custom Relation" },
+                    forwardLabel = SecuritySanitizer.sanitizeText(it.forwardLabel, 100, allowNewlines = false).ifBlank { "Connected" },
+                    inverseLabel = SecuritySanitizer.sanitizeText(it.inverseLabel, 100, allowNewlines = false).ifBlank { "Connected" },
                     symmetric = it.symmetric,
-                    categoryTag = it.categoryTag,
-                    colorToken = it.colorToken,
-                    lineStyle = it.lineStyle
+                    categoryTag = SecuritySanitizer.sanitizeText(it.categoryTag, 64, allowNewlines = false).ifBlank { "Custom" },
+                    colorToken = EdgeColorToken.safeValueOf(it.colorToken).name,
+                    lineStyle = EdgeLineStyle.safeValueOf(it.lineStyle).name
                 )
             }
 
-            val names = doc.callingNames.map {
+            val names = doc.callingNames.take(MAX_LIST_ITEMS).map {
                 CustomCallingName(
-                    id = it.id,
-                    targetType = it.targetType,
-                    targetId = it.targetId,
-                    languageCode = it.languageCode,
-                    callingName = it.callingName,
-                    transliteration = it.transliteration,
-                    pronunciation = it.pronunciation,
-                    familyTradition = it.familyTradition,
+                    id = SecuritySanitizer.sanitizeId(it.id),
+                    targetType = CallingNameTargetType.safeValueOf(it.targetType).name,
+                    targetId = SecuritySanitizer.sanitizeText(it.targetId, 160, allowNewlines = false),
+                    languageCode = SecuritySanitizer.sanitizeText(it.languageCode, 16, allowNewlines = false).ifBlank { "en" },
+                    callingName = SecuritySanitizer.sanitizeText(it.callingName, 120, allowNewlines = false),
+                    transliteration = SecuritySanitizer.sanitizeText(it.transliteration, 120, allowNewlines = false),
+                    pronunciation = SecuritySanitizer.sanitizeText(it.pronunciation, 120, allowNewlines = false),
+                    familyTradition = SecuritySanitizer.sanitizeText(it.familyTradition, 120, allowNewlines = false),
                     preferred = it.preferred
                 )
             }
 
-            val events = doc.events.map {
+            val events = doc.events.take(MAX_LIST_ITEMS).map {
                 FamilyEvent(
-                    id = it.id,
-                    personId = it.personId,
-                    title = it.title,
-                    eventType = it.eventType,
-                    eventDate = it.eventDate,
-                    timezoneId = it.timezoneId,
-                    description = it.description,
+                    id = SecuritySanitizer.sanitizeId(it.id),
+                    personId = SecuritySanitizer.sanitizeId(it.personId),
+                    title = SecuritySanitizer.sanitizeText(it.title, 140, allowNewlines = false).ifBlank { "Family Event" },
+                    eventType = EventType.safeValueOf(it.eventType).name,
+                    eventDate = SecuritySanitizer.sanitizeText(it.eventDate, 32, allowNewlines = false).ifBlank { "2000-01-01" },
+                    timezoneId = SecuritySanitizer.sanitizeText(it.timezoneId, 64, allowNewlines = false).ifBlank { "UTC" },
+                    description = SecuritySanitizer.sanitizeText(it.description, 1000),
                     reminderEnabled = it.reminderEnabled
                 )
             }
 
-            val memories = doc.memories.map {
+            val memories = doc.memories.take(MAX_LIST_ITEMS).map {
+                val safeDesc = SecuritySanitizer.sanitizeText(it.description, 4000)
+                val safeTitle = PersonMemoriesHelper.resolveMemoryTitle(SecuritySanitizer.sanitizeText(it.title, 160, allowNewlines = false), safeDesc)
+                    .ifBlank { "Special Memory" }
+                val safeVoiceOrTag = PersonMemoriesHelper.encodeEmotionTag(
+                    existingVoiceNoteUri = "",
+                    emotionColor = PersonMemoriesHelper.emotionColorOf(FamilyMemory(voiceNoteUri = it.voiceNoteUri))
+                )
                 FamilyMemory(
-                    id = it.id,
-                    title = it.title,
-                    description = it.description,
-                    memoryType = it.memoryType,
-                    eventDate = it.eventDate,
-                    mediaUri = it.mediaUri,
-                    voiceNoteUri = it.voiceNoteUri,
-                    linkedPersonIds = it.linkedPersonIds,
-                    createdAtMillis = it.createdAtMillis
+                    id = SecuritySanitizer.sanitizeId(it.id),
+                    title = safeTitle,
+                    description = safeDesc,
+                    memoryType = com.example.domain.model.MemoryType.safeValueOf(it.memoryType).name,
+                    eventDate = SecuritySanitizer.sanitizeText(it.eventDate, 32, allowNewlines = false),
+                    mediaUri = SecuritySanitizer.sanitizeMediaUri(it.mediaUri),
+                    voiceNoteUri = safeVoiceOrTag,
+                    linkedPersonIds = it.linkedPersonIds.map { id -> SecuritySanitizer.sanitizeId(id) }.filter { id -> id.isNotBlank() }.take(50),
+                    createdAtMillis = it.createdAtMillis.coerceAtLeast(0L)
                 )
             }
 
-            val lending = doc.lendingRecords.map {
+            val lending = doc.lendingRecords.take(MAX_LIST_ITEMS).map {
                 LendingRecord(
-                    id = it.id,
-                    personId = it.personId,
-                    personNameSnapshot = it.personNameSnapshot,
-                    direction = it.direction,
-                    itemName = it.itemName,
-                    notes = it.notes,
-                    givenOrTakenDate = it.givenOrTakenDate,
-                    returnDate = it.returnDate,
+                    id = SecuritySanitizer.sanitizeId(it.id),
+                    personId = SecuritySanitizer.sanitizeId(it.personId),
+                    personNameSnapshot = SecuritySanitizer.sanitizeText(it.personNameSnapshot, 140, allowNewlines = false),
+                    direction = LendingDirection.safeValueOf(it.direction).name,
+                    itemName = SecuritySanitizer.sanitizeText(it.itemName, 160, allowNewlines = false).ifBlank { "Item" },
+                    notes = SecuritySanitizer.sanitizeText(it.notes, 1000),
+                    givenOrTakenDate = SecuritySanitizer.sanitizeText(it.givenOrTakenDate, 32, allowNewlines = false),
+                    returnDate = SecuritySanitizer.sanitizeText(it.returnDate, 32, allowNewlines = false),
                     returned = it.returned
                 )
             }

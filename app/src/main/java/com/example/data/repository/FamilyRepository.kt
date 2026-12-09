@@ -3,7 +3,9 @@ package com.example.data.repository
 import android.content.Context
 import android.util.Log
 import com.example.R
+import com.example.core.LocalCryptoHelper
 import com.example.core.OperationType
+import com.example.core.SecuritySanitizer
 import com.example.core.handleFirestoreError
 import com.example.data.local.BackupPayload
 import com.example.data.local.CachedCallingNameEntity
@@ -64,9 +66,10 @@ import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
-import java.security.MessageDigest
+import kotlinx.coroutines.withContext
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
 
@@ -271,6 +274,48 @@ class FamilyRepository(private val context: Context) {
         dao.clearEventsForSpace(spaceId)
         dao.clearMemoriesForSpace(spaceId)
         dao.clearLendingRecordsForSpace(spaceId)
+    }
+
+    /**
+     * Purges all cached cloud-account data from Room on sign-out while preserving
+     * any explicitly created local Guest Mode workspace.
+     */
+    suspend fun clearCloudCacheOnSignOut() {
+        withContext(NonCancellable) {
+            val guestAltPattern = "${SpaceHelper.GUEST_ALT_PREFIX}%"
+            dao.deleteCloudPrivateContacts(GUEST_UID, GUEST_SPACE_ID, guestAltPattern)
+            dao.deleteCloudMemories(GUEST_UID, GUEST_SPACE_ID, guestAltPattern)
+            dao.deleteCloudEvents(GUEST_UID, GUEST_SPACE_ID, guestAltPattern)
+            dao.deleteCloudCallingNames(GUEST_UID, GUEST_SPACE_ID, guestAltPattern)
+            dao.deleteCloudCustomTemplates(GUEST_UID, GUEST_SPACE_ID, guestAltPattern)
+            dao.deleteCloudLendingRecords(GUEST_UID, GUEST_SPACE_ID, guestAltPattern)
+            dao.deleteCloudRelationships(GUEST_UID, GUEST_SPACE_ID, guestAltPattern)
+            dao.deleteCloudPersons(GUEST_UID, GUEST_SPACE_ID, guestAltPattern)
+            dao.deleteCloudTrees(GUEST_UID, GUEST_SPACE_ID, guestAltPattern)
+            dao.deleteCloudSpaces(GUEST_UID, GUEST_SPACE_ID, guestAltPattern)
+            dao.clearAllPendingMutations()
+            dao.clearAllSyncConflicts()
+        }
+    }
+
+    /**
+     * Unconditionally wipes all local Room tables when an emergency security reset is triggered.
+     */
+    suspend fun wipeAllLocalVaultData() {
+        withContext(NonCancellable) {
+            dao.wipeAllPrivateContacts()
+            dao.wipeAllMemories()
+            dao.wipeAllEvents()
+            dao.wipeAllCallingNames()
+            dao.wipeAllCustomTemplates()
+            dao.wipeAllLendingRecords()
+            dao.wipeAllRelationships()
+            dao.wipeAllPersons()
+            dao.wipeAllTrees()
+            dao.wipeAllSpaces()
+            dao.clearAllPendingMutations()
+            dao.clearAllSyncConflicts()
+        }
     }
 
     // --- Cloud User Profile & Space Bootstrapping ---
@@ -951,12 +996,25 @@ class FamilyRepository(private val context: Context) {
         privateContact: PersonPrivateContact?,
     ): Result<Person> {
         val isNew = person.id.isBlank()
-        val personId = if (isNew) "person_${UUID.randomUUID().toString().take(10)}" else person.id
+        val personId = if (isNew) "person_${UUID.randomUUID().toString().take(10)}" else SecuritySanitizer.sanitizeId(person.id).ifBlank { "person_${UUID.randomUUID().toString().take(10)}" }
+        val cleanName = SecuritySanitizer.sanitizeText(person.fullName, 140, allowNewlines = false)
+        if (cleanName.isBlank()) {
+            return Result.failure(IllegalArgumentException("Name cannot be empty."))
+        }
         val normalized = person.copy(
             id = personId,
             spaceId = space.id,
             ownerId = person.ownerId.ifBlank { uid },
             memberUids = space.memberUids.ifEmpty { listOf(uid) },
+            fullName = cleanName,
+            nickname = SecuritySanitizer.sanitizeText(person.nickname, 100, allowNewlines = false),
+            photoUri = SecuritySanitizer.sanitizeMediaUri(person.photoUri),
+            country = SecuritySanitizer.sanitizeText(person.country, 100, allowNewlines = false),
+            state = SecuritySanitizer.sanitizeText(person.state, 100, allowNewlines = false),
+            district = SecuritySanitizer.sanitizeText(person.district, 100, allowNewlines = false),
+            city = SecuritySanitizer.sanitizeText(person.city, 100, allowNewlines = false),
+            occupation = SecuritySanitizer.sanitizeText(person.occupation, 120, allowNewlines = false),
+            notes = SecuritySanitizer.sanitizeText(person.notes, 2000),
             updatedBy = uid
         )
 
@@ -1465,22 +1523,23 @@ class FamilyRepository(private val context: Context) {
             dao.upsertCustomTemplates(listOf(CachedCustomTemplateEntity.fromDomain(updated)))
             return Result.success(updated)
         }
+        val updateFields = mutableMapOf<String, Any>(
+            "templateName" to updated.templateName,
+            "forwardLabel" to updated.forwardLabel,
+            "inverseLabel" to updated.inverseLabel,
+            "symmetric" to updated.symmetric,
+            "categoryTag" to updated.categoryTag,
+            "colorToken" to updated.colorToken,
+            "lineStyle" to updated.lineStyle,
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+        if (existing.ownerId == uid) {
+            updateFields["memberUids"] = (space.memberUids + existing.ownerId).distinct().take(25)
+        }
         return try {
             db.collection("spaces").document(space.id)
                 .collection("customTemplates").document(existing.id)
-                .update(
-                    mapOf(
-                        "templateName" to updated.templateName,
-                        "forwardLabel" to updated.forwardLabel,
-                        "inverseLabel" to updated.inverseLabel,
-                        "symmetric" to updated.symmetric,
-                        "categoryTag" to updated.categoryTag,
-                        "colorToken" to updated.colorToken,
-                        "lineStyle" to updated.lineStyle,
-                        "memberUids" to space.memberUids.ifEmpty { listOf(uid) }.distinct().take(25),
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                )
+                .update(updateFields)
                 .await()
             Result.success(updated)
         } catch (e: Exception) {
@@ -1711,24 +1770,29 @@ class FamilyRepository(private val context: Context) {
         linkedPersonIds: List<String>,
         emotionColor: MemoryEmotionColor = MemoryEmotionColor.NONE,
     ): Result<FamilyMemory> {
-        val resolvedTitle = PersonMemoriesHelper.resolveMemoryTitle(title, description)
+        val cleanDesc = SecuritySanitizer.sanitizeText(description, 4000)
+        val resolvedTitle = PersonMemoriesHelper.resolveMemoryTitle(
+            SecuritySanitizer.sanitizeText(title, 160, allowNewlines = false),
+            cleanDesc
+        )
         if (resolvedTitle.isBlank()) {
             return Result.failure(IllegalArgumentException("Please enter a memory title or story."))
         }
         val id = "mem_${UUID.randomUUID().toString().take(10)}"
         val nowMillis = nextMemoryTimestampMillis()
+        val safeMedia = SecuritySanitizer.sanitizeMediaUri(mediaUri)
         val memory = FamilyMemory(
             id = id,
             spaceId = space.id,
             ownerId = uid,
             memberUids = space.memberUids.ifEmpty { listOf(uid) },
             title = resolvedTitle,
-            description = description.trim(),
+            description = cleanDesc,
             memoryType = memoryType.name,
-            eventDate = eventDate.trim(),
-            mediaUri = mediaUri.trim(),
+            eventDate = SecuritySanitizer.sanitizeText(eventDate, 32, allowNewlines = false),
+            mediaUri = safeMedia,
             voiceNoteUri = PersonMemoriesHelper.encodeEmotionTag("", emotionColor),
-            linkedPersonIds = linkedPersonIds.distinct(),
+            linkedPersonIds = linkedPersonIds.map { SecuritySanitizer.sanitizeId(it) }.filter { it.isNotBlank() }.distinct(),
             createdAtMillis = nowMillis
         )
         if (isGuestUid(uid)) {
@@ -1787,13 +1851,16 @@ class FamilyRepository(private val context: Context) {
         mediaUri: String,
         emotionColor: MemoryEmotionColor,
     ): Result<FamilyMemory> {
-        val resolvedTitle = PersonMemoriesHelper.resolveMemoryTitle(title, description)
+        val cleanDescription = SecuritySanitizer.sanitizeText(description, 4000)
+        val resolvedTitle = PersonMemoriesHelper.resolveMemoryTitle(
+            SecuritySanitizer.sanitizeText(title, 160, allowNewlines = false),
+            cleanDescription
+        )
         if (resolvedTitle.isBlank()) {
             return Result.failure(IllegalArgumentException("Please enter a memory title or story."))
         }
-        val cleanDescription = description.trim().take(4000)
-        val cleanDate = eventDate.trim().take(32)
-        val cleanMediaUri = mediaUri.trim().take(1000)
+        val cleanDate = SecuritySanitizer.sanitizeText(eventDate, 32, allowNewlines = false)
+        val cleanMediaUri = SecuritySanitizer.sanitizeMediaUri(mediaUri)
         val nextVoiceNoteUri = PersonMemoriesHelper.encodeEmotionTag(existing.voiceNoteUri, emotionColor)
         val updated = existing.copy(
             title = resolvedTitle,
@@ -1886,22 +1953,23 @@ class FamilyRepository(private val context: Context) {
                 val remoteSnap = docRef.get().await()
                 val remoteVer = remoteSnap.getLong("version") ?: normalized.version
                 val nextVer = maxOf(normalized.version, remoteVer) + 1L
-                docRef.update(
-                    mapOf(
-                        "personId" to normalized.personId,
-                        "personNameSnapshot" to normalized.personNameSnapshot,
-                        "direction" to normalized.direction,
-                        "itemName" to normalized.itemName,
-                        "notes" to normalized.notes,
-                        "givenOrTakenDate" to normalized.givenOrTakenDate,
-                        "returnDate" to normalized.returnDate,
-                        "returned" to normalized.returned,
-                        "memberUids" to normalized.memberUids.distinct().take(25),
-                        "version" to nextVer,
-                        "updatedBy" to uid,
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
+                val updateFields = mutableMapOf<String, Any>(
+                    "personId" to normalized.personId,
+                    "personNameSnapshot" to normalized.personNameSnapshot,
+                    "direction" to normalized.direction,
+                    "itemName" to normalized.itemName,
+                    "notes" to normalized.notes,
+                    "givenOrTakenDate" to normalized.givenOrTakenDate,
+                    "returnDate" to normalized.returnDate,
+                    "returned" to normalized.returned,
+                    "version" to nextVer,
+                    "updatedBy" to uid,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (normalized.ownerId == uid) {
+                    updateFields["memberUids"] = (normalized.memberUids + normalized.ownerId).distinct().take(25)
+                }
+                docRef.update(updateFields).await()
             }
             Result.success(normalized)
         } catch (e: Exception) {
@@ -1939,18 +2007,23 @@ class FamilyRepository(private val context: Context) {
         if (isGuestUid(uid)) {
             return Result.failure(IllegalStateException("Sign in with Google to share cloud collaboration invitations."))
         }
+        val cleanSpaceId = SecuritySanitizer.sanitizeId(space.id)
+        val cleanTreeId = SecuritySanitizer.sanitizeId(treeId)
+        if (cleanSpaceId.isBlank() || cleanTreeId.isBlank()) {
+            return Result.failure(IllegalArgumentException("Invalid workspace or branch reference."))
+        }
         val inviteId = "inv_${UUID.randomUUID().toString().take(10)}"
-        val rawSecret = UUID.randomUUID().toString().replace("-", "").take(12).uppercase()
-        val tokenHash = sha256(rawSecret)
+        val rawSecret = LocalCryptoHelper.generateSecureToken(20)
+        val tokenHash = LocalCryptoHelper.sha256Hex(rawSecret)
         val expiresAt = System.currentTimeMillis() + 7L * 24 * 60 * 60 * 1000
         val invite = Invitation(
             id = inviteId,
-            spaceId = space.id,
-            treeId = treeId,
+            spaceId = cleanSpaceId,
+            treeId = cleanTreeId,
             ownerId = uid,
-            role = role,
+            role = SecuritySanitizer.sanitizeInviteRole(role),
             tokenHash = tokenHash,
-            targetEmail = targetEmail.trim(),
+            targetEmail = SecuritySanitizer.sanitizeEmail(targetEmail),
             status = "PENDING",
             expiresAtMillis = expiresAt
         )
@@ -1965,8 +2038,12 @@ class FamilyRepository(private val context: Context) {
     }
 
     suspend fun revokeInvitation(inviteId: String): Result<Unit> {
+        val cleanInviteId = SecuritySanitizer.sanitizeId(inviteId)
+        if (cleanInviteId.isBlank()) {
+            return Result.failure(IllegalArgumentException("Invalid invitation reference."))
+        }
         return try {
-            db.collection("invitations").document(inviteId).update(
+            db.collection("invitations").document(cleanInviteId).update(
                 mapOf(
                     "status" to "REVOKED",
                     "updatedAt" to FieldValue.serverTimestamp()
@@ -2305,6 +2382,7 @@ class FamilyRepository(private val context: Context) {
                             "birthDate" to "1995-04-21",
                             "birthOrder" to BirthOrder.ELDER.name,
                             "birthOrderRank" to 1L,
+                            "updatedBy" to uid,
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
                     ).await()
@@ -2390,8 +2468,4 @@ class FamilyRepository(private val context: Context) {
         }
     }
 
-    private fun sha256(raw: String): String {
-        val digest = MessageDigest.getInstance("SHA-256").digest(raw.toByteArray())
-        return digest.joinToString("") { "%02x".format(it) }
-    }
 }

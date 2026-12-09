@@ -1,6 +1,7 @@
 package com.example.ui.components
 
 import androidx.compose.animation.AnimatedContent
+import com.example.core.SecuritySanitizer
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -416,9 +417,10 @@ fun PersonProfileMemoryFolderCard(
                                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                                     verticalAlignment = Alignment.CenterVertically
                                                 ) {
-                                                    if (mem.mediaUri.isNotBlank()) {
+                                                    val safeThumbUri = SecuritySanitizer.sanitizeMediaUri(mem.mediaUri)
+                                                    if (safeThumbUri.isNotBlank()) {
                                                         AsyncImage(
-                                                            model = mem.mediaUri,
+                                                            model = safeThumbUri,
                                                             contentDescription = mem.title,
                                                             contentScale = ContentScale.Crop,
                                                             modifier = Modifier

@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import android.content.Intent
+import com.example.core.SecuritySanitizer
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -800,9 +801,10 @@ fun AddOrEditPersonDialog(
                             Text("Add Profile Photo")
                         }
                     } else {
-                        val photoRequest = remember(photoUri, context) {
+                        val safePhotoPreview = remember(photoUri) { SecuritySanitizer.sanitizeMediaUri(photoUri) }
+                        val photoRequest = remember(safePhotoPreview, context) {
                             coil.request.ImageRequest.Builder(context)
-                                .data(photoUri)
+                                .data(safePhotoPreview.ifBlank { null })
                                 .crossfade(true)
                                 .size(192)
                                 .build()

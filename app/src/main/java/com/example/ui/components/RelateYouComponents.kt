@@ -1,6 +1,7 @@
 package com.example.ui.components
 
 import androidx.compose.animation.AnimatedContent
+import com.example.core.SecuritySanitizer
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -157,11 +158,12 @@ fun AvatarBadge(
             .background(bgColor),
         contentAlignment = Alignment.Center
     ) {
-        if (person.photoUri.isNotBlank()) {
+        val safePhotoUri = remember(person.photoUri) { SecuritySanitizer.sanitizeMediaUri(person.photoUri) }
+        if (safePhotoUri.isNotBlank()) {
             val context = LocalContext.current
-            val photoRequest = remember(person.photoUri, context) {
+            val photoRequest = remember(safePhotoUri, context) {
                 ImageRequest.Builder(context)
-                    .data(person.photoUri)
+                    .data(safePhotoUri)
                     .crossfade(true)
                     .size(192)
                     .build()

@@ -35,13 +35,16 @@ import androidx.compose.material.icons.filled.CompareArrows
 import androidx.compose.material.icons.filled.Diversity3
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.SyncProblem
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.Upload
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -56,6 +59,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -95,6 +99,8 @@ import com.example.ui.components.ExportBackupDialog
 import com.example.ui.components.ImportBackupDialog
 import com.example.ui.components.LanguagePickerDialog
 import com.example.ui.components.RegionPickerDialog
+import com.example.ui.components.SecurityOverviewDialog
+import com.example.ui.components.SetAppPinDialog
 import com.example.ui.components.SpacesSettingsDialog
 import com.example.ui.components.SyncSettingsDialog
 import com.example.ui.components.ThemeModePickerDialog
@@ -114,12 +120,18 @@ fun ProfileAndSettingsScreen(
     visualMode: VisualMode = VisualMode.TRADITIONAL_TREE,
     connectionStyleConfig: ConnectionStyleConfig = ConnectionStyleConfig(),
     rtlPreviewEnabled: Boolean,
+    screenPrivacyEnabled: Boolean = false,
+    appLockEnabled: Boolean = false,
     exportJsonOutput: String?,
     importPreview: BackupImportPreview?,
     lastInviteSecret: String?,
     onUpdateLanguages: (String, String, List<String>, String) -> Unit,
     onUpdateTheme: (ThemeMode, AppThemePalette, Boolean) -> Unit,
     onUpdateDateFormat: (AppDateFormat) -> Unit = {},
+    onToggleScreenPrivacy: (Boolean) -> Unit = {},
+    onSetAppPin: (String) -> Unit = {},
+    onDisableAppPin: () -> Unit = {},
+    onLockAppNow: () -> Unit = {},
     onVisualModeChange: (VisualMode) -> Unit = {},
     onUpdateConnectionStyles: (ConnectionStyleConfig) -> Unit = {},
     onSaveOrUpdateCustomTemplate: (
@@ -133,9 +145,9 @@ fun ProfileAndSettingsScreen(
         lineStyle: EdgeLineStyle,
     ) -> Unit = { _, _, _, _, _, _, _, _ -> },
     onDeleteCustomTemplate: (String) -> Unit = {},
-    onExportJson: () -> Unit,
+    onExportJson: (String) -> Unit,
     onClearExportJson: () -> Unit,
-    onPreviewImportJson: (String) -> Unit,
+    onPreviewImportJson: (String, String) -> Unit,
     onConfirmImport: () -> Unit,
     onCancelImport: () -> Unit,
     onRevokeInvite: (String) -> Unit,
@@ -162,6 +174,8 @@ fun ProfileAndSettingsScreen(
     var showVisualModeDialog by remember { mutableStateOf(false) }
     var showConnectionFormsDialog by remember { mutableStateOf(false) }
     var showImportDialog by remember { mutableStateOf(false) }
+    var showSetPinDialog by remember { mutableStateOf(false) }
+    var showSecurityOverviewDialog by remember { mutableStateOf(false) }
 
     var editingBuiltInType by remember { mutableStateOf<RelationshipType?>(null) }
     var editingNonBioStyle by remember { mutableStateOf(false) }
@@ -184,6 +198,7 @@ fun ProfileAndSettingsScreen(
     val showLanguageGroup = matches("language", "languages", "primary", "secondary", "region", "tradition", "culture", "tamil", "english", "comparison")
     val showAppearanceGroup = matches("theme", "appearance", "dark", "light", "system", "brightness", "color", "palette", "date", "format", "rtl", "arabic", "urdu")
     val showTreeGroup = matches("tree", "star", "orbit", "network", "visual", "connection", "line", "style", "custom", "form", "link")
+    val showSecurityGroup = matches("security", "privacy", "screenshot", "screen", "shield", "encrypt", "encryption", "lock", "pin", "passcode", "protection")
     val showBackupGroup = matches("backup", "json", "export", "import", "restore", "save", "share")
 
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
@@ -583,7 +598,92 @@ fun ProfileAndSettingsScreen(
                 }
             }
 
-            // Group 5: Backup & Restore
+            // Group 5: Security & Privacy
+            if (showSecurityGroup) {
+                item(key = "settings_group_security") {
+                    SettingsSectionGroup(title = "Security & Privacy") {
+                        SettingsRowItem(
+                            icon = Icons.Filled.Lock,
+                            iconTint = MaterialTheme.colorScheme.primary,
+                            iconBg = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                            title = "App PIN Lock",
+                            subtitle = if (appLockEnabled) {
+                                "Active • Protected with PBKDF2 PIN"
+                            } else {
+                                "Require a 4–8 digit PIN to open"
+                            },
+                            onClick = { showSetPinDialog = true },
+                            testTag = "settings_row_app_pin",
+                            trailingContent = {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    if (appLockEnabled) {
+                                        TextButton(
+                                            onClick = { showSetPinDialog = true },
+                                            modifier = Modifier.testTag("change_app_pin_button")
+                                        ) {
+                                            Text("Change")
+                                        }
+                                    }
+                                    Switch(
+                                        checked = appLockEnabled,
+                                        onCheckedChange = { enabled ->
+                                            if (enabled) showSetPinDialog = true else onDisableAppPin()
+                                        },
+                                        modifier = Modifier.testTag("app_pin_lock_switch")
+                                    )
+                                }
+                            }
+                        )
+                        if (appLockEnabled) {
+                            SettingsRowDivider()
+                            SettingsRowItem(
+                                icon = Icons.Filled.Lock,
+                                iconTint = MaterialTheme.colorScheme.tertiary,
+                                iconBg = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.75f),
+                                title = "Lock App Now",
+                                subtitle = "Require your PIN immediately",
+                                onClick = onLockAppNow,
+                                testTag = "lock_app_now_row"
+                            )
+                        }
+                        SettingsRowDivider()
+                        SettingsRowItem(
+                            icon = Icons.Filled.Security,
+                            iconTint = MaterialTheme.colorScheme.primary,
+                            iconBg = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                            title = "Screen Privacy Shield",
+                            subtitle = if (screenPrivacyEnabled) {
+                                "Blocking screenshots & switcher previews"
+                            } else {
+                                "Block screenshots & screen recording"
+                            },
+                            onClick = { onToggleScreenPrivacy(!screenPrivacyEnabled) },
+                            trailingContent = {
+                                Switch(
+                                    checked = screenPrivacyEnabled,
+                                    onCheckedChange = onToggleScreenPrivacy,
+                                    modifier = Modifier.testTag("screen_privacy_switch")
+                                )
+                            }
+                        )
+                        SettingsRowDivider()
+                        SettingsRowItem(
+                            icon = Icons.Filled.VerifiedUser,
+                            iconTint = MaterialTheme.colorScheme.secondary,
+                            iconBg = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.75f),
+                            title = "Security Protections Active",
+                            subtitle = "AES-256 vault • App Check • Cloud isolation",
+                            onClick = { showSecurityOverviewDialog = true },
+                            testTag = "security_overview_row"
+                        )
+                    }
+                }
+            }
+
+            // Group 6: Backup & Restore
             if (showBackupGroup) {
                 item(key = "settings_group_backup") {
                     SettingsSectionGroup(title = "Backup & Data") {
@@ -594,9 +694,9 @@ fun ProfileAndSettingsScreen(
                                 icon = Icons.Filled.Download,
                                 iconTint = MaterialTheme.colorScheme.primary,
                                 iconBg = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
-                                title = "Export Backup (JSON)",
+                                title = "Export Encrypted Backup",
                                 subtitle = "Save or share trees, profiles & memories",
-                                onClick = onExportJson,
+                                onClick = { onExportJson("") },
                                 testTag = "export_backup_button"
                             )
                         }
@@ -606,8 +706,8 @@ fun ProfileAndSettingsScreen(
                                 icon = Icons.Filled.Upload,
                                 iconTint = MaterialTheme.colorScheme.secondary,
                                 iconBg = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.75f),
-                                title = "Restore from Backup (JSON)",
-                                subtitle = "Validate & import a saved backup",
+                                title = "Restore from Backup",
+                                subtitle = "Decrypt & validate a saved backup",
                                 onClick = { showImportDialog = true },
                                 testTag = "import_backup_button"
                             )
@@ -735,7 +835,25 @@ fun ProfileAndSettingsScreen(
     if (!exportJsonOutput.isNullOrBlank()) {
         ExportBackupDialog(
             exportJsonOutput = exportJsonOutput,
+            onRegenerateWithPassphrase = { passphrase -> onExportJson(passphrase) },
             onDismiss = onClearExportJson
+        )
+    }
+
+    if (showSetPinDialog) {
+        SetAppPinDialog(
+            isUpdatingExisting = appLockEnabled,
+            onSavePin = onSetAppPin,
+            onDismiss = { showSetPinDialog = false }
+        )
+    }
+
+    if (showSecurityOverviewDialog) {
+        SecurityOverviewDialog(
+            appLockEnabled = appLockEnabled,
+            screenPrivacyEnabled = screenPrivacyEnabled,
+            isGuestMode = data.isGuestMode,
+            onDismiss = { showSecurityOverviewDialog = false }
         )
     }
 

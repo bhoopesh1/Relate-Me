@@ -1,6 +1,7 @@
 package com.example.ui.components
 
 import android.content.Intent
+import com.example.core.SecuritySanitizer
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -437,14 +438,15 @@ internal fun MemoryComposerPanel(
                         .testTag("folder_memory_story_input")
                 )
 
-                if (mediaUri.isNotBlank()) {
+                val safeMediaUri = SecuritySanitizer.sanitizeMediaUri(mediaUri)
+                if (safeMediaUri.isNotBlank()) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         AsyncImage(
-                            model = mediaUri,
+                            model = safeMediaUri,
                             contentDescription = "Selected memory photo",
                             contentScale = ContentScale.Crop,
                             modifier = Modifier
@@ -746,14 +748,15 @@ internal fun EditPersonMemoryDialog(
                         .testTag("edit_memory_story_input")
                 )
 
-                if (editMediaUri.isNotBlank()) {
+                val safeEditUri = SecuritySanitizer.sanitizeMediaUri(editMediaUri)
+                if (safeEditUri.isNotBlank()) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         AsyncImage(
-                            model = editMediaUri,
+                            model = safeEditUri,
                             contentDescription = "Memory photo preview",
                             contentScale = ContentScale.Crop,
                             modifier = Modifier

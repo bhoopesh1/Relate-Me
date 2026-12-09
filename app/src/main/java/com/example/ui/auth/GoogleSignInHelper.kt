@@ -9,6 +9,7 @@ import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.GetCredentialException
 import androidx.credentials.exceptions.NoCredentialException
+import com.example.BuildConfig
 import com.example.R
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
@@ -48,18 +49,18 @@ class GoogleSignInHelper(private val activityContext: Context) {
                 context = activityContext
             )
             handleCredential(result.credential)
-        } catch (e: NoCredentialException) {
-            Log.d(TAG, "No previously authorized Google credential found for silent sign-in.")
+        } catch (_: NoCredentialException) {
+            if (BuildConfig.DEBUG) Log.d(TAG, "No previously authorized Google credential found for silent sign-in.")
             Result.success(null)
-        } catch (e: GetCredentialCancellationException) {
+        } catch (_: GetCredentialCancellationException) {
             Result.success(null)
         } catch (e: GetCredentialException) {
-            Log.w(TAG, "Auto sign-in unavailable: ${e.message}")
+            if (BuildConfig.DEBUG) Log.w(TAG, "Auto sign-in unavailable: ${e.type}")
             Result.success(null)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.w(TAG, "Auto sign-in skipped: ${e.message}")
+            if (BuildConfig.DEBUG) Log.w(TAG, "Auto sign-in skipped: ${e.javaClass.simpleName}")
             Result.success(null)
         }
     }
@@ -80,16 +81,16 @@ class GoogleSignInHelper(private val activityContext: Context) {
             val user = handleCredential(result.credential).getOrThrow()
                 ?: return Result.failure(IllegalStateException("Google Sign-In did not return a Firebase user."))
             Result.success(user)
-        } catch (e: GetCredentialCancellationException) {
+        } catch (_: GetCredentialCancellationException) {
             Result.failure(IllegalStateException("Sign-in cancelled."))
         } catch (e: GetCredentialException) {
-            Log.e(TAG, "Google Sign-In failed: ${e.errorMessage}", e)
-            Result.failure(IllegalStateException("Google Sign-In failed: ${e.errorMessage ?: e.localizedMessage}"))
+            if (BuildConfig.DEBUG) Log.e(TAG, "Google Sign-In failed: ${e.type}", e)
+            Result.failure(IllegalStateException("Google Sign-In failed. Please verify your Google account and try again."))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.e(TAG, "Unexpected sign-in error", e)
-            Result.failure(IllegalStateException(e.localizedMessage ?: "Unable to sign in with Google."))
+            if (BuildConfig.DEBUG) Log.e(TAG, "Unexpected sign-in error", e)
+            Result.failure(IllegalStateException("Unable to complete Google Sign-In. Please try again."))
         }
     }
 

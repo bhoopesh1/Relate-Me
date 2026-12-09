@@ -540,3 +540,130 @@ test("Lending items CRUD, schema validation, filtered queries, and isolation", a
   );
 });
 
+test("Hardened defenses: block cross-tenant injection, memberUids hijacking, forged invites, and unsafe URIs", async () => {
+  await seedSpace();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const ts = pastDate(10000);
+
+  // 1. Cross-tenant injection: Bob cannot create a person/memory/privateContact inside Alice's space
+  await assertFails(
+    bobDb.collection("spaces").doc(SPACE_ID).collection("persons").doc("p_injected").set({
+      spaceId: SPACE_ID,
+      ownerId: BOB_UID,
+      memberUids: [BOB_UID],
+      fullName: "Attacker",
+      gender: "MALE",
+      birthOrder: "UNKNOWN",
+      living: true,
+      hiddenFromGuests: false,
+      version: 1,
+      updatedBy: BOB_UID,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // 2. Forged invitation: Bob cannot create an ADMIN invitation pointing to Alice's space
+  await assertFails(
+    bobDb.collection("invitations").doc("inv_forged").set({
+      spaceId: SPACE_ID,
+      treeId: "tree_1",
+      ownerId: BOB_UID,
+      role: "ADMIN",
+      tokenHash: "forgedhashvalue1234567890",
+      status: "PENDING",
+      expiresAtMillis: Date.now() + 86400000,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // 3. Unsafe URI scheme blocked in Person & Memory documents
+  await assertFails(
+    aliceDb.collection("spaces").doc(SPACE_ID).collection("persons").doc("p_xss").set({
+      spaceId: SPACE_ID,
+      ownerId: ALICE_UID,
+      memberUids: [ALICE_UID],
+      fullName: "Bad URI",
+      gender: "FEMALE",
+      birthOrder: "UNKNOWN",
+      living: true,
+      photoUri: "javascript:alert(1)",
+      hiddenFromGuests: false,
+      version: 1,
+      updatedBy: ALICE_UID,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // 4. Collaborator cannot hijack memberUids or spoof updatedBy on shared documents
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    await db.collection("spaces").doc(SPACE_ID).update({
+      memberUids: [ALICE_UID, BOB_UID],
+    });
+    await db.collection("spaces").doc(SPACE_ID).collection("persons").doc("p_shared").set({
+      spaceId: SPACE_ID,
+      ownerId: ALICE_UID,
+      memberUids: [ALICE_UID, BOB_UID],
+      fullName: "Shared Elder",
+      gender: "MALE",
+      birthOrder: "ELDER",
+      living: true,
+      hiddenFromGuests: false,
+      version: 1,
+      updatedBy: ALICE_UID,
+      createdAt: ts,
+      updatedAt: ts,
+    });
+  });
+
+  // Bob cannot drop Alice from memberUids
+  await assertFails(
+    bobDb.collection("spaces").doc(SPACE_ID).collection("persons").doc("p_shared").update({
+      memberUids: [BOB_UID],
+      version: 2,
+      updatedBy: BOB_UID,
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // Bob cannot spoof updatedBy as Alice
+  await assertFails(
+    bobDb.collection("spaces").doc(SPACE_ID).collection("persons").doc("p_shared").update({
+      nickname: "Hijacked",
+      version: 2,
+      updatedBy: ALICE_UID,
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // Legitimate collaborator update with own updatedBy succeeds
+  await assertSucceeds(
+    bobDb.collection("spaces").doc(SPACE_ID).collection("persons").doc("p_shared").update({
+      nickname: "Thatha",
+      version: 2,
+      updatedBy: BOB_UID,
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // Removing Bob from parent space immediately revokes subcollection writes
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    await context.firestore().collection("spaces").doc(SPACE_ID).update({
+      memberUids: [ALICE_UID],
+    });
+  });
+  await assertFails(
+    bobDb.collection("spaces").doc(SPACE_ID).collection("persons").doc("p_shared").update({
+      nickname: "Revoked",
+      version: 3,
+      updatedBy: BOB_UID,
+      updatedAt: pastDate(500),
+    })
+  );
+});
+
+

@@ -1,6 +1,7 @@
 package com.example.ui.components
 
 import androidx.compose.animation.AnimatedContent
+import com.example.core.SecuritySanitizer
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Spring
@@ -336,9 +337,10 @@ internal fun DynamicSpotlightMemoryCard(
                     }
                 }
 
-                if (memory.mediaUri.isNotBlank()) {
+                val safeMemUri = SecuritySanitizer.sanitizeMediaUri(memory.mediaUri)
+                if (safeMemUri.isNotBlank()) {
                     AsyncImage(
-                        model = memory.mediaUri,
+                        model = safeMemUri,
                         contentDescription = memory.title,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
@@ -743,9 +745,10 @@ internal fun SmartListsMemoryFeed(
                                                     fontWeight = FontWeight.Bold
                                                 )
 
-                                                if (mem.mediaUri.isNotBlank() && isRowExpanded) {
+                                                val safeRowUri = SecuritySanitizer.sanitizeMediaUri(mem.mediaUri)
+                                                if (safeRowUri.isNotBlank() && isRowExpanded) {
                                                     AsyncImage(
-                                                        model = mem.mediaUri,
+                                                        model = safeRowUri,
                                                         contentDescription = mem.title,
                                                         contentScale = ContentScale.Crop,
                                                         modifier = Modifier
@@ -1075,9 +1078,10 @@ internal fun TimelineMemoryFeed(
                                     }
                                 }
 
-                                if (mem.mediaUri.isNotBlank()) {
+                                val safeCardUri = SecuritySanitizer.sanitizeMediaUri(mem.mediaUri)
+                                if (safeCardUri.isNotBlank()) {
                                     AsyncImage(
-                                        model = mem.mediaUri,
+                                        model = safeCardUri,
                                         contentDescription = mem.title,
                                         contentScale = ContentScale.Crop,
                                         modifier = Modifier
@@ -1297,9 +1301,10 @@ internal fun MosaicMemoryGrid(
                                     }
                                 }
 
-                                if (mem.mediaUri.isNotBlank()) {
+                                val safeGridUri = SecuritySanitizer.sanitizeMediaUri(mem.mediaUri)
+                                if (safeGridUri.isNotBlank()) {
                                     AsyncImage(
-                                        model = mem.mediaUri,
+                                        model = safeGridUri,
                                         contentDescription = mem.title,
                                         contentScale = ContentScale.Crop,
                                         modifier = Modifier

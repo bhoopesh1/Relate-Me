@@ -84,6 +84,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -193,6 +194,7 @@ fun FamilyTreesScreen(
     onVisualModeChange: (VisualMode) -> Unit,
     onSwitchTree: (String) -> Unit,
     onOpenCreateTreeDialog: () -> Unit,
+    onCreateSubTreeForPerson: (Person) -> Unit = {},
     onEditTreeDetails: (FamilyTree) -> Unit = {},
     onToggleArchiveTree: (FamilyTree) -> Unit,
     onDeleteTree: (String) -> Unit,
@@ -232,7 +234,9 @@ fun FamilyTreesScreen(
     var showLinkExistingDialog by remember { mutableStateOf(false) }
     var showShareDialog by remember { mutableStateOf(false) }
     var showOtherFamiliesDialog by remember { mutableStateOf(false) }
+    var showSubTreeSwitcherDialog by remember { mutableStateOf(false) }
     var pendingDeleteTree by remember { mutableStateOf<FamilyTree?>(null) }
+    var inspectSubTreesTarget by remember { mutableStateOf<Pair<List<Person>, List<FamilyTree>>?>(null) }
     var highlightedPersonId by remember(data.referencePerson?.id) { mutableStateOf(data.referencePerson?.id) }
 
     var isControlsExpanded by rememberSaveable { mutableStateOf(false) }
@@ -243,6 +247,33 @@ fun FamilyTreesScreen(
             includeArchived = showArchived,
             spaceSelfPersonId = data.space.selfPersonId
         )
+    }
+
+    val subTreesByPersonId = remember(data.trees, showArchived) {
+        data.trees
+            .filter { (showArchived || !it.archived) && it.parentTreeId.isNotBlank() }
+            .groupBy { it.anchorPersonId.ifBlank { it.referencePersonId } }
+            .filterKeys { it.isNotBlank() }
+    }
+
+    val activeParentTree = remember(data.activeTree, data.trees) {
+        data.activeTree?.let { TreeConnectivityHelper.resolveParentTree(it, data.trees) }
+    }
+
+    val rootSuperTree = remember(data.activeTree, data.trees) {
+        data.activeTree?.let { TreeConnectivityHelper.rootSuperTree(it, data.trees) }
+    }
+
+    val otherSubTrees = remember(data.activeTree, data.trees, showArchived) {
+        TreeConnectivityHelper.otherSubTreesContextually(
+            activeTree = data.activeTree,
+            trees = data.trees,
+            includeArchived = showArchived
+        )
+    }
+
+    val directChildSubTrees = remember(data.activeTree, data.trees, showArchived) {
+        data.activeTree?.let { TreeConnectivityHelper.subTreesOfTree(it.id, data.trees, showArchived) }.orEmpty()
     }
 
     val treeConnectivityScope = remember(data.activeTree, data.trees, data.relationships, showArchived) {
@@ -356,6 +387,13 @@ fun FamilyTreesScreen(
                         val activeTitle = data.activeTree?.let {
                             if (it.archived) "${it.treeName} (Archived)" else "${it.treeName} (${it.personIds.size})"
                         } ?: "Family Trees & Network"
+                        val anchorHint = if (activeParentTree != null) {
+                            data.activeTree?.anchorPersonId?.takeIf { it.isNotBlank() }?.let { aid ->
+                                personById[aid]?.let { " • Anchor: ${PersonNameDisambiguator.displayName(it, data.displayNameByPersonId)}" }
+                            }.orEmpty()
+                        } else {
+                            ""
+                        }
                         Text(
                             text = activeTitle,
                             style = MaterialTheme.typography.titleSmall,
@@ -364,7 +402,7 @@ fun FamilyTreesScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "${treeViewMode.displayLabel} • ${visualMode.displayLabel}",
+                            text = "${treeViewMode.displayLabel} • ${visualMode.displayLabel}$anchorHint",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -379,6 +417,8 @@ fun FamilyTreesScreen(
                         },
                         shape = RoundedCornerShape(20.dp),
                         modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(20.dp))
                             .testTag("toggle_tree_controls_tab")
                             .clickable { isControlsExpanded = !isControlsExpanded }
                     ) {
@@ -388,7 +428,11 @@ fun FamilyTreesScreen(
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Text(
-                                text = if (isControlsExpanded) "Hide Tab" else "Trees & Options",
+                                text = when {
+                                    isControlsExpanded -> "Hide Tab"
+                                    activeParentTree != null -> "Super & Sub-Trees"
+                                    else -> "Trees & Options"
+                                },
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.SemiBold,
                                 color = if (isControlsExpanded) {
@@ -409,6 +453,82 @@ fun FamilyTreesScreen(
                                 },
                                 modifier = Modifier.size(18.dp)
                             )
+                        }
+                    }
+                }
+                if (activeParentTree != null) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.32f))
+                            .padding(horizontal = 12.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surface,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { onSwitchTree(activeParentTree.id) }
+                                .testTag("subtree_super_tree_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.KeyboardArrowUp,
+                                    contentDescription = "Switch to super tree",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = "Super: ${activeParentTree.treeName}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        Surface(
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { showSubTreeSwitcherDialog = true }
+                                .testTag("subtree_other_subtrees_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.SwapHoriz,
+                                    contentDescription = "Switch to other sub-tree",
+                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = "Other Sub-Trees (${otherSubTrees.size})",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     }
                 }
@@ -517,12 +637,16 @@ fun FamilyTreesScreen(
                     highlightedPersonId = highlightedPersonId,
                     relationsByPersonId = graphRelationsByPersonId,
                     displayNameByPersonId = data.displayNameByPersonId,
+                    subTreesByPersonId = subTreesByPersonId,
                     visualMode = visualMode,
                     treeViewMode = treeViewMode,
                     onTreeViewModeChange = onTreeViewModeChange,
                     onNodeClick = { person ->
                         highlightedPersonId = person.id
                         onOpenPerson(person.id)
+                    },
+                    onSubTreesBadgeClick = { anchorPersons, subTrees ->
+                        inspectSubTreesTarget = anchorPersons to subTrees
                     },
                     onCreateBlockRelationship = onCreateBlockRelationship,
                     onSetNoDirectConnection = onSetNoDirectConnection,
@@ -699,6 +823,7 @@ fun FamilyTreesScreen(
                                                 p.fullName.contains(q, ignoreCase = true) ||
                                                     data.displayNameByPersonId[p.id]?.contains(q, ignoreCase = true) == true ||
                                                     p.nickname.contains(q, ignoreCase = true) ||
+                                                    p.place.contains(q, ignoreCase = true) ||
                                                     p.city.contains(q, ignoreCase = true) ||
                                                     p.district.contains(q, ignoreCase = true) ||
                                                     p.state.contains(q, ignoreCase = true) ||
@@ -803,7 +928,7 @@ fun FamilyTreesScreen(
                                 }
                             }
 
-                            // Branch Chips: My Immediate Family first, and all remaining families inside Others
+                            // Branch Chips: switch cleanly to Super Tree & Other Sub-Trees when viewing a sub-tree
                             val primaryTree = partitionedTrees.primaryImmediateTree
                             val otherTrees = partitionedTrees.otherTrees
                             val hasAnyOtherTrees = otherTrees.isNotEmpty() ||
@@ -811,53 +936,176 @@ fun FamilyTreesScreen(
                             val activeOtherTree = data.activeTree?.takeIf { it.id != primaryTree?.id }
 
                             if (treeSearch.isBlank()) {
-                                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    if (primaryTree != null) {
-                                        item(key = primaryTree.id) {
+                                if (activeParentTree != null) {
+                                    Text(
+                                        text = "Super Tree & Other Sub-Trees:",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        item(key = "chip_super_${activeParentTree.id}") {
                                             FilterChip(
-                                                selected = primaryTree.id == data.activeTree?.id,
-                                                onClick = { onSwitchTree(primaryTree.id) },
-                                                label = {
-                                                    Text(
-                                                        text = if (primaryTree.archived) {
-                                                            "${primaryTree.treeName} (Archived)"
-                                                        } else {
-                                                            "${primaryTree.treeName} (${primaryTree.personIds.size})"
-                                                        },
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis
-                                                    )
+                                                selected = false,
+                                                onClick = {
+                                                    onSwitchTree(activeParentTree.id)
+                                                    isControlsExpanded = false
                                                 },
-                                                modifier = Modifier.testTag("tree_chip_immediate")
-                                            )
-                                        }
-                                    }
-                                    if (hasAnyOtherTrees) {
-                                        item(key = "other_families_chip") {
-                                            val othersCount = otherTrees.size
-                                            FilterChip(
-                                                selected = activeOtherTree != null,
-                                                onClick = { showOtherFamiliesDialog = true },
-                                                label = {
-                                                    Text(
-                                                        text = if (activeOtherTree != null) {
-                                                            "Others ($othersCount) • ${activeOtherTree.treeName}"
-                                                        } else {
-                                                            "Others ($othersCount)"
-                                                        },
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis
-                                                    )
-                                                },
-                                                trailingIcon = {
+                                                leadingIcon = {
                                                     Icon(
-                                                        Icons.Filled.KeyboardArrowDown,
-                                                        contentDescription = "Select or search other families",
+                                                        Icons.Filled.KeyboardArrowUp,
+                                                        contentDescription = null,
                                                         modifier = Modifier.size(16.dp)
                                                     )
                                                 },
-                                                modifier = Modifier.testTag("tree_chip_others")
+                                                label = {
+                                                    Text(
+                                                        text = "Super Tree: ${activeParentTree.treeName}",
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                },
+                                                modifier = Modifier.testTag("tree_chip_super_tree")
                                             )
+                                        }
+                                        if (rootSuperTree != null && rootSuperTree.id != activeParentTree.id) {
+                                            item(key = "chip_root_super_${rootSuperTree.id}") {
+                                                FilterChip(
+                                                    selected = false,
+                                                    onClick = {
+                                                        onSwitchTree(rootSuperTree.id)
+                                                        isControlsExpanded = false
+                                                    },
+                                                    label = {
+                                                        Text(
+                                                            text = "Root Super: ${rootSuperTree.treeName}",
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    },
+                                                    modifier = Modifier.testTag("tree_chip_root_super_tree")
+                                                )
+                                            }
+                                        }
+                                        item(key = "chip_other_subtrees_picker") {
+                                            FilterChip(
+                                                selected = showSubTreeSwitcherDialog,
+                                                onClick = { showSubTreeSwitcherDialog = true },
+                                                leadingIcon = {
+                                                    Icon(
+                                                        Icons.Filled.SwapHoriz,
+                                                        contentDescription = null,
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                },
+                                                label = {
+                                                    Text(
+                                                        text = "Other Sub-Trees (${otherSubTrees.size})",
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                },
+                                                modifier = Modifier.testTag("tree_chip_other_subtrees")
+                                            )
+                                        }
+                                        items(otherSubTrees.take(3), key = { "inline_sub_${it.id}" }) { siblingOrChild ->
+                                            FilterChip(
+                                                selected = false,
+                                                onClick = {
+                                                    onSwitchTree(siblingOrChild.id)
+                                                    isControlsExpanded = false
+                                                },
+                                                label = {
+                                                    Text(
+                                                        text = "${siblingOrChild.treeName} (${siblingOrChild.personIds.size})",
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                },
+                                                modifier = Modifier.testTag("tree_chip_other_sub_${siblingOrChild.id}")
+                                            )
+                                        }
+                                        item(key = "chip_all_trees_picker") {
+                                            FilterChip(
+                                                selected = false,
+                                                onClick = { showOtherFamiliesDialog = true },
+                                                label = { Text("All Trees", maxLines = 1) },
+                                                modifier = Modifier.testTag("tree_chip_all_trees")
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        if (primaryTree != null) {
+                                            item(key = primaryTree.id) {
+                                                FilterChip(
+                                                    selected = primaryTree.id == data.activeTree?.id,
+                                                    onClick = { onSwitchTree(primaryTree.id) },
+                                                    label = {
+                                                        Text(
+                                                            text = if (primaryTree.archived) {
+                                                                "${primaryTree.treeName} (Archived)"
+                                                            } else {
+                                                                "${primaryTree.treeName} (${primaryTree.personIds.size})"
+                                                            },
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    },
+                                                    modifier = Modifier.testTag("tree_chip_immediate")
+                                                )
+                                            }
+                                        }
+                                        if (hasAnyOtherTrees) {
+                                            item(key = "other_families_chip") {
+                                                val othersCount = otherTrees.size
+                                                FilterChip(
+                                                    selected = activeOtherTree != null,
+                                                    onClick = { showOtherFamiliesDialog = true },
+                                                    label = {
+                                                        Text(
+                                                            text = if (activeOtherTree != null) {
+                                                                "Others ($othersCount) • ${activeOtherTree.treeName}"
+                                                            } else {
+                                                                "Others ($othersCount)"
+                                                            },
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    },
+                                                    trailingIcon = {
+                                                        Icon(
+                                                            Icons.Filled.KeyboardArrowDown,
+                                                            contentDescription = "Select or search other families",
+                                                            modifier = Modifier.size(16.dp)
+                                                        )
+                                                    },
+                                                    modifier = Modifier.testTag("tree_chip_others")
+                                                )
+                                            }
+                                        }
+                                        if (directChildSubTrees.isNotEmpty()) {
+                                            item(key = "child_subtrees_chip") {
+                                                FilterChip(
+                                                    selected = false,
+                                                    onClick = { showSubTreeSwitcherDialog = true },
+                                                    leadingIcon = {
+                                                        Icon(
+                                                            Icons.Filled.AccountTree,
+                                                            contentDescription = null,
+                                                            modifier = Modifier.size(16.dp)
+                                                        )
+                                                    },
+                                                    label = {
+                                                        Text(
+                                                            text = "Sub-Trees (${directChildSubTrees.size})",
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    },
+                                                    modifier = Modifier.testTag("tree_chip_child_subtrees")
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -1047,6 +1295,35 @@ fun FamilyTreesScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    if (activeParentTree != null) {
+                        Button(
+                            onClick = {
+                                showTreeActionsDialog = false
+                                isControlsExpanded = false
+                                onSwitchTree(activeParentTree.id)
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("manage_switch_super_tree_button")
+                        ) {
+                            Icon(Icons.Filled.KeyboardArrowUp, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Switch to Super Tree (${activeParentTree.treeName})")
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                showTreeActionsDialog = false
+                                showSubTreeSwitcherDialog = true
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("manage_browse_other_subtrees_button")
+                        ) {
+                            Icon(Icons.Filled.SwapHoriz, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Other Sub-Trees (${otherSubTrees.size})")
+                        }
+                    }
                     Button(
                         onClick = {
                             showTreeActionsDialog = false
@@ -1402,6 +1679,389 @@ fun FamilyTreesScreen(
             onDismiss = { pendingDeleteTree = null }
         )
     }
+
+    inspectSubTreesTarget?.let { (anchorPersons, subTrees) ->
+        val adaptiveMetrics = LocalAdaptiveScreenMetrics.current
+        val anchorNames = anchorPersons.joinToString(", ") {
+            PersonNameDisambiguator.displayName(it, data.displayNameByPersonId)
+        }
+        val defaultAnchor = anchorPersons.firstOrNull()
+        AlertDialog(
+            onDismissRequest = { inspectSubTreesTarget = null },
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+            modifier = responsiveDialogModifier(),
+            title = {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(Icons.Filled.AccountTree, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Text(
+                        text = if (subTrees.size == 1) "Sub-Tree (1)" else "Sub-Trees (${subTrees.size})",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            },
+            text = {
+                LazyColumn(
+                    modifier = Modifier.heightIn(max = adaptiveMetrics.dialogMaxBodyHeight),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    item {
+                        Text(
+                            text = "Sub-trees linked from $anchorNames:",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    items(subTrees, key = { it.id }) { subTree ->
+                        val parentName = data.trees.firstOrNull { it.id == subTree.parentTreeId }?.treeName
+                        val anchorPerson = subTree.anchorPersonId.takeIf { it.isNotBlank() }?.let { aid ->
+                            personById[aid]?.let { PersonNameDisambiguator.displayName(it, data.displayNameByPersonId) }
+                        }
+                        Card(
+                            shape = RoundedCornerShape(14.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("subtree_chooser_item_${subTree.id}")
+                                .clickable {
+                                    inspectSubTreesTarget = null
+                                    onSwitchTree(subTree.id)
+                                }
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = subTree.treeName,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    val infoParts = listOfNotNull(
+                                        parentName?.let { "Main: $it" },
+                                        anchorPerson?.let { "From: $it" },
+                                        "${subTree.personIds.size} members"
+                                    ).joinToString(" • ")
+                                    Text(
+                                        text = infoParts,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    if (subTree.description.isNotBlank()) {
+                                        Text(
+                                            text = subTree.description,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                                Button(
+                                    onClick = {
+                                        inspectSubTreesTarget = null
+                                        onSwitchTree(subTree.id)
+                                    },
+                                    modifier = Modifier.testTag("open_subtree_${subTree.id}")
+                                ) {
+                                    Text("Open")
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                if (defaultAnchor != null) {
+                    Button(
+                        onClick = {
+                            inspectSubTreesTarget = null
+                            onCreateSubTreeForPerson(defaultAnchor)
+                        },
+                        modifier = Modifier.testTag("dialog_add_subtree_button")
+                    ) {
+                        Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("New Sub-Tree")
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { inspectSubTreesTarget = null }) { Text("Close") }
+            }
+        )
+    }
+
+    if (showSubTreeSwitcherDialog) {
+        val adaptiveMetrics = LocalAdaptiveScreenMetrics.current
+        val currentActiveTree = data.activeTree
+        val currentAnchorPerson = currentActiveTree?.anchorPersonId?.takeIf { it.isNotBlank() }?.let { personById[it] }
+        val hierarchySubTrees = remember(activeParentTree, otherSubTrees, directChildSubTrees) {
+            if (activeParentTree != null) otherSubTrees else directChildSubTrees
+        }
+        AlertDialog(
+            onDismissRequest = { showSubTreeSwitcherDialog = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+            modifier = responsiveDialogModifier().testTag("subtree_hierarchy_dialog"),
+            title = {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(Icons.Filled.AccountTree, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Text(
+                        text = if (activeParentTree != null) "Super Tree & Other Sub-Trees" else "Sub-Trees of ${currentActiveTree?.treeName ?: "Tree"}",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            },
+            text = {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 140.dp, max = adaptiveMetrics.dialogMaxBodyHeight),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (activeParentTree != null) {
+                        item(key = "hierarchy_super_section_title") {
+                            Text(
+                                text = "Super Tree",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        item(key = "hierarchy_super_${activeParentTree.id}") {
+                            Card(
+                                shape = RoundedCornerShape(14.dp),
+                                colors = CardDefaults.cardColors(
+                                    containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                                ),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .clickable {
+                                        showSubTreeSwitcherDialog = false
+                                        isControlsExpanded = false
+                                        onSwitchTree(activeParentTree.id)
+                                    }
+                                    .testTag("switch_to_super_tree_${activeParentTree.id}")
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Filled.KeyboardArrowUp,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(
+                                            text = activeParentTree.treeName,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = "Parent Super Tree • ${activeParentTree.personIds.size} members",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                    Button(
+                                        onClick = {
+                                            showSubTreeSwitcherDialog = false
+                                            isControlsExpanded = false
+                                            onSwitchTree(activeParentTree.id)
+                                        }
+                                    ) { Text("Open") }
+                                }
+                            }
+                        }
+                        if (rootSuperTree != null && rootSuperTree.id != activeParentTree.id) {
+                            item(key = "hierarchy_root_super_${rootSuperTree.id}") {
+                                Card(
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = CardDefaults.cardColors(
+                                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                                    ),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .clickable {
+                                            showSubTreeSwitcherDialog = false
+                                            isControlsExpanded = false
+                                            onSwitchTree(rootSuperTree.id)
+                                        }
+                                        .testTag("switch_to_root_super_tree_${rootSuperTree.id}")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            Text(
+                                                text = rootSuperTree.treeName,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            Text(
+                                                text = "Top Root Super Tree • ${rootSuperTree.personIds.size} members",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        OutlinedButton(
+                                            onClick = {
+                                                showSubTreeSwitcherDialog = false
+                                                isControlsExpanded = false
+                                                onSwitchTree(rootSuperTree.id)
+                                            }
+                                        ) { Text("Open") }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    item(key = "hierarchy_other_subtrees_title") {
+                        Text(
+                            text = if (activeParentTree != null) {
+                                "Other Sub-Trees (${hierarchySubTrees.size})"
+                            } else {
+                                "Connected Sub-Trees (${hierarchySubTrees.size})"
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.secondary
+                        )
+                    }
+
+                    if (hierarchySubTrees.isEmpty()) {
+                        item(key = "hierarchy_empty_subtrees") {
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = if (activeParentTree != null) {
+                                        "No other sub-trees yet. You can create another sub-tree or return to your super tree above."
+                                    } else {
+                                        "No sub-trees anchored from this tree yet."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(12.dp)
+                                )
+                            }
+                        }
+                    } else {
+                        items(hierarchySubTrees, key = { "hierarchy_sub_${it.id}" }) { subTree ->
+                            val relationKind = when {
+                                currentActiveTree != null && subTree.parentTreeId == currentActiveTree.id -> "Child Sub-Tree"
+                                currentActiveTree != null && subTree.parentTreeId == currentActiveTree.parentTreeId -> "Sibling Sub-Tree"
+                                else -> "Sub-Tree"
+                            }
+                            val parentName = data.trees.firstOrNull { it.id == subTree.parentTreeId }?.treeName
+                            val anchorName = subTree.anchorPersonId.takeIf { it.isNotBlank() }?.let { aid ->
+                                personById[aid]?.let { PersonNameDisambiguator.displayName(it, data.displayNameByPersonId) }
+                            }
+                            Card(
+                                shape = RoundedCornerShape(14.dp),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .clickable {
+                                        showSubTreeSwitcherDialog = false
+                                        isControlsExpanded = false
+                                        onSwitchTree(subTree.id)
+                                    }
+                                    .testTag("switch_to_other_subtree_${subTree.id}")
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(
+                                            text = subTree.treeName,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        val meta = listOfNotNull(
+                                            relationKind,
+                                            parentName?.let { "Super: $it" },
+                                            anchorName?.let { "From: $it" },
+                                            "${subTree.personIds.size} members"
+                                        ).joinToString(" • ")
+                                        Text(
+                                            text = meta,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.secondary
+                                        )
+                                    }
+                                    OutlinedButton(
+                                        onClick = {
+                                            showSubTreeSwitcherDialog = false
+                                            isControlsExpanded = false
+                                            onSwitchTree(subTree.id)
+                                        }
+                                    ) { Text("Open") }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (currentAnchorPerson != null) {
+                        OutlinedButton(
+                            onClick = {
+                                showSubTreeSwitcherDialog = false
+                                onCreateSubTreeForPerson(currentAnchorPerson)
+                            },
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        ) {
+                            Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("New Sub-Tree")
+                        }
+                    }
+                    Button(
+                        onClick = {
+                            showSubTreeSwitcherDialog = false
+                            showOtherFamiliesDialog = true
+                        },
+                        modifier = Modifier.heightIn(min = 48.dp)
+                    ) {
+                        Text("All Trees")
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showSubTreeSwitcherDialog = false },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) { Text("Close") }
+            }
+        )
+    }
 }
 
 @Composable
@@ -1417,22 +2077,22 @@ private fun LegendDot(label: String, color: Color) {
 }
 
 private object GraphMetrics {
-    val SingleCardW = 132.dp
-    val SingleCardHalfW = 66.dp
-    val SingleCardHalfH = 35.dp
+    val SingleCardW = 136.dp
+    val SingleCardHalfW = 68.dp
+    val SingleCardHalfH = 40.dp
 
-    val BlockCardW = 178.dp
-    val BlockCardHalfW = 89.dp
-    val BlockCardHalfH = 40.dp
+    val BlockCardW = 182.dp
+    val BlockCardHalfW = 91.dp
+    val BlockCardHalfH = 45.dp
 
-    // Sleek compact card proportions (wider than tall, ~1.9:1) for individual & split family blocks
-    val SplitCardW = 132.dp
-    val SplitCardH = 70.dp
-    val SplitCardHalfW = 66.dp
-    val SplitCardHalfH = 35.dp
+    // Sleek compact card proportions (wider than tall, ~1.8:1) for individual & split family blocks
+    val SplitCardW = 136.dp
+    val SplitCardH = 78.dp
+    val SplitCardHalfW = 68.dp
+    val SplitCardHalfH = 39.dp
 
-    val SplitColGap = 158.dp
-    val SplitRowGap = 114.dp
+    val SplitColGap = 162.dp
+    val SplitRowGap = 122.dp
     val MergeAboveRow = 56.dp
 
     val BoxPadX = 12.dp
@@ -1456,10 +2116,12 @@ private fun InteractiveGraphCanvas(
     highlightedPersonId: String?,
     relationsByPersonId: Map<String, List<ResolvedRelation>>,
     displayNameByPersonId: Map<String, String> = emptyMap(),
+    subTreesByPersonId: Map<String, List<FamilyTree>> = emptyMap(),
     visualMode: VisualMode,
     treeViewMode: TreeViewMode = TreeViewMode.SINGLE_BRANCH,
     onTreeViewModeChange: (TreeViewMode) -> Unit = {},
     onNodeClick: (Person) -> Unit,
+    onSubTreesBadgeClick: (anchorPersons: List<Person>, subTrees: List<FamilyTree>) -> Unit = { _, _ -> },
     onCreateBlockRelationship: (
         personAId: String,
         personBId: String,
@@ -2519,6 +3181,39 @@ private fun InteractiveGraphCanvas(
                                         anniversaryDate = anniversaryByPersonId[person.id].orEmpty(),
                                         accentColor = vitalAccent
                                     )
+                                    val personSubTrees = subTreesByPersonId[person.id].orEmpty()
+                                    if (personSubTrees.isNotEmpty()) {
+                                        Surface(
+                                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
+                                            shape = RoundedCornerShape(6.dp),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("graph_subtree_badge_${unit.unitId}")
+                                                .clickable { onSubTreesBadgeClick(listOf(person), personSubTrees) }
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.5.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.AccountTree,
+                                                    contentDescription = "Sub-Trees",
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(10.dp)
+                                                )
+                                                Text(
+                                                    text = if (personSubTrees.size == 1) "1 Sub-Tree" else "${personSubTrees.size} Sub-Trees",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontSize = 9.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                    }
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -2753,6 +3448,43 @@ private fun InteractiveGraphCanvas(
                                                 anniversaryDate = blockAnniv,
                                                 accentColor = vitalBlockAccent
                                             )
+                                            val blockSubTrees = remember(unit.members, subTreesByPersonId) {
+                                                unit.members.flatMap { m -> subTreesByPersonId[m.id].orEmpty() }.distinctBy { it.id }
+                                            }
+                                            if (blockSubTrees.isNotEmpty()) {
+                                                val anchorMembers = unit.members.filter { m -> subTreesByPersonId[m.id].orEmpty().isNotEmpty() }
+                                                    .ifEmpty { unit.members }
+                                                Surface(
+                                                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
+                                                    shape = RoundedCornerShape(6.dp),
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .testTag("graph_subtree_badge_$unitId")
+                                                        .clickable { onSubTreesBadgeClick(anchorMembers, blockSubTrees) }
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.5.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Filled.AccountTree,
+                                                            contentDescription = "Sub-Trees",
+                                                            tint = MaterialTheme.colorScheme.primary,
+                                                            modifier = Modifier.size(10.dp)
+                                                        )
+                                                        Text(
+                                                            text = if (blockSubTrees.size == 1) "1 Sub-Tree" else "${blockSubTrees.size} Sub-Trees",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            fontSize = 9.sp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    }
+                                                }
+                                            }
                                             Row(
                                                 modifier = Modifier.fillMaxWidth(),
                                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -2828,12 +3560,15 @@ private fun InteractiveGraphCanvas(
                                 unit.members.forEach { member ->
                                     key(member.id) {
                                         val relOffset = splitLayout?.memberOffsets?.get(member.id) ?: Offset.Zero
+                                        val memberSubTrees = subTreesByPersonId[member.id].orEmpty()
                                         SplitGraphPersonCard(
                                             person = member,
                                             isReference = member.id == referencePersonId,
                                             relations = relationsByPersonId[member.id].orEmpty(),
                                             displayName = PersonNameDisambiguator.displayName(member, displayNameByPersonId),
                                             anniversaryDate = anniversaryByPersonId[member.id].orEmpty(),
+                                            subTreeCount = memberSubTrees.size,
+                                            onOpenSubTrees = { onSubTreesBadgeClick(listOf(member), memberSubTrees) },
                                             modifier = Modifier
                                                 .unboundedRequiredSize(width = splitCardW, height = splitCardH)
                                                 .graphicsLayer {
@@ -3485,6 +4220,8 @@ private fun SplitGraphPersonCard(
     relations: List<ResolvedRelation>,
     displayName: String = person.fullName,
     anniversaryDate: String = "",
+    subTreeCount: Int = 0,
+    onOpenSubTrees: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val activeRelations = relations.filter { it.kinshipKey != KinshipKey.NO_VISIBLE_CONNECTION }
@@ -3566,6 +4303,39 @@ private fun SplitGraphPersonCard(
                     anniversaryDate = anniversaryDate,
                     accentColor = vitalAccent
                 )
+            }
+            if (subTreeCount > 0) {
+                Spacer(Modifier.height(2.dp))
+                Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
+                    shape = RoundedCornerShape(6.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("graph_split_subtree_badge_${person.id}")
+                        .clickable { onOpenSubTrees() }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.AccountTree,
+                            contentDescription = "Sub-Trees",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(9.dp)
+                        )
+                        Text(
+                            text = if (subTreeCount == 1) "Sub-Tree (1)" else "Sub-Trees ($subTreeCount)",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontSize = 8.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
             }
             Spacer(Modifier.weight(1f))
             Row(

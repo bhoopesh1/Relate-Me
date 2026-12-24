@@ -103,6 +103,8 @@ service cloud.firestore {
              (!('description' in data) || (data.description is string && data.description.size() <= 500)) &&
              (!('branchCategory' in data) || (data.branchCategory is string && data.branchCategory.size() <= 64)) &&
              (!('referencePersonId' in data) || (data.referencePersonId is string && data.referencePersonId.size() <= 128)) &&
+             (!('parentTreeId' in data) || (data.parentTreeId is string && data.parentTreeId.size() <= 128)) &&
+             (!('anchorPersonId' in data) || (data.anchorPersonId is string && data.anchorPersonId.size() <= 128)) &&
              (!('rootPersonIds' in data) || isValidStringList(data.rootPersonIds, 50, 128)) &&
              (!('personIds' in data) || isValidStringList(data.personIds, 500, 128)) &&
              data.archived is bool &&
@@ -122,6 +124,7 @@ service cloud.firestore {
              data.gender in ['MALE', 'FEMALE', 'NON_BINARY', 'OTHER', 'UNKNOWN'] &&
              (!('birthDate' in data) || (data.birthDate is string && data.birthDate.size() <= 32)) &&
              (!('deathDate' in data) || (data.deathDate is string && data.deathDate.size() <= 32)) &&
+             (!('age' in data) || (data.age is string && data.age.size() <= 32)) &&
              data.birthOrder in ['ELDER', 'YOUNGER', 'UNKNOWN'] &&
              (!('birthOrderRank' in data) || (data.birthOrderRank is int && data.birthOrderRank >= 0 && data.birthOrderRank <= 100)) &&
              data.living is bool &&
@@ -130,6 +133,7 @@ service cloud.firestore {
              (!('state' in data) || (data.state is string && data.state.size() <= 100)) &&
              (!('district' in data) || (data.district is string && data.district.size() <= 100)) &&
              (!('city' in data) || (data.city is string && data.city.size() <= 100)) &&
+             (!('place' in data) || (data.place is string && data.place.size() <= 120)) &&
              (!('occupation' in data) || (data.occupation is string && data.occupation.size() <= 120)) &&
              (!('languagesSpoken' in data) || isValidStringList(data.languagesSpoken, 25, 32)) &&
              (!('notes' in data) || (data.notes is string && data.notes.size() <= 2000)) &&
@@ -306,7 +310,7 @@ service cloud.firestore {
                          incoming().ownerId == request.auth.uid &&
                          request.auth.uid in incoming().memberUids &&
                          incoming().keys().hasAll(['spaceId', 'ownerId', 'memberUids', 'treeName', 'archived', 'approvalRequired', 'version', 'updatedBy', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['spaceId', 'ownerId', 'memberUids', 'treeName', 'description', 'branchCategory', 'referencePersonId', 'rootPersonIds', 'personIds', 'archived', 'approvalRequired', 'version', 'updatedBy', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['spaceId', 'ownerId', 'memberUids', 'treeName', 'description', 'branchCategory', 'referencePersonId', 'parentTreeId', 'anchorPersonId', 'rootPersonIds', 'personIds', 'archived', 'approvalRequired', 'version', 'updatedBy', 'createdAt', 'updatedAt']) &&
                          isValidFamilyTree(incoming(), spaceId) &&
                          isParentSpaceMember(spaceId);
         allow update: if isSignedIn() && isValidId(spaceId) && isValidId(treeId) &&
@@ -318,7 +322,7 @@ service cloud.firestore {
                          incoming().version >= existing().version &&
                          canManageSubdocMemberUids() &&
                          isValidFamilyTree(incoming(), spaceId) &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['treeName', 'description', 'branchCategory', 'referencePersonId', 'rootPersonIds', 'personIds', 'archived', 'approvalRequired', 'memberUids', 'version', 'updatedBy', 'updatedAt']);
+                         incoming().diff(existing()).affectedKeys().hasOnly(['treeName', 'description', 'branchCategory', 'referencePersonId', 'parentTreeId', 'anchorPersonId', 'rootPersonIds', 'personIds', 'archived', 'approvalRequired', 'memberUids', 'version', 'updatedBy', 'updatedAt']);
         allow delete: if isSignedIn() && isValidId(spaceId) && isValidId(treeId) && existing().ownerId == request.auth.uid;
       }
 
@@ -329,7 +333,7 @@ service cloud.firestore {
                          incoming().ownerId == request.auth.uid &&
                          request.auth.uid in incoming().memberUids &&
                          incoming().keys().hasAll(['spaceId', 'ownerId', 'memberUids', 'fullName', 'gender', 'birthOrder', 'living', 'hiddenFromGuests', 'version', 'updatedBy', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['spaceId', 'ownerId', 'memberUids', 'fullName', 'nickname', 'gender', 'birthDate', 'deathDate', 'birthOrder', 'birthOrderRank', 'living', 'photoUri', 'country', 'state', 'district', 'city', 'occupation', 'languagesSpoken', 'notes', 'hiddenFromGuests', 'version', 'updatedBy', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['spaceId', 'ownerId', 'memberUids', 'fullName', 'nickname', 'gender', 'birthDate', 'deathDate', 'age', 'birthOrder', 'birthOrderRank', 'living', 'photoUri', 'country', 'state', 'district', 'city', 'place', 'occupation', 'languagesSpoken', 'notes', 'hiddenFromGuests', 'version', 'updatedBy', 'createdAt', 'updatedAt']) &&
                          isValidPerson(incoming(), spaceId) &&
                          isParentSpaceMember(spaceId);
         allow update: if isSignedIn() && isValidId(spaceId) && isValidId(personId) &&
@@ -341,7 +345,7 @@ service cloud.firestore {
                          incoming().version >= existing().version &&
                          canManageSubdocMemberUids() &&
                          isValidPerson(incoming(), spaceId) &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'nickname', 'gender', 'birthDate', 'deathDate', 'birthOrder', 'birthOrderRank', 'living', 'photoUri', 'country', 'state', 'district', 'city', 'occupation', 'languagesSpoken', 'notes', 'hiddenFromGuests', 'memberUids', 'version', 'updatedBy', 'updatedAt']);
+                         incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'nickname', 'gender', 'birthDate', 'deathDate', 'age', 'birthOrder', 'birthOrderRank', 'living', 'photoUri', 'country', 'state', 'district', 'city', 'place', 'occupation', 'languagesSpoken', 'notes', 'hiddenFromGuests', 'memberUids', 'version', 'updatedBy', 'updatedAt']);
         allow delete: if isSignedIn() && isValidId(spaceId) && isValidId(personId) && existing().ownerId == request.auth.uid;
       }
 

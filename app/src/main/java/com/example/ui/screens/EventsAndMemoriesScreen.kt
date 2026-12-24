@@ -1,14 +1,9 @@
 package com.example.ui.screens
 
-import android.Manifest
-import android.content.Intent
-import android.os.Build
-import com.example.core.SecuritySanitizer
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,14 +20,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Cake
 import androidx.compose.material.icons.filled.DeleteOutline
@@ -40,32 +32,22 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Event
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.NotificationsActive
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExposedDropdownMenuBox
-import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -73,31 +55,41 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
+import com.example.core.SecuritySanitizer
 import com.example.domain.engine.DateFormatHelper
 import com.example.domain.engine.LendingFilter
 import com.example.domain.engine.LendingTrackerHelper
+import com.example.domain.engine.MilestoneDisplayItem
 import com.example.domain.engine.MilestoneEventsHelper
 import com.example.domain.engine.MilestoneFilter
+import com.example.domain.engine.PersonMemoriesHelper
 import com.example.domain.engine.PersonNameDisambiguator
 import com.example.domain.model.EventType
+import com.example.domain.model.FamilyEvent
+import com.example.domain.model.FamilyMemory
 import com.example.domain.model.Gender
 import com.example.domain.model.LendingDirection
 import com.example.domain.model.LendingRecord
+import com.example.domain.model.MemoryEmotionColor
 import com.example.domain.model.MemoryType
 import com.example.domain.model.Person
 import com.example.domain.model.Relationship
 import com.example.ui.components.ActiveSpaceSwitcherChip
+import com.example.ui.components.AddOrEditEventDialog
+import com.example.ui.components.AddOrEditMemoryDialog
+import com.example.ui.components.ConfirmDeleteDialog
+import com.example.ui.components.LendingDetailDialog
+import com.example.ui.components.MemoryDetailDialog
+import com.example.ui.components.MemoryEmotionBadge
+import com.example.ui.components.MemoryTypePill
+import com.example.ui.components.MilestoneDetailDialog
 import com.example.ui.theme.DeceasedAccent
 import com.example.ui.theme.DeceasedContainer
-import com.example.ui.theme.LocalAdaptiveScreenMetrics
 import com.example.ui.theme.LocalAppDateFormat
 import com.example.ui.theme.RoseCoral
 import com.example.ui.theme.RoseCoralSoft
@@ -105,17 +97,21 @@ import com.example.ui.theme.SageTeal
 import com.example.ui.theme.SageTealSoft
 import com.example.ui.theme.WarmGold
 import com.example.ui.theme.WarmGoldSoft
-import com.example.ui.theme.responsiveDialogModifier
 import com.example.ui.viewmodel.WorkspaceData
-import java.util.TimeZone
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun EventsAndMemoriesScreen(
     data: WorkspaceData,
     onSaveEvent: (String, String, EventType, String, String, String, Boolean) -> Unit,
+    onUpdateEvent: (FamilyEvent, String, String, EventType, String, String, String, Boolean) -> Unit = { _, _, _, _, _, _, _, _ -> },
     onDeleteEvent: (String) -> Unit,
     onSaveMemory: (String, String, MemoryType, String, String, List<String>) -> Unit,
+    onSaveMemoryWithEmotion: (String, String, MemoryType, String, String, List<String>, MemoryEmotionColor) -> Unit = { t, d, mt, ed, uri, ids, _ ->
+        onSaveMemory(t, d, mt, ed, uri, ids)
+    },
+    onUpdateMemory: (FamilyMemory, String, String, MemoryType, String, String, MemoryEmotionColor, List<String>) -> Unit = { _, _, _, _, _, _, _, _ -> },
+    onDeleteMemory: (String) -> Unit = {},
     onSaveLendingRecord: (LendingRecord) -> Unit = {},
     onToggleLendingReturned: (LendingRecord) -> Unit = {},
     onDeleteLendingRecord: (String) -> Unit = {},
@@ -128,6 +124,7 @@ fun EventsAndMemoriesScreen(
         onCreated: (Person) -> Unit,
     ) -> Unit = { _, _, _, _, _, _ -> },
     onOpenPerson: (String) -> Unit,
+    onEditPerson: (Person) -> Unit = {},
     onEditRelationship: (Relationship) -> Unit = {},
     onOpenSpacesManager: () -> Unit = {},
     modifier: Modifier = Modifier,
@@ -137,19 +134,40 @@ fun EventsAndMemoriesScreen(
     var selectedMilestoneFilter by remember { mutableStateOf(MilestoneFilter.ALL) }
     var lendingFilter by remember { mutableStateOf(LendingFilter.ALL) }
     var lendingSearchQuery by remember { mutableStateOf("") }
+
     var showAddEventDialog by remember { mutableStateOf(false) }
+    var editingEvent by remember { mutableStateOf<FamilyEvent?>(null) }
     var showAddMemoryDialog by remember { mutableStateOf(false) }
+    var editingMemory by remember { mutableStateOf<FamilyMemory?>(null) }
     var showAddLendingDialog by remember { mutableStateOf(false) }
     var editingLendingRecord by remember { mutableStateOf<LendingRecord?>(null) }
     var lendingPrefillQuery by remember { mutableStateOf("") }
     var lendingStartInAddPerson by remember { mutableStateOf(false) }
-    var pendingDeleteEvent by remember { mutableStateOf<com.example.domain.model.FamilyEvent?>(null) }
+
+    var inspectingMilestone by remember { mutableStateOf<MilestoneDisplayItem?>(null) }
+    var inspectingMemory by remember { mutableStateOf<FamilyMemory?>(null) }
+    var inspectingLending by remember { mutableStateOf<LendingRecord?>(null) }
+
+    var pendingDeleteEvent by remember { mutableStateOf<FamilyEvent?>(null) }
+    var pendingDeleteMemory by remember { mutableStateOf<FamilyMemory?>(null) }
     var pendingDeleteLending by remember { mutableStateOf<LendingRecord?>(null) }
 
-    val context = LocalContext.current
+    val eventsListState = rememberLazyListState()
+    val memoriesListState = rememberLazyListState()
+    val lendingListState = rememberLazyListState()
+    val activeListState = when {
+        selectedTab == 0 -> eventsListState
+        memoriesSubTab == 0 -> memoriesListState
+        else -> lendingListState
+    }
+
     val dateFormat = LocalAppDateFormat.current
     val personMap = remember(data.persons) { data.persons.associateBy { it.id } }
     val relationshipMap = remember(data.relationships) { data.relationships.associateBy { it.id } }
+
+    val sortedMemories = remember(data.memories) {
+        PersonMemoriesHelper.sortNewestFirst(data.memories)
+    }
 
     val filteredLendingRecords = remember(
         data.lendingRecords,
@@ -221,19 +239,16 @@ fun EventsAndMemoriesScreen(
         )
     }
 
-    val notificationPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { _ -> }
-
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         LazyColumn(
+            state = activeListState,
             modifier = Modifier
                 .fillMaxSize()
                 .widthIn(max = 840.dp),
             contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            item(key = "events_header") {
+            item(key = "events_header", contentType = "header") {
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -254,8 +269,14 @@ fun EventsAndMemoriesScreen(
                         Button(
                             onClick = {
                                 when {
-                                    selectedTab == 0 -> showAddEventDialog = true
-                                    memoriesSubTab == 0 -> showAddMemoryDialog = true
+                                    selectedTab == 0 -> {
+                                        editingEvent = null
+                                        showAddEventDialog = true
+                                    }
+                                    memoriesSubTab == 0 -> {
+                                        editingMemory = null
+                                        showAddMemoryDialog = true
+                                    }
                                     else -> {
                                         editingLendingRecord = null
                                         lendingPrefillQuery = ""
@@ -289,7 +310,7 @@ fun EventsAndMemoriesScreen(
                 }
             }
 
-            item(key = "events_mode_tabs") {
+            item(key = "events_mode_tabs", contentType = "tabs") {
                 SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                     listOf("Events & Calendar", "Family Memories").forEachIndexed { idx, label ->
                         SegmentedButton(
@@ -297,14 +318,14 @@ fun EventsAndMemoriesScreen(
                             onClick = { selectedTab = idx },
                             shape = SegmentedButtonDefaults.itemShape(idx, 2)
                         ) {
-                            Text(label)
+                            Text(label, maxLines = 1)
                         }
                     }
                 }
             }
 
             if (selectedTab == 0) {
-                item(key = "events_filter_row") {
+                item(key = "events_filter_row", contentType = "filters") {
                     Row(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -322,7 +343,7 @@ fun EventsAndMemoriesScreen(
                 }
 
                 if (filteredMilestones.isEmpty()) {
-                    item(key = "events_empty_state") {
+                    item(key = "events_empty_state", contentType = "empty") {
                         Card(
                             shape = RoundedCornerShape(16.dp),
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -347,11 +368,29 @@ fun EventsAndMemoriesScreen(
                         }
                     }
                 } else {
-                    items(filteredMilestones, key = { it.id }) { item ->
+                    item(key = "events_double_tap_hint", contentType = "hint") {
+                        Text(
+                            text = "Double-tap any milestone for details, edit & delete",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.testTag("events_double_tap_hint")
+                        )
+                    }
+
+                    items(filteredMilestones, key = { it.id }, contentType = { "milestone_card" }) { item ->
                         val primaryPerson = personMap[item.primaryPersonId]
                         val secondaryPerson = item.secondaryPersonId?.let { personMap[it] }
                         val rel = item.relationshipId?.let { relationshipMap[it] }
                         val manualEvt = item.manualEvent
+                        val formattedDate = remember(item.dateText, dateFormat) {
+                            DateFormatHelper.formatDate(item.dateText, dateFormat)
+                        }
+                        val primaryName = remember(primaryPerson?.id, primaryPerson?.fullName, data.displayNameByPersonId) {
+                            primaryPerson?.let { PersonNameDisambiguator.displayName(it, data.displayNameByPersonId) }
+                        }
+                        val secondaryName = remember(secondaryPerson?.id, secondaryPerson?.fullName, data.displayNameByPersonId) {
+                            secondaryPerson?.let { PersonNameDisambiguator.displayName(it, data.displayNameByPersonId) }
+                        }
 
                         val (badgeBg, iconTint, iconVector) = when (item.eventType) {
                             EventType.BIRTHDAY -> Triple(WarmGoldSoft, WarmGold, Icons.Filled.Cake)
@@ -367,9 +406,16 @@ fun EventsAndMemoriesScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(16.dp))
-                                .clickable(enabled = primaryPerson != null) {
-                                    primaryPerson?.let { onOpenPerson(it.id) }
-                                }
+                                .combinedClickable(
+                                    onClick = {
+                                        if (primaryPerson != null) {
+                                            onOpenPerson(primaryPerson.id)
+                                        } else {
+                                            inspectingMilestone = item
+                                        }
+                                    },
+                                    onDoubleClick = { inspectingMilestone = item }
+                                )
                                 .testTag("milestone_card_${item.id}")
                         ) {
                             Row(
@@ -419,7 +465,7 @@ fun EventsAndMemoriesScreen(
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
                                         Text(
-                                            text = DateFormatHelper.formatDate(item.dateText, dateFormat),
+                                            text = formattedDate,
                                             style = MaterialTheme.typography.labelMedium,
                                             fontWeight = FontWeight.Bold,
                                             color = MaterialTheme.colorScheme.primary
@@ -449,7 +495,9 @@ fun EventsAndMemoriesScreen(
                                         Text(
                                             text = item.subtitle,
                                             style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
                                     if (primaryPerson != null || secondaryPerson != null) {
@@ -457,17 +505,17 @@ fun EventsAndMemoriesScreen(
                                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            if (primaryPerson != null) {
+                                            if (primaryPerson != null && primaryName != null) {
                                                 Text(
-                                                    text = PersonNameDisambiguator.displayName(primaryPerson, data.displayNameByPersonId),
+                                                    text = primaryName,
                                                     style = MaterialTheme.typography.labelMedium,
                                                     color = MaterialTheme.colorScheme.secondary,
                                                     modifier = Modifier.clickable { onOpenPerson(primaryPerson.id) }
                                                 )
                                             }
-                                            if (secondaryPerson != null) {
+                                            if (secondaryPerson != null && secondaryName != null) {
                                                 Text(
-                                                    text = "& ${PersonNameDisambiguator.displayName(secondaryPerson, data.displayNameByPersonId)}",
+                                                    text = "& $secondaryName",
                                                     style = MaterialTheme.typography.labelMedium,
                                                     color = MaterialTheme.colorScheme.secondary,
                                                     modifier = Modifier.clickable { onOpenPerson(secondaryPerson.id) }
@@ -508,7 +556,7 @@ fun EventsAndMemoriesScreen(
                     }
                 }
             } else {
-                item(key = "memories_sub_tabs") {
+                item(key = "memories_sub_tabs", contentType = "tabs") {
                     SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                         SegmentedButton(
                             selected = memoriesSubTab == 0,
@@ -516,7 +564,7 @@ fun EventsAndMemoriesScreen(
                             shape = SegmentedButtonDefaults.itemShape(0, 2),
                             modifier = Modifier.testTag("memories_subtab_stories")
                         ) {
-                            Text("Stories & Photos (${data.memories.size})", maxLines = 1)
+                            Text("Stories & Photos (${sortedMemories.size})", maxLines = 1)
                         }
                         SegmentedButton(
                             selected = memoriesSubTab == 1,
@@ -530,8 +578,8 @@ fun EventsAndMemoriesScreen(
                 }
 
                 if (memoriesSubTab == 0) {
-                    if (data.memories.isEmpty()) {
-                        item {
+                    if (sortedMemories.isEmpty()) {
+                        item(key = "memories_empty_state", contentType = "empty") {
                             Card(
                                 shape = RoundedCornerShape(16.dp),
                                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -544,17 +592,51 @@ fun EventsAndMemoriesScreen(
                             }
                         }
                     } else {
-                        items(data.memories, key = { it.id }) { mem ->
+                        item(key = "memories_double_tap_hint", contentType = "hint") {
+                            Text(
+                                text = "Double-tap any memory for details, edit & delete",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.testTag("memories_double_tap_hint")
+                            )
+                        }
+
+                        items(sortedMemories, key = { it.id }, contentType = { "memory_card" }) { mem ->
+                            val safeMediaUri = remember(mem.id, mem.mediaUri) {
+                                SecuritySanitizer.sanitizeMediaUri(mem.mediaUri)
+                            }
+                            val emotion = remember(mem.id, mem.voiceNoteUri) {
+                                PersonMemoriesHelper.emotionColorOf(mem)
+                            }
+                            val memType = remember(mem.id, mem.memoryType) {
+                                MemoryType.safeValueOf(mem.memoryType)
+                            }
+                            val formattedDate = remember(mem.id, mem.eventDate, dateFormat) {
+                                if (mem.eventDate.isBlank()) "" else DateFormatHelper.formatDate(mem.eventDate, dateFormat)
+                            }
+                            val taggedNames = remember(mem.id, mem.linkedPersonIds, personMap, data.displayNameByPersonId) {
+                                mem.linkedPersonIds.mapNotNull { id ->
+                                    personMap[id]?.let { PersonNameDisambiguator.displayName(it, data.displayNameByPersonId) }
+                                }
+                            }
+
                             Card(
                                 shape = RoundedCornerShape(18.dp),
                                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .combinedClickable(
+                                        onClick = {},
+                                        onDoubleClick = { inspectingMemory = mem }
+                                    )
+                                    .testTag("memory_card_${mem.id}")
                             ) {
                                 Column(
                                     modifier = Modifier.padding(16.dp),
                                     verticalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    val safeMediaUri = SecuritySanitizer.sanitizeMediaUri(mem.mediaUri)
                                     if (safeMediaUri.isNotBlank()) {
                                         AsyncImage(
                                             model = safeMediaUri,
@@ -568,45 +650,54 @@ fun EventsAndMemoriesScreen(
                                     }
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Text(mem.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                                        Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = RoundedCornerShape(8.dp)) {
-                                            Text(
-                                                text = mem.memoryType,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                            )
-                                        }
-                                    }
-                                    if (mem.eventDate.isNotBlank()) {
                                         Text(
-                                            text = DateFormatHelper.formatDate(mem.eventDate, dateFormat),
+                                            text = mem.title,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        MemoryEmotionBadge(emotion = emotion)
+                                        MemoryTypePill(type = memType)
+                                    }
+                                    if (formattedDate.isNotBlank()) {
+                                        Text(
+                                            text = formattedDate,
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.primary
                                         )
                                     }
                                     if (mem.description.isNotBlank()) {
-                                        Text(mem.description, style = MaterialTheme.typography.bodyMedium)
+                                        Text(
+                                            text = mem.description,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            maxLines = 4,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
                                     }
-                                    if (mem.linkedPersonIds.isNotEmpty()) {
-                                        val names = mem.linkedPersonIds.mapNotNull { id ->
-                                            personMap[id]?.let { PersonNameDisambiguator.displayName(it, data.displayNameByPersonId) }
-                                        }
-                                        if (names.isNotEmpty()) {
-                                            Text(
-                                                text = "Featuring: ${names.joinToString(", ")}",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
+                                    if (taggedNames.isNotEmpty()) {
+                                        Text(
+                                            text = "Featuring: ${taggedNames.joinToString(", ")}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
                                     }
                                 }
                             }
                         }
                     }
                 } else {
+                    if (filteredLendingRecords.isNotEmpty()) {
+                        item(key = "lending_double_tap_hint", contentType = "hint") {
+                            Text(
+                                text = "Double-tap any item for details, edit & delete",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
                     lendingMemoriesSectionItems(
                         data = data,
                         personMap = personMap,
@@ -629,6 +720,7 @@ fun EventsAndMemoriesScreen(
                             lendingStartInAddPerson = false
                             showAddLendingDialog = true
                         },
+                        onDoubleClickRecord = { rec -> inspectingLending = rec },
                         onToggleReturned = onToggleLendingReturned,
                         onRequestDeleteRecord = { rec -> pendingDeleteLending = rec },
                         onOpenPerson = onOpenPerson
@@ -638,256 +730,98 @@ fun EventsAndMemoriesScreen(
         }
     }
 
-    if (showAddEventDialog) {
-        var title by remember { mutableStateOf("") }
-        var eventDate by remember(dateFormat) { mutableStateOf(DateFormatHelper.formatDate("2026-06-15", dateFormat)) }
-        var timezoneId by remember { mutableStateOf(TimeZone.getDefault().id) }
-        var desc by remember { mutableStateOf("") }
-        var reminder by remember { mutableStateOf(true) }
-        var eventType by remember { mutableStateOf(EventType.BIRTHDAY) }
-        var selectedPersonId by remember { mutableStateOf(data.persons.firstOrNull()?.id.orEmpty()) }
-        var expPerson by remember { mutableStateOf(false) }
+    // --- Detailed View Dialogs (opened via Double-Tap) ---
 
-        val adaptiveMetrics = LocalAdaptiveScreenMetrics.current
-        AlertDialog(
-            onDismissRequest = { showAddEventDialog = false },
-            properties = DialogProperties(usePlatformDefaultWidth = false),
-            modifier = responsiveDialogModifier(),
-            title = { Text("New Family Event") },
-            text = {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = adaptiveMetrics.dialogMaxBodyHeight)
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedTextField(
-                        value = title,
-                        onValueChange = { title = it },
-                        label = { Text("Event Title") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        listOf(
-                            EventType.BIRTHDAY,
-                            EventType.WEDDING_ANNIVERSARY,
-                            EventType.DEATH_ANNIVERSARY,
-                            EventType.FAMILY_FUNCTION,
-                            EventType.CUSTOM
-                        ).forEach { et ->
-                            FilterChip(
-                                selected = eventType == et,
-                                onClick = { eventType = et },
-                                label = {
-                                    Text(
-                                        when (et) {
-                                            EventType.WEDDING_ANNIVERSARY -> "Anniversary"
-                                            EventType.DEATH_ANNIVERSARY -> "Death Day"
-                                            else -> et.displayLabel.substringBefore(" ")
-                                        }
-                                    )
-                                },
-                                modifier = Modifier.testTag("add_event_type_${et.name}")
-                            )
-                        }
-                    }
-                    OutlinedTextField(
-                        value = eventDate,
-                        onValueChange = { eventDate = it },
-                        label = { Text("Date (${dateFormat.patternLabel})") },
-                        placeholder = { Text("e.g. ${dateFormat.example}") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(value = timezoneId, onValueChange = { timezoneId = it }, label = { Text("Timezone ID") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    ExposedDropdownMenuBox(expanded = expPerson, onExpandedChange = { expPerson = it }) {
-                        OutlinedTextField(
-                            value = personMap[selectedPersonId]?.let { PersonNameDisambiguator.displayName(it, data.displayNameByPersonId) } ?: "General Family",
-                            onValueChange = {},
-                            readOnly = true,
-                            label = { Text("Person") },
-                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expPerson) },
-                            modifier = Modifier.menuAnchor().fillMaxWidth()
-                        )
-                        ExposedDropdownMenu(expanded = expPerson, onDismissRequest = { expPerson = false }) {
-                            data.persons.forEach { p ->
-                                DropdownMenuItem(
-                                    text = { Text(PersonNameDisambiguator.displayName(p, data.displayNameByPersonId)) },
-                                    onClick = { selectedPersonId = p.id; expPerson = false }
-                                )
-                            }
-                        }
-                    }
-                    OutlinedTextField(
-                        value = desc,
-                        onValueChange = { desc = it },
-                        label = { Text("Notes") },
-                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("Enable Reminder")
-                        Switch(
-                            checked = reminder,
-                            onCheckedChange = { enabled ->
-                                reminder = enabled
-                                if (enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                }
-                            }
-                        )
-                    }
+    inspectingMilestone?.let { item ->
+        MilestoneDetailDialog(
+            item = item,
+            primaryPerson = personMap[item.primaryPersonId],
+            secondaryPerson = item.secondaryPersonId?.let { personMap[it] },
+            relationship = item.relationshipId?.let { relationshipMap[it] },
+            displayNameByPersonId = data.displayNameByPersonId,
+            onDismiss = { inspectingMilestone = null },
+            onOpenPerson = onOpenPerson,
+            onEditEvent = { evt ->
+                editingEvent = evt
+                showAddEventDialog = true
+            },
+            onDeleteEvent = { evt -> pendingDeleteEvent = evt },
+            onEditRelationship = onEditRelationship,
+            onEditPerson = onEditPerson
+        )
+    }
+
+    inspectingMemory?.let { mem ->
+        MemoryDetailDialog(
+            memory = mem,
+            personMap = personMap,
+            displayNameByPersonId = data.displayNameByPersonId,
+            onDismiss = { inspectingMemory = null },
+            onOpenPerson = onOpenPerson,
+            onEditMemory = { target ->
+                editingMemory = target
+                showAddMemoryDialog = true
+            },
+            onDeleteMemory = { target -> pendingDeleteMemory = target }
+        )
+    }
+
+    inspectingLending?.let { rec ->
+        LendingDetailDialog(
+            record = rec,
+            personMap = personMap,
+            displayNameByPersonId = data.displayNameByPersonId,
+            onDismiss = { inspectingLending = null },
+            onOpenPerson = onOpenPerson,
+            onToggleReturned = onToggleLendingReturned,
+            onEditRecord = { target ->
+                editingLendingRecord = target
+                lendingPrefillQuery = ""
+                lendingStartInAddPerson = false
+                showAddLendingDialog = true
+            },
+            onDeleteRecord = { target -> pendingDeleteLending = target }
+        )
+    }
+
+    // --- Create / Edit Dialogs ---
+
+    if (showAddEventDialog) {
+        AddOrEditEventDialog(
+            data = data,
+            personMap = personMap,
+            editingEvent = editingEvent,
+            onDismiss = {
+                showAddEventDialog = false
+                editingEvent = null
+            },
+            onSave = { personId, title, eventType, normalizedDate, timezoneId, desc, reminder ->
+                val target = editingEvent
+                if (target != null) {
+                    onUpdateEvent(target, personId, title, eventType, normalizedDate, timezoneId, desc, reminder)
+                } else {
+                    onSaveEvent(personId, title, eventType, normalizedDate, timezoneId, desc, reminder)
                 }
-            },
-            confirmButton = {
-                Button(
-                    enabled = title.isNotBlank() && eventDate.isNotBlank(),
-                    onClick = {
-                        onSaveEvent(
-                            selectedPersonId,
-                            title,
-                            eventType,
-                            DateFormatHelper.normalizeForStorage(eventDate, dateFormat),
-                            timezoneId,
-                            desc,
-                            reminder
-                        )
-                        showAddEventDialog = false
-                    }
-                ) { Text("Save Event") }
-            },
-            dismissButton = { TextButton(onClick = { showAddEventDialog = false }) { Text("Cancel") } }
+            }
         )
     }
 
     if (showAddMemoryDialog) {
-        var title by remember { mutableStateOf("") }
-        var desc by remember { mutableStateOf("") }
-        var eventDate by remember(dateFormat) { mutableStateOf(DateFormatHelper.formatDate("2026-05-01", dateFormat)) }
-        var memoryType by remember { mutableStateOf(MemoryType.PHOTO) }
-        var mediaUri by remember { mutableStateOf("") }
-        val linkedIds = remember { mutableStateListOf<String>() }
-
-        val photoPicker = rememberLauncherForActivityResult(
-            contract = ActivityResultContracts.PickVisualMedia()
-        ) { uri ->
-            if (uri != null) {
-                try {
-                    context.contentResolver.takePersistableUriPermission(
-                        uri,
-                        Intent.FLAG_GRANT_READ_URI_PERMISSION
-                    )
-                } catch (_: Exception) { }
-                mediaUri = uri.toString()
-            }
-        }
-
-        val adaptiveMetrics = LocalAdaptiveScreenMetrics.current
-        AlertDialog(
-            onDismissRequest = { showAddMemoryDialog = false },
-            properties = DialogProperties(usePlatformDefaultWidth = false),
-            modifier = responsiveDialogModifier(),
-            title = { Text("Add Family Memory") },
-            text = {
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 160.dp, max = adaptiveMetrics.dialogMaxBodyHeight),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    item {
-                        OutlinedTextField(
-                            value = title,
-                            onValueChange = { title = it },
-                            label = { Text("Memory Title") },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
-                    item {
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            listOf(MemoryType.PHOTO, MemoryType.STORY, MemoryType.TRADITION).forEach { mt ->
-                                FilterChip(selected = memoryType == mt, onClick = { memoryType = mt }, label = { Text(mt.displayLabel) })
-                            }
-                        }
-                    }
-                    item {
-                        OutlinedButton(
-                            onClick = {
-                                photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Icon(Icons.Filled.AddPhotoAlternate, contentDescription = null)
-                            Spacer(Modifier.width(8.dp))
-                            Text(if (mediaUri.isBlank()) "Pick Photo (Android Photo Picker)" else "Photo Selected ✓")
-                        }
-                    }
-                    item {
-                        OutlinedTextField(
-                            value = eventDate,
-                            onValueChange = { eventDate = it },
-                            label = { Text("Date (${dateFormat.patternLabel})") },
-                            placeholder = { Text("e.g. ${dateFormat.example}") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
-                    item {
-                        OutlinedTextField(
-                            value = desc,
-                            onValueChange = { desc = it },
-                            label = { Text("Story / Tradition Description") },
-                            minLines = 3,
-                            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
-                    item {
-                        Text("Tag Relatives:", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                    }
-                    items(data.persons, key = { it.id }) { p ->
-                        val checked = p.id in linkedIds
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { if (checked) linkedIds.remove(p.id) else linkedIds.add(p.id) }
-                        ) {
-                            Checkbox(checked = checked, onCheckedChange = { if (it) linkedIds.add(p.id) else linkedIds.remove(p.id) })
-                            Text(PersonNameDisambiguator.displayName(p, data.displayNameByPersonId))
-                        }
-                    }
+        AddOrEditMemoryDialog(
+            data = data,
+            editingMemory = editingMemory,
+            onDismiss = {
+                showAddMemoryDialog = false
+                editingMemory = null
+            },
+            onSave = { title, desc, memoryType, normalizedDate, mediaUri, emotionColor, linkedIds ->
+                val target = editingMemory
+                if (target != null) {
+                    onUpdateMemory(target, title, desc, memoryType, normalizedDate, mediaUri, emotionColor, linkedIds)
+                } else {
+                    onSaveMemoryWithEmotion(title, desc, memoryType, normalizedDate, mediaUri, linkedIds, emotionColor)
                 }
-            },
-            confirmButton = {
-                Button(
-                    enabled = title.isNotBlank(),
-                    onClick = {
-                        onSaveMemory(
-                            title,
-                            desc,
-                            memoryType,
-                            DateFormatHelper.normalizeForStorage(eventDate, dateFormat),
-                            mediaUri,
-                            linkedIds.toList()
-                        )
-                        showAddMemoryDialog = false
-                    }
-                ) { Text("Save Memory") }
-            },
-            dismissButton = { TextButton(onClick = { showAddMemoryDialog = false }) { Text("Cancel") } }
+            }
         )
     }
 
@@ -906,8 +840,10 @@ fun EventsAndMemoriesScreen(
         )
     }
 
+    // --- Delete Confirmations ---
+
     pendingDeleteEvent?.let { evt ->
-        com.example.ui.components.ConfirmDeleteDialog(
+        ConfirmDeleteDialog(
             title = "Delete Event?",
             message = "Delete \"${evt.title}\"? This event and its reminder will be permanently removed.",
             confirmLabel = "Delete Event",
@@ -917,8 +853,19 @@ fun EventsAndMemoriesScreen(
         )
     }
 
+    pendingDeleteMemory?.let { mem ->
+        ConfirmDeleteDialog(
+            title = "Delete Memory?",
+            message = "Delete \"${mem.title.ifBlank { "this memory" }}\"? It will be permanently removed.",
+            confirmLabel = "Delete Memory",
+            confirmTestTag = "confirm_delete_memory_button",
+            onConfirm = { onDeleteMemory(mem.id) },
+            onDismiss = { pendingDeleteMemory = null }
+        )
+    }
+
     pendingDeleteLending?.let { rec ->
-        com.example.ui.components.ConfirmDeleteDialog(
+        ConfirmDeleteDialog(
             title = "Delete Record?",
             message = "Remove \"${rec.itemName}\" (${rec.directionEnum.displayLabel}) from Lent & Borrowed?",
             confirmLabel = "Delete",

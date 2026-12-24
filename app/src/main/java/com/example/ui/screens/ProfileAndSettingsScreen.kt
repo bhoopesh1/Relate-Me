@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -45,6 +46,7 @@ import androidx.compose.material.icons.filled.SyncProblem
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -68,7 +70,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -103,6 +108,7 @@ import com.example.ui.components.SecurityOverviewDialog
 import com.example.ui.components.SetAppPinDialog
 import com.example.ui.components.SpacesSettingsDialog
 import com.example.ui.components.SyncSettingsDialog
+import com.example.data.lansync.LanSyncUiState
 import com.example.ui.components.ThemeModePickerDialog
 import com.example.ui.components.VisualStylePickerDialog
 import com.example.ui.viewmodel.WorkspaceData
@@ -158,6 +164,8 @@ fun ProfileAndSettingsScreen(
     onCreateAlternateSpace: () -> Unit = {},
     onSwitchSpace: (String) -> Unit = {},
     onDeleteAlternateSpace: (String) -> Unit = {},
+    lanSyncState: LanSyncUiState = LanSyncUiState(),
+    onOpenLanSync: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var settingsQuery by remember { mutableStateOf("") }
@@ -194,22 +202,26 @@ fun ProfileAndSettingsScreen(
     fun matches(vararg keywords: String): Boolean =
         q.isEmpty() || keywords.any { it.lowercase().contains(q) }
 
-    val showWorkspaceGroup = matches("space", "spaces", "board", "alternate", "sync", "offline", "invite", "collaboration", "cloud")
+    val showWorkspaceGroup = matches("space", "spaces", "board", "alternate", "sync", "offline", "invite", "collaboration", "cloud", "lan", "wifi", "desktop", "hotspot", "8765")
     val showLanguageGroup = matches("language", "languages", "primary", "secondary", "region", "tradition", "culture", "tamil", "english", "comparison")
     val showAppearanceGroup = matches("theme", "appearance", "dark", "light", "system", "brightness", "color", "palette", "date", "format", "rtl", "arabic", "urdu")
     val showTreeGroup = matches("tree", "star", "orbit", "network", "visual", "connection", "line", "style", "custom", "form", "link")
     val showSecurityGroup = matches("security", "privacy", "screenshot", "screen", "shield", "encrypt", "encryption", "lock", "pin", "passcode", "protection")
     val showBackupGroup = matches("backup", "json", "export", "import", "restore", "save", "share")
 
+    val listState = rememberLazyListState()
+    val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    val activeTreeCount = remember(data.trees) { data.trees.count { !it.archived } }
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .fillMaxSize()
                 .widthIn(max = 760.dp),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            item(key = "settings_top_header") {
+            item(key = "settings_top_header", contentType = "header") {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
                         text = "Settings",
@@ -251,7 +263,7 @@ fun ProfileAndSettingsScreen(
 
             // Compact Profile / Account Card
             if (q.isEmpty() || matches("account", "profile", "guest", "google", "sign", "space")) {
-                item(key = "settings_account_card") {
+                item(key = "settings_account_card", contentType = "account_card") {
                     val displayName = if (data.isGuestMode) "Guest Mode" else data.userProfile.displayName.ifBlank { "Family Member" }
                     val initials = remember(displayName) {
                         displayName.split(" ")
@@ -260,14 +272,26 @@ fun ProfileAndSettingsScreen(
                             .joinToString("") { it.first().uppercase() }
                             .ifBlank { "U" }
                     }
+                    val cardPrimary = MaterialTheme.colorScheme.primaryContainer
+                    val cardSurface = MaterialTheme.colorScheme.surface
+                    val accountGradient = remember(cardPrimary, cardSurface) {
+                        Brush.linearGradient(
+                            colors = listOf(
+                                lerp(cardSurface, cardPrimary, 0.45f),
+                                cardSurface
+                            )
+                        )
+                    }
                     Card(
-                        shape = RoundedCornerShape(18.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.75f))
+                        shape = RoundedCornerShape(20.dp),
+                        colors = CardDefaults.cardColors(containerColor = Color.Transparent),
+                        elevation = CardDefaults.cardElevation(defaultElevation = if (isDark) 0.dp else 1.5.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.78f))
                     ) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .background(accountGradient)
                                 .padding(14.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
@@ -332,6 +356,15 @@ fun ProfileAndSettingsScreen(
                                     }
                                 }
                             }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                SettingsStatBadge(value = "$activeTreeCount", label = "Trees", modifier = Modifier.weight(1f))
+                                SettingsStatBadge(value = "${data.persons.size}", label = "Members", modifier = Modifier.weight(1f))
+                                SettingsStatBadge(value = "${data.events.size}", label = "Events", modifier = Modifier.weight(1f))
+                                SettingsStatBadge(value = "${data.memories.size}", label = "Memories", modifier = Modifier.weight(1f))
+                            }
                             if (data.isGuestMode) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -364,6 +397,7 @@ fun ProfileAndSettingsScreen(
                     SettingsSectionGroup(title = "Workspace & Sync") {
                         val showSpaces = matches("space", "spaces", "board", "alternate")
                         val showSync = matches("sync", "offline", "invite", "collaboration", "cloud", "conflict")
+                        val showLanSync = matches("lan", "wifi", "desktop", "hotspot", "sync", "8765", "pairing")
                         if (showSpaces) {
                             SettingsRowItem(
                                 icon = Icons.Filled.Diversity3,
@@ -396,6 +430,32 @@ fun ProfileAndSettingsScreen(
                                 subtitle = syncStatus,
                                 onClick = { showSyncDialog = true },
                                 testTag = "settings_row_sync"
+                            )
+                        }
+                        if ((showSpaces || showSync) && showLanSync) SettingsRowDivider()
+                        if (showLanSync) {
+                            val lanSubtitle = when {
+                                lanSyncState.wsConnected -> "Live channel active • Port ${lanSyncState.hostPort}"
+                                lanSyncState.hostRunning && lanSyncState.hostUrl.isNotBlank() -> "Host ready • ${lanSyncState.hostUrl}"
+                                lanSyncState.hostRunning -> "Host ready • Port ${lanSyncState.hostPort}"
+                                else -> "Sync directly with desktop over Wi-Fi or Hotspot"
+                            }
+                            SettingsRowItem(
+                                icon = Icons.Filled.Wifi,
+                                iconTint = if (lanSyncState.hostRunning || lanSyncState.wsConnected) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.tertiary
+                                },
+                                iconBg = if (lanSyncState.hostRunning || lanSyncState.wsConnected) {
+                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.75f)
+                                } else {
+                                    MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.75f)
+                                },
+                                title = "LAN / Wi-Fi Sync",
+                                subtitle = lanSubtitle,
+                                onClick = onOpenLanSync,
+                                testTag = "settings_row_lan_sync"
                             )
                         }
                     }
@@ -946,12 +1006,49 @@ private fun SettingsSectionGroup(
         Card(
             shape = RoundedCornerShape(18.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            elevation = CardDefaults.cardElevation(defaultElevation = if (MaterialTheme.colorScheme.surface.luminance() < 0.5f) 0.dp else 1.dp),
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(18.dp))
         ) {
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 content = content
+            )
+        }
+    }
+}
+
+@Composable
+private fun SettingsStatBadge(
+    value: String,
+    label: String,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier.padding(vertical = 6.dp, horizontal = 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                text = value,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary,
+                maxLines = 1
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }

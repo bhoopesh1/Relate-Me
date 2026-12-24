@@ -21,6 +21,10 @@ import com.example.data.local.CachedTreeEntity
 import com.example.data.local.PendingMutationEntity
 import com.example.data.local.RelateYouDao
 import com.example.data.local.RelateYouDatabase
+import com.example.data.lansync.LanSyncJson
+import com.example.data.lansync.LanSyncSnapshot
+import com.example.data.lansync.toDomainSafe
+import com.example.data.lansync.toLanDto
 import com.example.data.local.SyncConflictEntity
 import com.example.domain.engine.PersonMemoriesHelper
 import com.example.domain.engine.RelationshipGraphEngine
@@ -845,8 +849,15 @@ class FamilyRepository(private val context: Context) {
         referencePersonId: String,
         initialPersonIds: List<String>,
         approvalRequired: Boolean = false,
+        parentTreeId: String = "",
+        anchorPersonId: String = "",
     ): Result<FamilyTree> {
         val treeId = "tree_${UUID.randomUUID().toString().take(10)}"
+        val cleanParentTreeId = SecuritySanitizer.sanitizeId(parentTreeId)
+        val cleanAnchorPersonId = SecuritySanitizer.sanitizeId(anchorPersonId)
+        val cleanRefId = SecuritySanitizer.sanitizeId(referencePersonId).ifBlank { cleanAnchorPersonId }
+        val combinedPersonIds = (initialPersonIds + listOfNotNull(cleanAnchorPersonId.takeIf { it.isNotBlank() }, cleanRefId.takeIf { it.isNotBlank() })).distinct()
+        val combinedRootIds = listOfNotNull(cleanAnchorPersonId.takeIf { it.isNotBlank() }, cleanRefId.takeIf { it.isNotBlank() }).distinct()
         val tree = FamilyTree(
             id = treeId,
             spaceId = space.id,
@@ -855,9 +866,11 @@ class FamilyRepository(private val context: Context) {
             treeName = treeName.trim(),
             description = description.trim(),
             branchCategory = branchCategory,
-            referencePersonId = referencePersonId,
-            rootPersonIds = listOfNotNull(referencePersonId.takeIf { it.isNotBlank() }),
-            personIds = initialPersonIds.distinct(),
+            referencePersonId = cleanRefId,
+            parentTreeId = cleanParentTreeId,
+            anchorPersonId = cleanAnchorPersonId,
+            rootPersonIds = combinedRootIds,
+            personIds = combinedPersonIds,
             archived = false,
             approvalRequired = approvalRequired,
             version = 1L,
@@ -917,6 +930,8 @@ class FamilyRepository(private val context: Context) {
                     "description" to tree.description.take(500),
                     "branchCategory" to tree.branchCategory.take(64),
                     "referencePersonId" to tree.referencePersonId,
+                    "parentTreeId" to SecuritySanitizer.sanitizeId(tree.parentTreeId).take(128),
+                    "anchorPersonId" to SecuritySanitizer.sanitizeId(tree.anchorPersonId).take(128),
                     "rootPersonIds" to tree.rootPersonIds.distinct().take(50),
                     "personIds" to tree.personIds.distinct().take(500),
                     "archived" to tree.archived,
@@ -1008,11 +1023,15 @@ class FamilyRepository(private val context: Context) {
             memberUids = space.memberUids.ifEmpty { listOf(uid) },
             fullName = cleanName,
             nickname = SecuritySanitizer.sanitizeText(person.nickname, 100, allowNewlines = false),
+            age = com.example.domain.engine.AgeCalculationHelper.sanitizeStoredAgeInput(
+                SecuritySanitizer.sanitizeText(person.age, 32, allowNewlines = false)
+            ),
             photoUri = SecuritySanitizer.sanitizeMediaUri(person.photoUri),
             country = SecuritySanitizer.sanitizeText(person.country, 100, allowNewlines = false),
             state = SecuritySanitizer.sanitizeText(person.state, 100, allowNewlines = false),
             district = SecuritySanitizer.sanitizeText(person.district, 100, allowNewlines = false),
             city = SecuritySanitizer.sanitizeText(person.city, 100, allowNewlines = false),
+            place = SecuritySanitizer.sanitizeText(person.place, 120, allowNewlines = false),
             occupation = SecuritySanitizer.sanitizeText(person.occupation, 120, allowNewlines = false),
             notes = SecuritySanitizer.sanitizeText(person.notes, 2000),
             updatedBy = uid
@@ -1067,6 +1086,7 @@ class FamilyRepository(private val context: Context) {
                         "gender" to normalized.gender,
                         "birthDate" to normalized.birthDate.take(32),
                         "deathDate" to normalized.deathDate.take(32),
+                        "age" to normalized.age.take(32),
                         "birthOrder" to normalized.birthOrder,
                         "birthOrderRank" to normalized.birthOrderRank.coerceIn(0L, 100L),
                         "living" to normalized.living,
@@ -1075,6 +1095,7 @@ class FamilyRepository(private val context: Context) {
                         "state" to normalized.state.take(100),
                         "district" to normalized.district.take(100),
                         "city" to normalized.city.take(100),
+                        "place" to normalized.place.take(120),
                         "occupation" to normalized.occupation.take(120),
                         "languagesSpoken" to normalized.languagesSpoken.take(25),
                         "notes" to normalized.notes.take(2000),
@@ -1737,10 +1758,67 @@ class FamilyRepository(private val context: Context) {
         return try {
             db.collection("spaces").document(space.id).collection("events").document(id)
                 .set(event.toCreateMap()).await()
+            dao.upsertEvents(listOf(CachedEventEntity.fromDomain(event)))
             Result.success(event)
         } catch (e: Exception) {
             if (e is CancellationException) throw e
             handleFirestoreError(e, OperationType.CREATE, "spaces/${space.id}/events/$id")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateEvent(
+        space: FamilySpace,
+        uid: String,
+        existing: FamilyEvent,
+        personId: String,
+        title: String,
+        eventType: EventType,
+        eventDate: String,
+        timezoneId: String,
+        description: String,
+        reminderEnabled: Boolean,
+    ): Result<FamilyEvent> {
+        val cleanTitle = SecuritySanitizer.sanitizeText(title, 140, allowNewlines = false)
+        if (cleanTitle.isBlank()) {
+            return Result.failure(IllegalArgumentException("Please enter an event title."))
+        }
+        val cleanDate = SecuritySanitizer.sanitizeText(eventDate, 32, allowNewlines = false)
+        val cleanTz = SecuritySanitizer.sanitizeText(timezoneId, 64, allowNewlines = false).ifBlank { "UTC" }
+        val cleanDesc = SecuritySanitizer.sanitizeText(description, 1000)
+        val cleanPersonId = SecuritySanitizer.sanitizeId(personId)
+        val updated = existing.copy(
+            personId = cleanPersonId,
+            title = cleanTitle,
+            eventType = eventType.name,
+            eventDate = cleanDate,
+            timezoneId = cleanTz,
+            description = cleanDesc,
+            reminderEnabled = reminderEnabled
+        )
+        if (isGuestUid(uid)) {
+            dao.upsertEvents(listOf(CachedEventEntity.fromDomain(updated)))
+            return Result.success(updated)
+        }
+        return try {
+            db.collection("spaces").document(space.id).collection("events").document(existing.id)
+                .update(
+                    mapOf(
+                        "personId" to updated.personId,
+                        "title" to updated.title,
+                        "eventType" to updated.eventType,
+                        "eventDate" to updated.eventDate,
+                        "timezoneId" to updated.timezoneId,
+                        "description" to updated.description,
+                        "reminderEnabled" to updated.reminderEnabled,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            dao.upsertEvents(listOf(CachedEventEntity.fromDomain(updated)))
+            Result.success(updated)
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            handleFirestoreError(e, OperationType.UPDATE, "spaces/${space.id}/events/${existing.id}")
             Result.failure(e)
         }
     }
@@ -1752,9 +1830,11 @@ class FamilyRepository(private val context: Context) {
         }
         return try {
             db.collection("spaces").document(spaceId).collection("events").document(eventId).delete().await()
+            dao.deleteEventById(eventId)
             Result.success(Unit)
         } catch (e: Exception) {
             if (e is CancellationException) throw e
+            handleFirestoreError(e, OperationType.DELETE, "spaces/$spaceId/events/$eventId")
             Result.failure(e)
         }
     }
@@ -1850,6 +1930,7 @@ class FamilyRepository(private val context: Context) {
         eventDate: String,
         mediaUri: String,
         emotionColor: MemoryEmotionColor,
+        linkedPersonIds: List<String> = existing.linkedPersonIds,
     ): Result<FamilyMemory> {
         val cleanDescription = SecuritySanitizer.sanitizeText(description, 4000)
         val resolvedTitle = PersonMemoriesHelper.resolveMemoryTitle(
@@ -1862,13 +1943,19 @@ class FamilyRepository(private val context: Context) {
         val cleanDate = SecuritySanitizer.sanitizeText(eventDate, 32, allowNewlines = false)
         val cleanMediaUri = SecuritySanitizer.sanitizeMediaUri(mediaUri)
         val nextVoiceNoteUri = PersonMemoriesHelper.encodeEmotionTag(existing.voiceNoteUri, emotionColor)
+        val cleanLinkedIds = linkedPersonIds
+            .map { SecuritySanitizer.sanitizeId(it) }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .take(50)
         val updated = existing.copy(
             title = resolvedTitle,
             description = cleanDescription,
             memoryType = memoryType.name,
             eventDate = cleanDate,
             mediaUri = cleanMediaUri,
-            voiceNoteUri = nextVoiceNoteUri
+            voiceNoteUri = nextVoiceNoteUri,
+            linkedPersonIds = cleanLinkedIds
         )
         if (isGuestUid(uid)) {
             dao.upsertMemories(listOf(CachedMemoryEntity.fromDomain(updated)))
@@ -1884,6 +1971,7 @@ class FamilyRepository(private val context: Context) {
                         "eventDate" to updated.eventDate,
                         "mediaUri" to updated.mediaUri,
                         "voiceNoteUri" to updated.voiceNoteUri,
+                        "linkedPersonIds" to updated.linkedPersonIds,
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 ).await()
@@ -2077,13 +2165,18 @@ class FamilyRepository(private val context: Context) {
                     updatedBy = uid
                 )
             }
+            val treeIdRemap = payload.trees.associate { t ->
+                t.id to "tree_${UUID.randomUUID().toString().take(10)}"
+            }
             val importedTrees = payload.trees.map { t ->
                 t.copy(
-                    id = "tree_${UUID.randomUUID().toString().take(10)}",
+                    id = treeIdRemap[t.id] ?: "tree_${UUID.randomUUID().toString().take(10)}",
                     spaceId = space.id,
                     ownerId = uid,
                     memberUids = space.memberUids.ifEmpty { listOf(uid) },
                     referencePersonId = idRemap[t.referencePersonId] ?: t.referencePersonId,
+                    parentTreeId = treeIdRemap[t.parentTreeId].orEmpty(),
+                    anchorPersonId = idRemap[t.anchorPersonId] ?: t.anchorPersonId,
                     rootPersonIds = t.rootPersonIds.map { idRemap[it] ?: it },
                     personIds = t.personIds.map { idRemap[it] ?: it },
                     version = 1L,
@@ -2439,6 +2532,195 @@ class FamilyRepository(private val context: Context) {
             if (e is CancellationException) throw e
             handleFirestoreError(e, OperationType.WRITE, "spaces/${space.id}/seed")
             Result.failure(e)
+        }
+    }
+
+    // --- Local Wi-Fi & Hotspot LAN Sync Bridge (All 10 Collections) ---
+
+    suspend fun exportFullLanSnapshot(
+        deviceId: String,
+        deviceName: String,
+    ): LanSyncSnapshot = withContext(Dispatchers.IO) {
+        LanSyncSnapshot(
+            schemaVersion = LanSyncJson.PROTOCOL_VERSION,
+            app = LanSyncJson.APP_NAME,
+            deviceId = deviceId,
+            deviceName = deviceName,
+            exportedAtMillis = System.currentTimeMillis(),
+            spaces = dao.getAllSpaces().map { it.toDomain().toLanDto() },
+            trees = dao.getAllTrees().map { it.toDomain().toLanDto() },
+            persons = dao.getAllPersons().map { it.toDomain().toLanDto() },
+            privateContacts = dao.getAllPrivateContacts().map { it.toDomain().toLanDto() },
+            relationships = dao.getAllRelationships().map { it.toDomain().toLanDto() },
+            customTemplates = dao.getAllCustomTemplates().map { it.toDomain().toLanDto() },
+            callingNames = dao.getAllCallingNames().map { it.toDomain().toLanDto() },
+            events = dao.getAllEvents().map { it.toDomain().toLanDto() },
+            memories = dao.getAllMemories().map { it.toDomain().toLanDto() },
+            lendingRecords = dao.getAllLendingRecords().map { it.toDomain().toLanDto() },
+        )
+    }
+
+    /**
+     * Applies a validated, user-approved LAN Sync snapshot into Room immediately across all spaces.
+     * When signed into Firebase Cloud (not Guest Mode), also attempts a best-effort cloud push
+     * for records owned/accessible by [activeUid] without failing the local sync if offline.
+     */
+    suspend fun applyLanSnapshot(
+        snapshot: LanSyncSnapshot,
+        activeUid: String,
+        isGuestMode: Boolean,
+    ): Result<Int> = withContext(Dispatchers.IO) {
+        try {
+            val fallbackOwner = activeUid.ifBlank { GUEST_UID }
+            val spaces = snapshot.spaces.mapNotNull { it.toDomainSafe(fallbackOwner) }
+            val trees = snapshot.trees.mapNotNull { it.toDomainSafe(fallbackOwner) }
+            val persons = snapshot.persons.mapNotNull { it.toDomainSafe(fallbackOwner) }
+            val contacts = snapshot.privateContacts.mapNotNull { it.toDomainSafe(fallbackOwner) }
+            val rels = snapshot.relationships.mapNotNull { it.toDomainSafe(fallbackOwner) }
+            val templates = snapshot.customTemplates.mapNotNull { it.toDomainSafe(fallbackOwner) }
+            val callingNames = snapshot.callingNames.mapNotNull { it.toDomainSafe(fallbackOwner) }
+            val events = snapshot.events.mapNotNull { it.toDomainSafe(fallbackOwner) }
+            val memories = snapshot.memories.mapNotNull { it.toDomainSafe(fallbackOwner) }
+            val lending = snapshot.lendingRecords.mapNotNull { it.toDomainSafe(fallbackOwner) }
+
+            // Re-encrypt sensitive fields locally via Cached*Entity.fromDomain(...)
+            if (spaces.isNotEmpty()) dao.upsertSpaces(spaces.map { CachedSpaceEntity.fromDomain(it) })
+            if (trees.isNotEmpty()) dao.upsertTrees(trees.map { CachedTreeEntity.fromDomain(it) })
+            if (persons.isNotEmpty()) dao.upsertPersons(persons.map { CachedPersonEntity.fromDomain(it) })
+            if (contacts.isNotEmpty()) dao.upsertPrivateContacts(contacts.map { CachedPrivateContactEntity.fromDomain(it) })
+            if (rels.isNotEmpty()) dao.upsertRelationships(rels.map { CachedRelationshipEntity.fromDomain(it) })
+            if (templates.isNotEmpty()) dao.upsertCustomTemplates(templates.map { CachedCustomTemplateEntity.fromDomain(it) })
+            if (callingNames.isNotEmpty()) dao.upsertCallingNames(callingNames.map { CachedCallingNameEntity.fromDomain(it) })
+            if (events.isNotEmpty()) dao.upsertEvents(events.map { CachedEventEntity.fromDomain(it) })
+            if (memories.isNotEmpty()) dao.upsertMemories(memories.map { CachedMemoryEntity.fromDomain(it) })
+            if (lending.isNotEmpty()) dao.upsertLendingRecords(lending.map { CachedLendingRecordEntity.fromDomain(it) })
+
+            val appliedCount = spaces.size + trees.size + persons.size + contacts.size +
+                rels.size + templates.size + callingNames.size + events.size + memories.size + lending.size
+
+            // Best-effort bridge to Firebase Cloud when signed in (never blocks/fails local LAN apply)
+            if (!isGuestMode && activeUid.isNotBlank() && !isGuestUid(activeUid)) {
+                cacheScope.launch {
+                    pushLanSnapshotToCloudBestEffort(
+                        uid = activeUid,
+                        spaces = spaces,
+                        trees = trees,
+                        persons = persons,
+                        contacts = contacts,
+                        rels = rels,
+                        templates = templates,
+                        callingNames = callingNames,
+                        events = events,
+                        memories = memories,
+                        lending = lending
+                    )
+                }
+            }
+
+            Result.success(appliedCount)
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            Result.failure(e)
+        }
+    }
+
+    private suspend fun pushLanSnapshotToCloudBestEffort(
+        uid: String,
+        spaces: List<FamilySpace>,
+        trees: List<FamilyTree>,
+        persons: List<Person>,
+        contacts: List<PersonPrivateContact>,
+        rels: List<Relationship>,
+        templates: List<CustomRelationTemplate>,
+        callingNames: List<CustomCallingName>,
+        events: List<FamilyEvent>,
+        memories: List<FamilyMemory>,
+        lending: List<LendingRecord>,
+    ) {
+        try {
+            val writableSpaceIds = mutableSetOf<String>()
+            for (s in spaces) {
+                if (s.ownerId == uid || uid in s.memberUids) {
+                    val normalizedSpace = s.copy(
+                        ownerId = if (s.ownerId == GUEST_UID) uid else s.ownerId,
+                        memberUids = (s.memberUids.filterNot { isGuestUid(it) } + uid).distinct()
+                    )
+                    writableSpaceIds.add(normalizedSpace.id)
+                    runCatching {
+                        db.collection("spaces").document(normalizedSpace.id)
+                            .set(normalizedSpace.toCreateMap()).await()
+                    }
+                }
+            }
+            for (spaceId in writableSpaceIds) {
+                val spaceRef = db.collection("spaces").document(spaceId)
+                trees.filter { it.spaceId == spaceId }.forEach { t ->
+                    val norm = t.copy(
+                        ownerId = if (t.ownerId == GUEST_UID) uid else t.ownerId,
+                        memberUids = (t.memberUids.filterNot { isGuestUid(it) } + uid).distinct(),
+                        updatedBy = uid
+                    )
+                    runCatching { spaceRef.collection("trees").document(norm.id).set(norm.toCreateMap()).await() }
+                }
+                persons.filter { it.spaceId == spaceId }.forEach { p ->
+                    val norm = p.copy(
+                        ownerId = if (p.ownerId == GUEST_UID) uid else p.ownerId,
+                        memberUids = (p.memberUids.filterNot { isGuestUid(it) } + uid).distinct(),
+                        updatedBy = uid
+                    )
+                    runCatching { spaceRef.collection("persons").document(norm.id).set(norm.toCreateMap()).await() }
+                }
+                contacts.filter { it.spaceId == spaceId && (it.ownerId == uid || isGuestUid(it.ownerId)) }.forEach { c ->
+                    val norm = c.copy(ownerId = uid)
+                    runCatching { spaceRef.collection("privateContacts").document(norm.personId).set(norm.toCreateMap()).await() }
+                }
+                rels.filter { it.spaceId == spaceId }.forEach { r ->
+                    val norm = r.copy(
+                        ownerId = if (r.ownerId == GUEST_UID) uid else r.ownerId,
+                        memberUids = (r.memberUids.filterNot { isGuestUid(it) } + uid).distinct(),
+                        updatedBy = uid
+                    )
+                    runCatching { spaceRef.collection("relationships").document(norm.id).set(norm.toCreateMap()).await() }
+                }
+                templates.filter { it.spaceId == spaceId }.forEach { t ->
+                    val norm = t.copy(
+                        ownerId = if (t.ownerId == GUEST_UID) uid else t.ownerId,
+                        memberUids = (t.memberUids.filterNot { isGuestUid(it) } + uid).distinct()
+                    )
+                    runCatching { spaceRef.collection("customTemplates").document(norm.id).set(norm.toCreateMap()).await() }
+                }
+                callingNames.filter { it.spaceId == spaceId }.forEach { c ->
+                    val norm = c.copy(
+                        ownerId = if (c.ownerId == GUEST_UID) uid else c.ownerId,
+                        memberUids = (c.memberUids.filterNot { isGuestUid(it) } + uid).distinct()
+                    )
+                    runCatching { spaceRef.collection("callingNames").document(norm.id).set(norm.toCreateMap()).await() }
+                }
+                events.filter { it.spaceId == spaceId }.forEach { e ->
+                    val norm = e.copy(
+                        ownerId = if (e.ownerId == GUEST_UID) uid else e.ownerId,
+                        memberUids = (e.memberUids.filterNot { isGuestUid(it) } + uid).distinct()
+                    )
+                    runCatching { spaceRef.collection("events").document(norm.id).set(norm.toCreateMap()).await() }
+                }
+                memories.filter { it.spaceId == spaceId }.forEach { m ->
+                    val norm = m.copy(
+                        ownerId = if (m.ownerId == GUEST_UID) uid else m.ownerId,
+                        memberUids = (m.memberUids.filterNot { isGuestUid(it) } + uid).distinct()
+                    )
+                    runCatching { spaceRef.collection("memories").document(norm.id).set(norm.toCreateMap()).await() }
+                }
+                lending.filter { it.spaceId == spaceId }.forEach { l ->
+                    val norm = l.copy(
+                        ownerId = if (l.ownerId == GUEST_UID) uid else l.ownerId,
+                        memberUids = (l.memberUids.filterNot { isGuestUid(it) } + uid).distinct(),
+                        updatedBy = uid
+                    )
+                    runCatching { spaceRef.collection("lendingItems").document(norm.id).set(norm.toCreateMap()).await() }
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Best-effort cloud bridge skipped: ${e.message}")
         }
     }
 

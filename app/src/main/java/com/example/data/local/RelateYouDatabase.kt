@@ -22,7 +22,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         PendingMutationEntity::class,
         SyncConflictEntity::class,
     ],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 abstract class RelateYouDatabase : RoomDatabase() {
@@ -68,6 +68,15 @@ abstract class RelateYouDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE cached_trees ADD COLUMN parentTreeId TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE cached_trees ADD COLUMN anchorPersonId TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE cached_persons ADD COLUMN age TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE cached_persons ADD COLUMN place TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         @Volatile
         private var INSTANCE: RelateYouDatabase? = null
 
@@ -78,7 +87,7 @@ abstract class RelateYouDatabase : RoomDatabase() {
                     RelateYouDatabase::class.java,
                     "relate_you_cache.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                     .build()
                     .also { INSTANCE = it }
             }

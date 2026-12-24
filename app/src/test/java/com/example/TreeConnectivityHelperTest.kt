@@ -224,5 +224,223 @@ class TreeConnectivityHelperTest {
         assertEquals(selfTree.id, partitioned.primaryImmediateTree?.id)
         assertEquals(listOf(alphaTree.id), partitioned.otherTrees.map { it.id })
     }
+
+    @Test
+    fun `person can anchor multiple sub-trees and auto-linking binds new trees to parent tree`() {
+        val ramaswamy = Person(id = "rama", fullName = "Ramaswamy")
+        val kavin = Person(id = "kavin", fullName = "Kavin")
+        val mainTree = FamilyTree(
+            id = "t_main",
+            treeName = "My Immediate Family",
+            branchCategory = "CORE",
+            referencePersonId = "me",
+            personIds = listOf("me", ramaswamy.id, kavin.id)
+        )
+        val subTree1 = FamilyTree(
+            id = "t_sub1",
+            treeName = "Ramaswamy Business Lineage",
+            parentTreeId = mainTree.id,
+            anchorPersonId = ramaswamy.id,
+            personIds = listOf(ramaswamy.id)
+        )
+        val subTree2 = FamilyTree(
+            id = "t_sub2",
+            treeName = "Ramaswamy Maternal Side",
+            parentTreeId = mainTree.id,
+            anchorPersonId = ramaswamy.id,
+            personIds = listOf(ramaswamy.id)
+        )
+        val standaloneTree = FamilyTree(
+            id = "t_other",
+            treeName = "College Friends",
+            personIds = listOf("friend_1")
+        )
+
+        val ramaSubTrees = TreeConnectivityHelper.subTreesForPerson(
+            personId = ramaswamy.id,
+            trees = listOf(mainTree, subTree1, subTree2, standaloneTree)
+        )
+        assertEquals(listOf(subTree1.id, subTree2.id), ramaSubTrees.map { it.id })
+        assertTrue(TreeConnectivityHelper.subTreesForPerson(kavin.id, listOf(mainTree, subTree1, subTree2)).isEmpty())
+
+        val (autoParentId, autoAnchorId) = TreeConnectivityHelper.resolveAutoSubTreeLink(
+            selectedPersonIds = listOf(kavin.id),
+            preferredAnchorPersonId = kavin.id,
+            existingTrees = listOf(mainTree, subTree1, standaloneTree),
+            activeTreeId = mainTree.id
+        )
+        assertEquals(mainTree.id, autoParentId)
+        assertEquals(kavin.id, autoAnchorId)
+
+        // Sub-tree stays directly connected in connectivity scope via parentTreeId
+        val isolatedChildSubTree = FamilyTree(
+            id = "t_sub_isolated",
+            treeName = "Child Sub-Tree",
+            parentTreeId = mainTree.id,
+            anchorPersonId = ramaswamy.id,
+            personIds = listOf("extra_person")
+        )
+        val scope = TreeConnectivityHelper.computeScope(
+            activeTree = mainTree,
+            allTrees = listOf(mainTree, isolatedChildSubTree, standaloneTree),
+            allRelationships = emptyList()
+        )
+        assertTrue(isolatedChildSubTree.id in scope.connectedTreeIds)
+        assertTrue(isolatedChildSubTree.id in scope.directlyConnectedTreeIds)
+        assertFalse(standaloneTree.id in scope.connectedTreeIds)
+    }
+
+    @Test
+    fun `sub-tree anchor person candidates strictly follow the selected parent tree and prevent cycles`() {
+        val me = Person(id = "me", fullName = "Chandru")
+        val rama = Person(id = "rama", fullName = "Ramaswamy")
+        val harshini = Person(id = "harsh", fullName = "Harshini")
+        val velusamy = Person(id = "velu", fullName = "Velusamy")
+        val outsider = Person(id = "out", fullName = "Vikram")
+
+        val mainTree = FamilyTree(
+            id = "t_main",
+            treeName = "My Immediate Family",
+            branchCategory = "CORE",
+            referencePersonId = me.id,
+            personIds = listOf(me.id, rama.id)
+        )
+        val inLawTree = FamilyTree(
+            id = "t_inlaw",
+            treeName = "In-Laws",
+            branchCategory = "IN_LAWS",
+            referencePersonId = harshini.id,
+            personIds = listOf(harshini.id, velusamy.id)
+        )
+        val childSubTree = FamilyTree(
+            id = "t_child_sub",
+            treeName = "Rama Branch",
+            parentTreeId = mainTree.id,
+            anchorPersonId = rama.id,
+            personIds = listOf(rama.id)
+        )
+        val grandchildSubTree = FamilyTree(
+            id = "t_grandchild_sub",
+            treeName = "Rama Deep Branch",
+            parentTreeId = childSubTree.id,
+            anchorPersonId = rama.id,
+            personIds = listOf(rama.id)
+        )
+
+        val allPersons = listOf(me, rama, harshini, velusamy, outsider)
+        val allTrees = listOf(mainTree, inLawTree, childSubTree, grandchildSubTree)
+
+        // Anchor candidates depend strictly on selected parent tree
+        assertEquals(
+            listOf(me.id, rama.id),
+            TreeConnectivityHelper.membersOfTree(mainTree, allPersons).map { it.id }
+        )
+        assertEquals(
+            listOf(harshini.id, velusamy.id),
+            TreeConnectivityHelper.membersOfTree(inLawTree, allPersons).map { it.id }
+        )
+
+        // Switching parent tree from mainTree -> inLawTree replaces stale anchor with Harshini
+        assertEquals(
+            harshini.id,
+            TreeConnectivityHelper.defaultAnchorPersonForParentTree(
+                parentTree = inLawTree,
+                allPersons = allPersons,
+                currentAnchorPersonId = rama.id
+            )
+        )
+        // Keeping valid anchor within selected parent tree preserves rama
+        assertEquals(
+            rama.id,
+            TreeConnectivityHelper.defaultAnchorPersonForParentTree(
+                parentTree = mainTree,
+                allPersons = allPersons,
+                currentAnchorPersonId = rama.id
+            )
+        )
+
+        // Cycle prevention: mainTree cannot pick childSubTree or grandchildSubTree as its parent
+        val mainParentOptions = TreeConnectivityHelper.validParentTreeOptions(
+            targetTreeId = mainTree.id,
+            allTrees = allTrees
+        ).map { it.id }
+        assertEquals(listOf(inLawTree.id), mainParentOptions)
+    }
+
+    @Test
+    fun `when inside a sub-tree, rootSuperTree and otherSubTreesContextually prioritize super and sibling sub-trees cleanly`() {
+        val superTree = FamilyTree(
+            id = "t_super",
+            treeName = "My Immediate Family",
+            branchCategory = "CORE",
+            personIds = listOf("me", "p1", "p2")
+        )
+        val currentSubTree = FamilyTree(
+            id = "t_sub_current",
+            treeName = "Rama Branch",
+            parentTreeId = superTree.id,
+            anchorPersonId = "p1",
+            personIds = listOf("p1")
+        )
+        val nestedChildSubTree = FamilyTree(
+            id = "t_sub_child",
+            treeName = "Rama Business Sub-Tree",
+            parentTreeId = currentSubTree.id,
+            anchorPersonId = "p1",
+            personIds = listOf("p1")
+        )
+        val siblingSubTree = FamilyTree(
+            id = "t_sub_sibling",
+            treeName = "Kavin Branch",
+            parentTreeId = superTree.id,
+            anchorPersonId = "p2",
+            personIds = listOf("p2")
+        )
+        val otherSuperTree = FamilyTree(
+            id = "t_other_super",
+            treeName = "In-Laws Super",
+            personIds = listOf("p3")
+        )
+        val unrelatedSubTree = FamilyTree(
+            id = "t_sub_unrelated",
+            treeName = "In-Law Cousin Sub",
+            parentTreeId = otherSuperTree.id,
+            anchorPersonId = "p3",
+            personIds = listOf("p3")
+        )
+        val archivedSibling = FamilyTree(
+            id = "t_sub_archived",
+            treeName = "Archived Branch",
+            parentTreeId = superTree.id,
+            anchorPersonId = "p1",
+            archived = true
+        )
+
+        val allTrees = listOf(
+            superTree,
+            currentSubTree,
+            nestedChildSubTree,
+            siblingSubTree,
+            otherSuperTree,
+            unrelatedSubTree,
+            archivedSibling
+        )
+
+        assertEquals(superTree.id, TreeConnectivityHelper.resolveParentTree(currentSubTree, allTrees)?.id)
+        assertEquals(superTree.id, TreeConnectivityHelper.rootSuperTree(nestedChildSubTree, allTrees)?.id)
+
+        // Ordered: sibling sub-tree first, then child sub-tree, then unrelated sub-tree (excluding active + archived)
+        val contextual = TreeConnectivityHelper.otherSubTreesContextually(currentSubTree, allTrees)
+        assertEquals(
+            listOf(siblingSubTree.id, nestedChildSubTree.id, unrelatedSubTree.id),
+            contextual.map { it.id }
+        )
+
+        // Cycle safety check for rootSuperTree
+        val cyclicA = FamilyTree(id = "c_a", treeName = "Cyclic A", parentTreeId = "c_b")
+        val cyclicB = FamilyTree(id = "c_b", treeName = "Cyclic B", parentTreeId = "c_a")
+        val rootCyclic = TreeConnectivityHelper.rootSuperTree(cyclicA, listOf(cyclicA, cyclicB))
+        assertTrue(rootCyclic != null)
+    }
 }
 

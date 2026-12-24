@@ -451,13 +451,22 @@ class MultilingualAndBackupTest {
         val personWithFullAddress = Person(
             id = "p_loc",
             fullName = "Nithya Kumar",
+            age = "53",
             city = "Pollachi",
             district = "Coimbatore",
             state = "Tamil Nadu",
-            country = "India"
+            country = "India",
+            place = "Gandhi Nagar"
+        )
+        val subTree = FamilyTree(
+            id = "t_sub",
+            treeName = "Nithya Maternal Sub-Tree",
+            parentTreeId = "t_root",
+            anchorPersonId = "p_loc",
+            personIds = listOf("p_loc")
         )
         val json = BackupManager.exportToJson(
-            emptyList(),
+            listOf(subTree),
             listOf(personWithFullAddress),
             emptyList(),
             emptyList(),
@@ -465,11 +474,17 @@ class MultilingualAndBackupTest {
             emptyList(),
             emptyList()
         )
-        val imported = BackupManager.parseAndPreviewImport(json, emptyList()).getOrThrow().payload.persons.single()
+        val preview = BackupManager.parseAndPreviewImport(json, emptyList()).getOrThrow()
+        val imported = preview.payload.persons.single()
+        val importedTree = preview.payload.trees.single()
+        assertEquals("53", imported.age)
+        assertEquals("Gandhi Nagar", imported.place)
         assertEquals("Pollachi", imported.city)
         assertEquals("Coimbatore", imported.district)
         assertEquals("Tamil Nadu", imported.state)
         assertEquals("India", imported.country)
+        assertEquals("t_root", importedTree.parentTreeId)
+        assertEquals("p_loc", importedTree.anchorPersonId)
 
         val districtMatch = CallingNameResolver.searchPersonsMultilingual(
             query = "Coimbatore",
@@ -502,4 +517,5 @@ class MultilingualAndBackupTest {
         })
     }
 }
+
 

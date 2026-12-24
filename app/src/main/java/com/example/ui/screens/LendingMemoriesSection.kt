@@ -1,8 +1,10 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -90,6 +92,7 @@ import com.example.ui.theme.WarmGoldSoft
 import com.example.ui.theme.responsiveDialogModifier
 import com.example.ui.viewmodel.WorkspaceData
 
+@OptIn(ExperimentalFoundationApi::class)
 fun LazyListScope.lendingMemoriesSectionItems(
     data: WorkspaceData,
     personMap: Map<String, Person>,
@@ -102,6 +105,7 @@ fun LazyListScope.lendingMemoriesSectionItems(
     filterCounts: Map<LendingFilter, Int>,
     onAddClick: (prefillQuery: String?, startInAddPerson: Boolean) -> Unit,
     onEditRecord: (LendingRecord) -> Unit,
+    onDoubleClickRecord: (LendingRecord) -> Unit = onEditRecord,
     onToggleReturned: (LendingRecord) -> Unit,
     onRequestDeleteRecord: (LendingRecord) -> Unit,
     onOpenPerson: (String) -> Unit,
@@ -232,7 +236,7 @@ fun LazyListScope.lendingMemoriesSectionItems(
             }
         }
     } else {
-        items(filteredRecords, key = { it.id }) { record ->
+        items(filteredRecords, key = { it.id }, contentType = { "lending_card" }) { record ->
             val dir = record.directionEnum
             val linkedPerson = personMap[record.personId]
             val personDisplay = remember(record.personId, record.personNameSnapshot, linkedPerson, data.displayNameByPersonId) {
@@ -269,6 +273,11 @@ fun LazyListScope.lendingMemoriesSectionItems(
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .combinedClickable(
+                        onClick = {},
+                        onDoubleClick = { onDoubleClickRecord(record) }
+                    )
                     .testTag("lending_card_${record.id}")
             ) {
                 Column(

@@ -538,10 +538,20 @@ object CallingNameResolver {
                 appendToken(person.fullName)
                 appendToken(displayNameByPersonId[person.id])
                 appendToken(person.nickname)
+                appendToken(person.place)
                 appendToken(person.city)
                 appendToken(person.district)
                 appendToken(person.state)
                 appendToken(person.country)
+                appendToken(person.age)
+                appendToken(
+                    com.example.domain.engine.AgeCalculationHelper.formatPersonAgeLabel(
+                        birthDate = person.birthDate,
+                        deathDate = person.deathDate,
+                        living = person.living,
+                        manualAge = person.age
+                    )
+                )
                 appendToken(person.occupation)
                 memberTrees.forEach {
                     appendToken(it.treeName)

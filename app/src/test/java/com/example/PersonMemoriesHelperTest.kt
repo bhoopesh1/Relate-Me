@@ -180,4 +180,34 @@ class PersonMemoriesHelperTest {
         assertEquals(listOf("Nov 2026", "Jan 2026"), byPeriod.map { it.title })
         assertEquals(listOf("m1", "m2"), byPeriod[0].memories.map { it.id })
     }
+
+    @Test
+    fun `editing a memory updates emotion color and linkedPersonIds while keeping chronological slot`() {
+        val original = FamilyMemory(
+            id = "mem_edit",
+            spaceId = "space_1",
+            ownerId = "u1",
+            title = "Summer Beach",
+            description = "Initial notes",
+            memoryType = MemoryType.STORY.name,
+            eventDate = "2026-05-01",
+            voiceNoteUri = PersonMemoriesHelper.encodeEmotionTag("", MemoryEmotionColor.GREEN),
+            linkedPersonIds = listOf("p1"),
+            createdAtMillis = 555_000L
+        )
+        val edited = original.copy(
+            title = "Summer Beach Sunset",
+            description = "Full story updated",
+            memoryType = MemoryType.PHOTO.name,
+            voiceNoteUri = PersonMemoriesHelper.encodeEmotionTag(original.voiceNoteUri, MemoryEmotionColor.BLUE),
+            linkedPersonIds = listOf("p1", "p2")
+        )
+
+        val restored = CachedMemoryEntity.fromDomain(edited).toDomain()
+        assertEquals("Summer Beach Sunset", restored.title)
+        assertEquals(MemoryEmotionColor.BLUE, PersonMemoriesHelper.emotionColorOf(restored))
+        assertEquals(listOf("p1", "p2"), restored.linkedPersonIds)
+        assertEquals(555_000L, restored.createdAtMillis)
+    }
 }
+

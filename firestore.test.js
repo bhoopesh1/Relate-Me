@@ -666,4 +666,70 @@ test("Hardened defenses: block cross-tenant injection, memberUids hijacking, for
   );
 });
 
+test("Sub-tree links and person age/place optional fields validate properly", async () => {
+  await seedSpace();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const ts = pastDate(10000);
+
+  await assertSucceeds(
+    aliceDb.collection("spaces").doc(SPACE_ID).collection("trees").doc("sub_tree_1").set({
+      spaceId: SPACE_ID,
+      ownerId: ALICE_UID,
+      memberUids: [ALICE_UID],
+      treeName: "Ramaswamy Sub-Tree",
+      branchCategory: "EXTENDED",
+      referencePersonId: "p_rama",
+      parentTreeId: "tree_main",
+      anchorPersonId: "p_rama",
+      rootPersonIds: ["p_rama"],
+      personIds: ["p_rama"],
+      archived: false,
+      approvalRequired: false,
+      version: 1,
+      updatedBy: ALICE_UID,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("spaces").doc(SPACE_ID).collection("persons").doc("p_rama").set({
+      spaceId: SPACE_ID,
+      ownerId: ALICE_UID,
+      memberUids: [ALICE_UID],
+      fullName: "Ramaswamy",
+      gender: "MALE",
+      age: "53",
+      place: "Pollachi North",
+      birthOrder: "ELDER",
+      birthOrderRank: 3,
+      living: true,
+      hiddenFromGuests: false,
+      version: 1,
+      updatedBy: ALICE_UID,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  await assertFails(
+    aliceDb.collection("spaces").doc(SPACE_ID).collection("persons").doc("p_bad_age").set({
+      spaceId: SPACE_ID,
+      ownerId: ALICE_UID,
+      memberUids: [ALICE_UID],
+      fullName: "Oversized Age",
+      gender: "MALE",
+      age: "123456789012345678901234567890123",
+      birthOrder: "UNKNOWN",
+      living: true,
+      hiddenFromGuests: false,
+      version: 1,
+      updatedBy: ALICE_UID,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+});
+
+
 

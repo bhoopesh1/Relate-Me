@@ -104,6 +104,7 @@ private enum class InitialPersonLinkMode {
     FAMILY_LINK
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CreateFamilyTreeDialog(
     data: WorkspaceData,
@@ -111,21 +112,112 @@ fun CreateFamilyTreeDialog(
     suggestedTreeName: String = "",
     initialSelectedPersonIds: List<String> = emptyList(),
     onDismiss: () -> Unit,
-    onCreate: (name: String, desc: String, category: String, refId: String, initialIds: List<String>, approvalRequired: Boolean) -> Unit,
+    onCreate: (
+        name: String,
+        desc: String,
+        category: String,
+        refId: String,
+        initialIds: List<String>,
+        approvalRequired: Boolean,
+        parentTreeId: String,
+        anchorPersonId: String,
+    ) -> Unit,
 ) {
     var name by remember(suggestedTreeName) { mutableStateOf(suggestedTreeName) }
     var desc by remember { mutableStateOf("") }
     var category by remember { mutableStateOf("CUSTOM") }
     var approvalReq by remember { mutableStateOf(false) }
+    val allParentTreeOptions = remember(data.trees, data.activeTree?.id) {
+        com.example.domain.engine.TreeConnectivityHelper.validParentTreeOptions(
+            targetTreeId = null,
+            allTrees = data.trees,
+            activeTreeId = data.activeTree?.id,
+            includeArchived = false
+        )
+    }
     val selectedIds = remember(initialReferencePersonId, initialSelectedPersonIds) {
         mutableStateListOf<String>().apply {
-            val seedIds = if (initialSelectedPersonIds.isNotEmpty()) {
-                initialSelectedPersonIds
-            } else {
-                listOfNotNull(initialReferencePersonId ?: data.referencePerson?.id)
+            val seedIds = when {
+                initialSelectedPersonIds.isNotEmpty() -> initialSelectedPersonIds
+                initialReferencePersonId != null -> listOf(initialReferencePersonId)
+                else -> emptyList()
             }
             seedIds.distinct().forEach { add(it) }
         }
+    }
+    val initialCandidateParents = remember(initialReferencePersonId, initialSelectedPersonIds, data.trees, data.activeTree?.id) {
+        val seed = (listOfNotNull(initialReferencePersonId) + initialSelectedPersonIds).distinct()
+        if (seed.isEmpty()) {
+            emptyList()
+        } else {
+            com.example.domain.engine.TreeConnectivityHelper.candidateParentTreesForPersons(
+                personIds = seed,
+                existingTrees = data.trees,
+                activeTreeId = data.activeTree?.id
+            )
+        }
+    }
+    var selectedParentTreeId by remember(initialReferencePersonId, initialSelectedPersonIds, data.activeTree?.id) {
+        mutableStateOf(initialCandidateParents.firstOrNull()?.id.orEmpty())
+    }
+    var anchorPersonId by remember(initialReferencePersonId, initialSelectedPersonIds) {
+        val initParent = allParentTreeOptions.firstOrNull { it.id == selectedParentTreeId }
+        val defaultAnchor = when {
+            initParent == null -> ""
+            initialReferencePersonId != null ->
+                com.example.domain.engine.TreeConnectivityHelper.defaultAnchorPersonForParentTree(
+                    parentTree = initParent,
+                    allPersons = data.persons,
+                    currentAnchorPersonId = initialReferencePersonId
+                )
+            else ->
+                com.example.domain.engine.TreeConnectivityHelper.defaultAnchorPersonForParentTree(
+                    parentTree = initParent,
+                    allPersons = data.persons
+                )
+        }
+        mutableStateOf(defaultAnchor)
+    }
+    var autoAddedAnchorId by remember { mutableStateOf<String?>(null) }
+    var expAnchor by remember { mutableStateOf(false) }
+    var expParentTree by remember { mutableStateOf(false) }
+
+    val selectedParentTree = remember(selectedParentTreeId, allParentTreeOptions) {
+        allParentTreeOptions.firstOrNull { it.id == selectedParentTreeId }
+    }
+    val parentAnchorCandidates = remember(selectedParentTree, data.persons) {
+        com.example.domain.engine.TreeConnectivityHelper.membersOfTree(selectedParentTree, data.persons)
+    }
+    LaunchedEffect(selectedParentTree?.id, parentAnchorCandidates) {
+        val parent = selectedParentTree
+        if (parent == null) {
+            anchorPersonId = ""
+        } else if (anchorPersonId.isBlank() || parentAnchorCandidates.none { it.id == anchorPersonId }) {
+            val nextAnchor = com.example.domain.engine.TreeConnectivityHelper.defaultAnchorPersonForParentTree(
+                parentTree = parent,
+                allPersons = data.persons
+            )
+            anchorPersonId = nextAnchor
+            if (nextAnchor.isNotBlank() && nextAnchor !in selectedIds) {
+                selectedIds.add(0, nextAnchor)
+                autoAddedAnchorId = nextAnchor
+            }
+        }
+    }
+
+    val effectiveAnchorId = remember(anchorPersonId, parentAnchorCandidates, selectedParentTree) {
+        if (selectedParentTree == null) {
+            ""
+        } else {
+            parentAnchorCandidates.firstOrNull { it.id == anchorPersonId }?.id
+                ?: com.example.domain.engine.TreeConnectivityHelper.defaultAnchorPersonForParentTree(
+                    parentTree = selectedParentTree,
+                    allPersons = data.persons
+                )
+        }
+    }
+    val effectiveAnchorPerson = remember(effectiveAnchorId, parentAnchorCandidates) {
+        parentAnchorCandidates.firstOrNull { it.id == effectiveAnchorId }
     }
 
     val adaptiveMetrics = LocalAdaptiveScreenMetrics.current
@@ -134,17 +226,52 @@ fun CreateFamilyTreeDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
         modifier = responsiveDialogModifier(),
-        title = { Text("Create New Family Tree") },
+        title = {
+            Text(
+                if (selectedParentTree != null) "Create Sub-Tree" else "Create New Family Tree"
+            )
+        },
         text = {
             LazyColumn(
                 modifier = Modifier.heightIn(max = adaptiveMetrics.dialogMaxBodyHeight),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                if (selectedParentTree != null) {
+                    item {
+                        Surface(
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
+                            modifier = Modifier.fillMaxWidth().testTag("create_subtree_banner")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Text(
+                                    text = "Sub-Tree of \"${selectedParentTree.treeName}\"",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                                Text(
+                                    text = if (effectiveAnchorPerson != null) {
+                                        "Attached to ${PersonNameDisambiguator.displayName(effectiveAnchorPerson, data.displayNameByPersonId)} • One person can have multiple sub-trees."
+                                    } else {
+                                        "Select a member from \"${selectedParentTree.treeName}\" below as the sub-tree anchor."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            }
+                        }
+                    }
+                }
                 item {
                     OutlinedTextField(
                         value = name,
                         onValueChange = { name = it },
-                        label = { Text("Tree Name (e.g. Father's Family, In-Laws)") },
+                        label = { Text(if (selectedParentTree != null) "Sub-Tree Name *" else "Tree Name (e.g. Father's Family, In-Laws)") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth().testTag("create_tree_name_input")
                     )
@@ -156,6 +283,125 @@ fun CreateFamilyTreeDialog(
                         label = { Text("Description (optional)") },
                         modifier = Modifier.fillMaxWidth()
                     )
+                }
+                if (allParentTreeOptions.isNotEmpty()) {
+                    item {
+                        ExposedDropdownMenuBox(expanded = expParentTree, onExpandedChange = { expParentTree = it }) {
+                            OutlinedTextField(
+                                value = selectedParentTree?.treeName ?: "None (Independent Main Tree)",
+                                onValueChange = {},
+                                readOnly = true,
+                                label = { Text("Sub-Tree Of (Parent Tree)") },
+                                supportingText = {
+                                    Text(
+                                        if (selectedParentTree == null) {
+                                            "Pick a parent tree to create a sub-tree anchored on one of its members"
+                                        } else {
+                                            "Anchor choices below are filtered to ${selectedParentTree.treeName}"
+                                        }
+                                    )
+                                },
+                                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expParentTree) },
+                                modifier = Modifier.menuAnchor().fillMaxWidth().testTag("create_tree_parent_dropdown")
+                            )
+                            ExposedDropdownMenu(expanded = expParentTree, onDismissRequest = { expParentTree = false }) {
+                                DropdownMenuItem(
+                                    text = { Text("None (Independent Main Tree)") },
+                                    onClick = {
+                                        if (autoAddedAnchorId != null && autoAddedAnchorId !in initialSelectedPersonIds) {
+                                            selectedIds.remove(autoAddedAnchorId)
+                                        }
+                                        autoAddedAnchorId = null
+                                        selectedParentTreeId = ""
+                                        anchorPersonId = ""
+                                        expParentTree = false
+                                    }
+                                )
+                                allParentTreeOptions.forEach { pt ->
+                                    val memberCount = com.example.domain.engine.TreeConnectivityHelper.membersOfTree(pt, data.persons).size
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                if (pt.parentTreeId.isNotBlank()) "${pt.treeName} (Sub-Tree • $memberCount)"
+                                                else "${pt.treeName} ($memberCount)"
+                                            )
+                                        },
+                                        onClick = {
+                                            selectedParentTreeId = pt.id
+                                            val nextAnchor = com.example.domain.engine.TreeConnectivityHelper.defaultAnchorPersonForParentTree(
+                                                parentTree = pt,
+                                                allPersons = data.persons,
+                                                currentAnchorPersonId = anchorPersonId
+                                            )
+                                            if (autoAddedAnchorId != null && autoAddedAnchorId != nextAnchor && autoAddedAnchorId !in initialSelectedPersonIds) {
+                                                selectedIds.remove(autoAddedAnchorId)
+                                            }
+                                            anchorPersonId = nextAnchor
+                                            if (nextAnchor.isNotBlank() && nextAnchor !in selectedIds) {
+                                                selectedIds.add(0, nextAnchor)
+                                                autoAddedAnchorId = nextAnchor
+                                            } else {
+                                                autoAddedAnchorId = null
+                                            }
+                                            expParentTree = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                if (selectedParentTree != null) {
+                    item {
+                        ExposedDropdownMenuBox(
+                            expanded = expAnchor && parentAnchorCandidates.isNotEmpty(),
+                            onExpandedChange = { if (parentAnchorCandidates.isNotEmpty()) expAnchor = it }
+                        ) {
+                            OutlinedTextField(
+                                value = effectiveAnchorPerson?.let { PersonNameDisambiguator.displayName(it, data.displayNameByPersonId) }
+                                    ?: if (parentAnchorCandidates.isEmpty()) "No members in ${selectedParentTree.treeName}" else "Select Sub-Tree Anchor Person",
+                                onValueChange = {},
+                                readOnly = true,
+                                enabled = parentAnchorCandidates.isNotEmpty(),
+                                label = { Text("Sub-Tree Anchor Person") },
+                                supportingText = {
+                                    Text(
+                                        if (parentAnchorCandidates.isEmpty()) {
+                                            "Add at least one member to \"${selectedParentTree.treeName}\" first"
+                                        } else {
+                                            "Showing ${parentAnchorCandidates.size} member(s) from \"${selectedParentTree.treeName}\""
+                                        }
+                                    )
+                                },
+                                trailingIcon = {
+                                    if (parentAnchorCandidates.isNotEmpty()) {
+                                        ExposedDropdownMenuDefaults.TrailingIcon(expAnchor)
+                                    }
+                                },
+                                modifier = Modifier.menuAnchor().fillMaxWidth().testTag("create_tree_anchor_dropdown")
+                            )
+                            ExposedDropdownMenu(expanded = expAnchor, onDismissRequest = { expAnchor = false }) {
+                                parentAnchorCandidates.forEach { p ->
+                                    DropdownMenuItem(
+                                        text = { Text(PersonNameDisambiguator.displayName(p, data.displayNameByPersonId)) },
+                                        onClick = {
+                                            if (autoAddedAnchorId != null && autoAddedAnchorId != p.id && autoAddedAnchorId !in initialSelectedPersonIds) {
+                                                selectedIds.remove(autoAddedAnchorId)
+                                            }
+                                            anchorPersonId = p.id
+                                            if (p.id !in selectedIds) {
+                                                selectedIds.add(0, p.id)
+                                                autoAddedAnchorId = p.id
+                                            } else {
+                                                autoAddedAnchorId = null
+                                            }
+                                            expAnchor = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
                 item {
                     Row(
@@ -183,13 +429,43 @@ fun CreateFamilyTreeDialog(
                 items(data.persons.size) { idx ->
                     val p = data.persons[idx]
                     val checked = p.id in selectedIds
+                    val togglePersonSelection = { nextChecked: Boolean ->
+                        if (nextChecked) {
+                            if (p.id !in selectedIds) selectedIds.add(p.id)
+                            if (selectedParentTreeId.isBlank()) {
+                                val inferredParent = com.example.domain.engine.TreeConnectivityHelper.candidateParentTreesForPersons(
+                                    personIds = listOf(p.id),
+                                    existingTrees = data.trees,
+                                    activeTreeId = data.activeTree?.id
+                                ).firstOrNull()
+                                if (inferredParent != null) {
+                                    selectedParentTreeId = inferredParent.id
+                                    anchorPersonId = p.id
+                                }
+                            }
+                        } else {
+                            selectedIds.remove(p.id)
+                            if (autoAddedAnchorId == p.id) autoAddedAnchorId = null
+                            if (anchorPersonId == p.id && selectedParentTree != null) {
+                                anchorPersonId = selectedIds.firstOrNull { sid ->
+                                    parentAnchorCandidates.any { it.id == sid }
+                                } ?: com.example.domain.engine.TreeConnectivityHelper.defaultAnchorPersonForParentTree(
+                                    parentTree = selectedParentTree,
+                                    allPersons = data.persons
+                                )
+                            }
+                        }
+                    }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { if (checked) selectedIds.remove(p.id) else selectedIds.add(p.id) }
+                            .clickable { togglePersonSelection(!checked) }
                     ) {
-                        Checkbox(checked = checked, onCheckedChange = { if (it) selectedIds.add(p.id) else selectedIds.remove(p.id) })
+                        Checkbox(
+                            checked = checked,
+                            onCheckedChange = togglePersonSelection
+                        )
                         Text(PersonNameDisambiguator.displayName(p, data.displayNameByPersonId))
                     }
                 }
@@ -199,18 +475,25 @@ fun CreateFamilyTreeDialog(
             Button(
                 enabled = name.isNotBlank(),
                 onClick = {
+                    val finalRefId = effectiveAnchorId.ifBlank {
+                        selectedIds.firstOrNull().orEmpty()
+                    }
                     onCreate(
                         name,
                         desc,
                         category,
-                        initialReferencePersonId ?: data.referencePerson?.id ?: selectedIds.firstOrNull().orEmpty(),
+                        finalRefId,
                         selectedIds.toList(),
-                        approvalReq
+                        approvalReq,
+                        selectedParentTree?.id.orEmpty(),
+                        effectiveAnchorId
                     )
                     onDismiss()
                 },
                 modifier = Modifier.testTag("confirm_create_tree_button")
-            ) { Text("Create Tree") }
+            ) {
+                Text(if (selectedParentTree != null) "Create Sub-Tree" else "Create Tree")
+            }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )
@@ -300,6 +583,7 @@ fun EditFamilySpaceDialog(
 @Composable
 fun EditFamilyTreeDialog(
     tree: FamilyTree,
+    allTrees: List<FamilyTree> = emptyList(),
     persons: List<Person>,
     displayNameByPersonId: Map<String, String> = emptyMap(),
     onDismiss: () -> Unit,
@@ -309,10 +593,40 @@ fun EditFamilyTreeDialog(
     var description by remember(tree.id) { mutableStateOf(tree.description) }
     var category by remember(tree.id) { mutableStateOf(tree.branchCategory.ifBlank { "CUSTOM" }) }
     var referencePersonId by remember(tree.id) { mutableStateOf(tree.referencePersonId) }
+    var parentTreeId by remember(tree.id) { mutableStateOf(tree.parentTreeId) }
+    var anchorPersonId by remember(tree.id) { mutableStateOf(tree.anchorPersonId) }
     var approvalRequired by remember(tree.id) { mutableStateOf(tree.approvalRequired) }
     var expRef by remember { mutableStateOf(false) }
+    var expParentTree by remember { mutableStateOf(false) }
+    var expAnchorPerson by remember { mutableStateOf(false) }
     val selectedIds = remember(tree.id) {
         mutableStateListOf<String>().apply { addAll(tree.personIds.distinct()) }
+    }
+    val parentTreeOptions = remember(tree.id, allTrees) {
+        com.example.domain.engine.TreeConnectivityHelper.validParentTreeOptions(
+            targetTreeId = tree.id,
+            allTrees = allTrees,
+            includeArchived = true
+        )
+    }
+    val selectedParentTree = remember(parentTreeId, parentTreeOptions) {
+        parentTreeOptions.firstOrNull { it.id == parentTreeId }
+    }
+    val anchorCandidates = remember(selectedParentTree, persons) {
+        com.example.domain.engine.TreeConnectivityHelper.membersOfTree(selectedParentTree, persons)
+    }
+    LaunchedEffect(selectedParentTree?.id, anchorCandidates) {
+        val parent = selectedParentTree
+        if (parent != null && (anchorPersonId.isBlank() || anchorCandidates.none { it.id == anchorPersonId })) {
+            val nextAnchor = com.example.domain.engine.TreeConnectivityHelper.defaultAnchorPersonForParentTree(
+                parentTree = parent,
+                allPersons = persons
+            )
+            anchorPersonId = nextAnchor
+            if (nextAnchor.isNotBlank() && nextAnchor !in selectedIds) {
+                selectedIds.add(0, nextAnchor)
+            }
+        }
     }
 
     val adaptiveMetrics = LocalAdaptiveScreenMetrics.current
@@ -347,6 +661,99 @@ fun EditFamilyTreeDialog(
                         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
                         modifier = Modifier.fillMaxWidth().testTag("edit_tree_description_input")
                     )
+                }
+                if (parentTreeOptions.isNotEmpty()) {
+                    item {
+                        ExposedDropdownMenuBox(expanded = expParentTree, onExpandedChange = { expParentTree = it }) {
+                            OutlinedTextField(
+                                value = selectedParentTree?.treeName ?: "Main Tree (Standalone)",
+                                onValueChange = {},
+                                readOnly = true,
+                                label = { Text("Sub-Tree Of (Parent Tree)") },
+                                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expParentTree) },
+                                modifier = Modifier.menuAnchor().fillMaxWidth().testTag("edit_tree_parent_dropdown")
+                            )
+                            ExposedDropdownMenu(expanded = expParentTree, onDismissRequest = { expParentTree = false }) {
+                                DropdownMenuItem(
+                                    text = { Text("Main Tree (Standalone)") },
+                                    onClick = {
+                                        parentTreeId = ""
+                                        anchorPersonId = ""
+                                        expParentTree = false
+                                    }
+                                )
+                                parentTreeOptions.forEach { pt ->
+                                    val memberCount = com.example.domain.engine.TreeConnectivityHelper.membersOfTree(pt, persons).size
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                if (pt.parentTreeId.isNotBlank()) "${pt.treeName} (Sub-Tree • $memberCount)"
+                                                else "${pt.treeName} ($memberCount)"
+                                            )
+                                        },
+                                        onClick = {
+                                            parentTreeId = pt.id
+                                            val nextAnchor = com.example.domain.engine.TreeConnectivityHelper.defaultAnchorPersonForParentTree(
+                                                parentTree = pt,
+                                                allPersons = persons,
+                                                currentAnchorPersonId = anchorPersonId
+                                            )
+                                            anchorPersonId = nextAnchor
+                                            if (nextAnchor.isNotBlank() && nextAnchor !in selectedIds) {
+                                                selectedIds.add(0, nextAnchor)
+                                            }
+                                            expParentTree = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                if (selectedParentTree != null) {
+                    item {
+                        ExposedDropdownMenuBox(
+                            expanded = expAnchorPerson && anchorCandidates.isNotEmpty(),
+                            onExpandedChange = { if (anchorCandidates.isNotEmpty()) expAnchorPerson = it }
+                        ) {
+                            val currentAnchor = anchorCandidates.firstOrNull { it.id == anchorPersonId }
+                            OutlinedTextField(
+                                value = currentAnchor?.let { PersonNameDisambiguator.displayName(it, displayNameByPersonId) }
+                                    ?: if (anchorCandidates.isEmpty()) "No members in ${selectedParentTree.treeName}" else "Select Anchor Person",
+                                onValueChange = {},
+                                readOnly = true,
+                                enabled = anchorCandidates.isNotEmpty(),
+                                label = { Text("Sub-Tree Anchor Person") },
+                                supportingText = {
+                                    Text(
+                                        if (anchorCandidates.isEmpty()) {
+                                            "No members found in \"${selectedParentTree.treeName}\""
+                                        } else {
+                                            "Showing ${anchorCandidates.size} member(s) from \"${selectedParentTree.treeName}\""
+                                        }
+                                    )
+                                },
+                                trailingIcon = {
+                                    if (anchorCandidates.isNotEmpty()) {
+                                        ExposedDropdownMenuDefaults.TrailingIcon(expAnchorPerson)
+                                    }
+                                },
+                                modifier = Modifier.menuAnchor().fillMaxWidth().testTag("edit_tree_anchor_dropdown")
+                            )
+                            ExposedDropdownMenu(expanded = expAnchorPerson, onDismissRequest = { expAnchorPerson = false }) {
+                                anchorCandidates.forEach { p ->
+                                    DropdownMenuItem(
+                                        text = { Text(PersonNameDisambiguator.displayName(p, displayNameByPersonId)) },
+                                        onClick = {
+                                            anchorPersonId = p.id
+                                            if (p.id !in selectedIds) selectedIds.add(p.id)
+                                            expAnchorPerson = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
                 item {
                     Text("Branch Category:", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
@@ -421,12 +828,23 @@ fun EditFamilyTreeDialog(
                 onClick = {
                     val updatedPersonIds = selectedIds.distinct()
                     val effectiveRef = referencePersonId.takeIf { it.isNotBlank() } ?: updatedPersonIds.firstOrNull().orEmpty()
+                    val effectiveAnchor = if (selectedParentTree != null) {
+                        anchorCandidates.firstOrNull { it.id == anchorPersonId }?.id
+                            ?: com.example.domain.engine.TreeConnectivityHelper.defaultAnchorPersonForParentTree(
+                                parentTree = selectedParentTree,
+                                allPersons = persons
+                            )
+                    } else {
+                        ""
+                    }
                     onSave(
                         tree.copy(
                             treeName = name.trim(),
                             description = description.trim(),
                             branchCategory = category,
                             referencePersonId = effectiveRef,
+                            parentTreeId = selectedParentTree?.id.orEmpty(),
+                            anchorPersonId = effectiveAnchor,
                             personIds = updatedPersonIds,
                             approvalRequired = approvalRequired
                         )
@@ -509,7 +927,23 @@ fun AddOrEditPersonDialog(
     var deathDate by remember(editingPerson?.id, dateFormat) {
         mutableStateOf(DateFormatHelper.formatDate(editingPerson?.deathDate.orEmpty(), dateFormat))
     }
+    val initialAutoAge = remember(editingPerson?.id, dateFormat) {
+        com.example.domain.engine.AgeCalculationHelper.calculateAccurateAge(
+            birthDate = editingPerson?.birthDate.orEmpty(),
+            deathDate = editingPerson?.deathDate.orEmpty(),
+            living = editingPerson?.living ?: true,
+            inputFormatHint = dateFormat
+        )
+    }
+    var ageInput by remember(editingPerson?.id) {
+        mutableStateOf(
+            initialAutoAge?.toString()
+                ?: editingPerson?.age?.takeIf { it.isNotBlank() }.orEmpty()
+        )
+    }
+    var ageFromBirthDate by remember(editingPerson?.id) { mutableStateOf(initialAutoAge != null) }
     var photoUri by remember { mutableStateOf(editingPerson?.photoUri.orEmpty()) }
+    var place by remember { mutableStateOf(editingPerson?.place.orEmpty()) }
     var city by remember { mutableStateOf(editingPerson?.city.orEmpty()) }
     var district by remember { mutableStateOf(editingPerson?.district.orEmpty()) }
     var state by remember { mutableStateOf(editingPerson?.state.orEmpty()) }
@@ -524,6 +958,24 @@ fun AddOrEditPersonDialog(
     var occupation by remember { mutableStateOf(editingPerson?.occupation.orEmpty()) }
     var notes by remember { mutableStateOf(editingPerson?.notes.orEmpty()) }
     var hiddenFromGuests by remember { mutableStateOf(editingPerson?.hiddenFromGuests ?: false) }
+
+    val computedBirthDateAge = remember(birthDate, deathDate, living, dateFormat) {
+        com.example.domain.engine.AgeCalculationHelper.calculateAccurateAge(
+            birthDate = birthDate,
+            deathDate = deathDate,
+            living = living,
+            inputFormatHint = dateFormat
+        )
+    }
+    LaunchedEffect(computedBirthDateAge) {
+        if (computedBirthDateAge != null) {
+            ageInput = computedBirthDateAge.toString()
+            ageFromBirthDate = true
+        } else if (ageFromBirthDate) {
+            ageInput = ""
+            ageFromBirthDate = false
+        }
+    }
 
     var phone by remember { mutableStateOf(existingContact?.phone.orEmpty()) }
     var email by remember { mutableStateOf(existingContact?.email.orEmpty()) }
@@ -867,6 +1319,44 @@ fun AddOrEditPersonDialog(
                 }
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        val manualAgeRangePreview = if (computedBirthDateAge == null) {
+                            com.example.domain.engine.AgeCalculationHelper.formatManualAgeRange(ageInput)
+                        } else {
+                            ""
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(
+                                value = ageInput,
+                                onValueChange = { raw ->
+                                    val filtered = raw.filter { it.isDigit() || it == '-' }.take(7)
+                                    ageInput = filtered
+                                    ageFromBirthDate = false
+                                },
+                                label = { Text("Age") },
+                                placeholder = { Text("e.g. 53") },
+                                supportingText = when {
+                                    computedBirthDateAge != null -> {
+                                        { Text("Auto from DOB ($computedBirthDateAge yrs)") }
+                                    }
+                                    manualAgeRangePreview.isNotBlank() -> {
+                                        { Text("Displays as $manualAgeRangePreview") }
+                                    }
+                                    else -> null
+                                },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                modifier = Modifier.weight(1f).testTag("person_age_input")
+                            )
+                            OutlinedTextField(
+                                value = place,
+                                onValueChange = { place = it },
+                                label = { Text("Place") },
+                                placeholder = { Text("Area / Village") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
+                                modifier = Modifier.weight(1f).testTag("person_place_input")
+                            )
+                        }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedTextField(
                                 value = city,
@@ -1339,6 +1829,9 @@ fun AddOrEditPersonDialog(
                     }
                     val normalizedRelEnd = if (isLinking) DateFormatHelper.normalizeForStorage(relEndDate, dateFormat) else ""
 
+                    val resolvedStoredAge = computedBirthDateAge?.toString()
+                        ?: com.example.domain.engine.AgeCalculationHelper.sanitizeStoredAgeInput(ageInput)
+
                     val personObj = (editingPerson ?: Person()).copy(
                         fullName = fullName.trim(),
                         nickname = nickname.trim(),
@@ -1348,7 +1841,9 @@ fun AddOrEditPersonDialog(
                         birthOrderRank = birthOrderRank.coerceIn(0L, 100L),
                         living = living,
                         deathDate = normalizedDeathDate,
+                        age = resolvedStoredAge,
                         photoUri = photoUri,
+                        place = place.trim(),
                         city = city.trim(),
                         district = district.trim(),
                         state = state.trim(),

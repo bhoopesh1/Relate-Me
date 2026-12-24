@@ -85,6 +85,8 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -821,17 +823,47 @@ fun PersonSummaryCard(
     modifier: Modifier = Modifier,
     displayNameByPersonId: Map<String, String> = emptyMap(),
 ) {
-    val shownName = PersonNameDisambiguator.displayName(person, displayNameByPersonId)
+    val dateFormat = LocalAppDateFormat.current
+    val shownName = remember(person, displayNameByPersonId) {
+        PersonNameDisambiguator.displayName(person, displayNameByPersonId)
+    }
+    val meta = remember(person, dateFormat) {
+        val ageText = com.example.domain.engine.AgeCalculationHelper.formatPersonAgeLabel(
+            birthDate = person.birthDate,
+            deathDate = person.deathDate,
+            living = person.living,
+            manualAge = person.age,
+            dateFormat = dateFormat
+        )
+        listOfNotNull(
+            person.nickname.takeIf { it.isNotBlank() }?.let { "\"$it\"" },
+            ageText.takeIf { it.isNotBlank() }?.let { "Age $it" },
+            person.place.takeIf { it.isNotBlank() },
+            person.city.takeIf { it.isNotBlank() },
+            person.birthDate.takeIf { it.isNotBlank() }?.let {
+                DateFormatHelper.extractYear(it)?.toString() ?: it.take(4)
+            }
+        ).joinToString(" • ")
+    }
+    val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    val statusAccent = if (person.living) LivingAccent else DeceasedAccent
+    val cardContainer = if (isDark) {
+        lerp(MaterialTheme.colorScheme.surface, statusAccent, if (person.living) 0.11f else 0.08f)
+    } else {
+        if (person.living) LivingSurface else DeceasedSurface
+    }
+    val cardBorder = if (isDark) statusAccent.copy(alpha = 0.55f) else statusAccent.copy(alpha = 0.72f)
+    val cardShape = RoundedCornerShape(18.dp)
     Card(
         modifier = modifier
             .fillMaxWidth()
+            .clip(cardShape)
             .testTag("person_card_${person.id}")
             .clickable(onClick = onClick),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = if (person.living) LivingSurface else DeceasedSurface
-        ),
-        border = BorderStroke(1.5.dp, if (person.living) LivingAccent else DeceasedAccent)
+        shape = cardShape,
+        colors = CardDefaults.cardColors(containerColor = cardContainer),
+        elevation = CardDefaults.cardElevation(defaultElevation = if (isDark) 0.dp else 1.dp),
+        border = BorderStroke(1.2.dp, cardBorder)
     ) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(
@@ -854,14 +886,14 @@ fun PersonSummaryCard(
                         )
                         if (person.birthOrderRank > 0L) {
                             Surface(
-                                color = HeritageNavyContainer,
+                                color = MaterialTheme.colorScheme.primaryContainer,
                                 shape = RoundedCornerShape(6.dp)
                             ) {
                                 Text(
                                     text = "#${person.birthOrderRank}",
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold,
-                                    color = HeritageNavy,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                 )
                             }
@@ -875,18 +907,13 @@ fun PersonSummaryCard(
                             )
                         }
                     }
-                    val meta = listOfNotNull(
-                        person.nickname.takeIf { it.isNotBlank() }?.let { "\"$it\"" },
-                        person.city.takeIf { it.isNotBlank() },
-                        person.birthDate.takeIf { it.isNotBlank() }?.let {
-                            DateFormatHelper.extractYear(it)?.toString() ?: it.take(4)
-                        }
-                    ).joinToString(" • ")
                     if (meta.isNotBlank()) {
                         Text(
                             text = meta,
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -897,14 +924,15 @@ fun PersonSummaryCard(
                             Text(
                                 text = if (branchNames.size == 1) branchNames.first() else "${branchNames.size} branches",
                                 style = MaterialTheme.typography.labelSmall,
-                                maxLines = 1
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     )
                 }
             }
 
-            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+            HorizontalDivider(color = cardBorder.copy(alpha = 0.25f))
 
             // All relation names and calling names stacked cleanly down below
             RelationNameStackBlock(
@@ -938,58 +966,72 @@ fun FamilyBlockSummaryCard(
     val headA = block.headPartnerA
     val headB = block.headPartnerB
     val dependents = block.unmarriedDependents
-    val accentColor = if (block.isMarriedUnit) RoseCoral else HeritageNavy
-    val headerAvatars = block.members.take(3)
+    val accentColor = if (block.isMarriedUnit) RoseCoral else MaterialTheme.colorScheme.primary
+    val headerAvatars = remember(block.members) { block.members.take(3) }
     val extraAvatarCount = (block.members.size - headerAvatars.size).coerceAtLeast(0)
+    val dateFormat = LocalAppDateFormat.current
+    val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
 
-    val titleText = if (headB != null) {
-        val base = PersonNameDisambiguator.formatCoupleTitle(headA, headB, displayNameByPersonId)
-        if (dependents.isNotEmpty()) "$base (+${dependents.size})" else base
-    } else {
-        "${PersonNameDisambiguator.displayName(headA, displayNameByPersonId)}'s Family"
+    val titleText = remember(headA, headB, dependents.size, displayNameByPersonId) {
+        if (headB != null) {
+            val base = PersonNameDisambiguator.formatCoupleTitle(headA, headB, displayNameByPersonId)
+            if (dependents.isNotEmpty()) "$base (+${dependents.size})" else base
+        } else {
+            "${PersonNameDisambiguator.displayName(headA, displayNameByPersonId)}'s Family"
+        }
     }
 
-    val subtitleText = buildString {
-        if (headB != null) {
-            val relA = if (headA.id == referencePersonId) "Self"
-            else relationsByPersonId[headA.id]?.firstOrNull()?.displayTitle ?: "Partner"
-            val relB = if (headB.id == referencePersonId) "Self"
-            else relationsByPersonId[headB.id]?.firstOrNull()?.displayTitle ?: "Spouse"
-            append("$relA & $relB")
-            if (dependents.isNotEmpty()) {
-                append(" • ${dependents.size} unmarried")
+    val subtitleText = remember(block, referencePersonId, relationsByPersonId, displayNameByPersonId, dateFormat) {
+        buildString {
+            if (headB != null) {
+                val relA = if (headA.id == referencePersonId) "Self"
+                else relationsByPersonId[headA.id]?.firstOrNull()?.displayTitle ?: "Partner"
+                val relB = if (headB.id == referencePersonId) "Self"
+                else relationsByPersonId[headB.id]?.firstOrNull()?.displayTitle ?: "Spouse"
+                append("$relA & $relB")
+                if (dependents.isNotEmpty()) {
+                    append(" • ${dependents.size} unmarried")
+                }
+                block.marriageRelationship?.startDate?.takeIf { it.isNotBlank() }?.let {
+                    append(" • Since ${DateFormatHelper.formatDate(it, dateFormat)}")
+                }
+            } else if (block.blockKind == FamilyBlockKind.SINGLE_PARENT_FAMILY) {
+                append("Children (${dependents.size}): ")
+                append(dependents.joinToString(", ") { PersonNameDisambiguator.displayName(it, displayNameByPersonId) })
+            } else {
+                append("Siblings (${block.members.size}): ")
+                append(block.members.joinToString(", ") { PersonNameDisambiguator.displayName(it, displayNameByPersonId) })
             }
-            val dateFormat = LocalAppDateFormat.current
-            block.marriageRelationship?.startDate?.takeIf { it.isNotBlank() }?.let {
-                append(" • Since ${DateFormatHelper.formatDate(it, dateFormat)}")
-            }
-        } else if (block.blockKind == FamilyBlockKind.SINGLE_PARENT_FAMILY) {
-            append("Children (${dependents.size}): ")
-            append(dependents.joinToString(", ") { PersonNameDisambiguator.displayName(it, displayNameByPersonId) })
-        } else {
-            append("Siblings (${block.members.size}): ")
-            append(block.members.joinToString(", ") { PersonNameDisambiguator.displayName(it, displayNameByPersonId) })
+        }
+    }
+
+    val memberPreview = remember(block.members, displayNameByPersonId) {
+        block.members.joinToString(" • ") {
+            PersonNameDisambiguator.displayName(it, displayNameByPersonId)
         }
     }
 
     AnimatedContent(
         targetState = isSplit,
         transitionSpec = {
-            fadeIn(animationSpec = tween(durationMillis = 110)) togetherWith
+            fadeIn(animationSpec = tween(durationMillis = 120)) togetherWith
                 fadeOut(animationSpec = tween(durationMillis = 90))
         },
         label = "family_block_split_transition",
         modifier = modifier.fillMaxWidth()
     ) { split ->
         if (!split) {
+            val blockShape = RoundedCornerShape(18.dp)
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .clip(blockShape)
                     .testTag("family_block_card_${block.unitId}")
                     .clickable(onClick = onToggleSplit),
-                shape = RoundedCornerShape(16.dp),
+                shape = blockShape,
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.5.dp, accentColor.copy(alpha = 0.45f))
+                elevation = CardDefaults.cardElevation(defaultElevation = if (isDark) 0.dp else 1.5.dp),
+                border = BorderStroke(1.2.dp, accentColor.copy(alpha = if (isDark) 0.55f else 0.42f))
             ) {
                 Column(
                     modifier = Modifier.padding(14.dp),
@@ -1078,11 +1120,8 @@ fun FamilyBlockSummaryCard(
                         }
                     }
 
-                    val memberPreview = block.members.joinToString(" • ") {
-                        PersonNameDisambiguator.displayName(it, displayNameByPersonId)
-                    }
                     Text(
-                        text = "$memberPreview — Tap block to open split view",
+                        text = "$memberPreview — Tap to expand family view",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 2,
@@ -1374,9 +1413,17 @@ private fun SplitPersonDetailBlock(
                         }
                     }
                     val dateFormat = LocalAppDateFormat.current
+                    val ageText = com.example.domain.engine.AgeCalculationHelper.formatPersonAgeLabel(
+                        birthDate = person.birthDate,
+                        deathDate = person.deathDate,
+                        living = person.living,
+                        manualAge = person.age,
+                        dateFormat = dateFormat
+                    )
                     val detailLine = listOfNotNull(
                         person.nickname.takeIf { it.isNotBlank() }?.let { "\"$it\"" },
                         person.genderEnum.displayLabel.takeIf { person.genderEnum != Gender.UNKNOWN },
+                        ageText.takeIf { it.isNotBlank() }?.let { "Age $it" },
                         person.birthDate.takeIf { it.isNotBlank() }?.let { "Born ${DateFormatHelper.formatDate(it, dateFormat)}" },
                         if (!person.living) "Remembered" else null
                     ).joinToString(" • ")
@@ -1389,6 +1436,7 @@ private fun SplitPersonDetailBlock(
                     }
                     val locationOccupation = listOfNotNull(
                         listOfNotNull(
+                            person.place.takeIf { it.isNotBlank() },
                             person.city.takeIf { it.isNotBlank() },
                             person.district.takeIf { it.isNotBlank() },
                             person.state.takeIf { it.isNotBlank() },
@@ -1680,6 +1728,25 @@ fun OtherFamiliesPickerDialog(
                                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                                 )
                                             }
+                                        }
+                                        val parentTree = allTrees.firstOrNull { it.id == tree.parentTreeId }
+                                        val anchorPerson = tree.anchorPersonId.takeIf { it.isNotBlank() }?.let { aid ->
+                                            personById[aid]?.let { PersonNameDisambiguator.displayName(it, displayNameByPersonId) }
+                                        }
+                                        if (parentTree != null) {
+                                            Text(
+                                                text = buildString {
+                                                    append("↳ Sub-Tree of ${parentTree.treeName}")
+                                                    if (!anchorPerson.isNullOrBlank()) {
+                                                        append(" • $anchorPerson")
+                                                    }
+                                                },
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.primary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
                                         }
                                         val subText = tree.description.ifBlank {
                                             if (memberPreview.isNotBlank()) "Members: $memberPreview" else tree.branchCategory

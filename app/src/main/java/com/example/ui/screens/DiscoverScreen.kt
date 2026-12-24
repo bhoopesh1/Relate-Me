@@ -1,5 +1,11 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -11,12 +17,14 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -45,6 +53,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -58,6 +67,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -285,15 +295,17 @@ fun DiscoverScreen(
         myRelationshipGroups.firstOrNull { it.title.equals(target, ignoreCase = true) }
     }
 
+    val listState = rememberLazyListState()
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .fillMaxSize()
                 .widthIn(max = 840.dp),
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            item(key = "discover_header") {
+            item(key = "discover_header", contentType = "header") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         text = "Discover Relationships & Calling Names",
@@ -310,7 +322,7 @@ fun DiscoverScreen(
             }
 
             // Multilingual Connected-Trees Search Bar + Immediate Results directly under the Search Box itself
-            item(key = "discover_search_bar_item") {
+            item(key = "discover_search_bar_item", contentType = "search_bar") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = searchQuery,
@@ -328,7 +340,12 @@ fun DiscoverScreen(
                         } else null,
                         label = { Text("Search across connected trees (name, city, district, relation)") },
                         singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(16.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+                            focusedContainerColor = MaterialTheme.colorScheme.surface,
+                            unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.75f)
+                        ),
                         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -434,7 +451,11 @@ fun DiscoverScreen(
 
             // Immediate Search Results directly below the Search Bar item
             if (searchQuery.isNotBlank()) {
-                items(searchResults, key = { "search_${it.id}" }) { person ->
+                items(
+                    items = searchResults,
+                    key = { "search_${it.id}" },
+                    contentType = { "person_card" }
+                ) { person ->
                     PersonSummaryCard(
                         person = person,
                         relations = data.relationsByPersonId[person.id].orEmpty(),
@@ -445,13 +466,13 @@ fun DiscoverScreen(
                     )
                 }
 
-                item(key = "discover_search_results_divider") {
+                item(key = "discover_search_results_divider", contentType = "divider") {
                     HorizontalDivider()
                 }
             }
 
             // Dynamic "Show My" Relationships List (ordered highest count -> lowest, per created relationships)
-            item(key = "discover_show_my_chip_row") {
+            item(key = "discover_show_my_chip_row", contentType = "show_my") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -491,11 +512,16 @@ fun DiscoverScreen(
                         }
                     }
 
-                    if (showMyRelationsExpanded) {
+                    AnimatedVisibility(
+                        visible = showMyRelationsExpanded,
+                        enter = expandVertically(tween(140)) + fadeIn(tween(120)),
+                        exit = shrinkVertically(tween(110)) + fadeOut(tween(90))
+                    ) {
                         Card(
-                            shape = RoundedCornerShape(16.dp),
+                            shape = RoundedCornerShape(18.dp),
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                            elevation = CardDefaults.cardElevation(defaultElevation = 1.5.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.8f)),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("discover_show_my_relationship_list")
@@ -529,16 +555,19 @@ fun DiscoverScreen(
                                 } else {
                                     myRelationshipGroups.forEach { group ->
                                         val isSelected = selectedMyRelationGroup?.title.equals(group.title, ignoreCase = true)
+                                        val rowShape = RoundedCornerShape(12.dp)
                                         Surface(
                                             color = if (isSelected) {
                                                 MaterialTheme.colorScheme.primaryContainer
                                             } else {
                                                 MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
                                             },
-                                            shape = RoundedCornerShape(12.dp),
+                                            shape = rowShape,
                                             border = if (isSelected) BorderStroke(1.dp, MaterialTheme.colorScheme.primary) else null,
                                             modifier = Modifier
                                                 .fillMaxWidth()
+                                                .heightIn(min = 48.dp)
+                                                .clip(rowShape)
                                                 .testTag("show_my_relation_item_${group.title.lowercase().replace(Regex("[^a-z0-9]+"), "_")}")
                                                 .clickable {
                                                     selectedMyRelationTitle = group.title

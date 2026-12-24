@@ -228,16 +228,23 @@ class SecurityHardeningTest {
             fullName = "Karthik",
             birthDate = "1988-09-14",
             deathDate = "2020-01-02",
+            age = "53",
+            place = "Temple Street",
             notes = "Secret family heirloom notes"
         )
         val cachedPerson = CachedPersonEntity.fromDomain(person)
         assertTrue(cachedPerson.birthDate.startsWith("enc:v1:"))
         assertTrue(cachedPerson.deathDate.startsWith("enc:v1:"))
+        assertTrue(cachedPerson.age.startsWith("enc:v1:"))
+        assertTrue(cachedPerson.place.startsWith("enc:v1:"))
         assertTrue(cachedPerson.notes.startsWith("enc:v1:"))
         assertFalse(cachedPerson.notes.contains("heirloom"))
+        assertFalse(cachedPerson.place.contains("Temple Street"))
         val decodedPerson = cachedPerson.toDomain()
         assertEquals("1988-09-14", decodedPerson.birthDate)
         assertEquals("2020-01-02", decodedPerson.deathDate)
+        assertEquals("53", decodedPerson.age)
+        assertEquals("Temple Street", decodedPerson.place)
         assertEquals("Secret family heirloom notes", decodedPerson.notes)
 
         val memory = FamilyMemory(
@@ -270,3 +277,4 @@ class SecurityHardeningTest {
         assertEquals("Held safely until wedding", cachedLending.toDomain().notes)
     }
 }
+

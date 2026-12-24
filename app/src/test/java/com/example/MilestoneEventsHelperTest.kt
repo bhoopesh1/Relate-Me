@@ -203,5 +203,40 @@ class MilestoneEventsHelperTest {
         )
         assertEquals(4, sorted.first().daysUntilNext)
     }
-}
 
+    @Test
+    fun `edited manual event reflects updated title, type, date, and reminder in milestone items`() {
+        val alice = Person(id = "p1", fullName = "Alice", living = true)
+        val original = FamilyEvent(
+            id = "evt_edit",
+            personId = alice.id,
+            title = "Temple Visit",
+            eventType = EventType.CUSTOM.name,
+            eventDate = "2026-06-15",
+            timezoneId = "Asia/Kolkata",
+            description = "Morning puja",
+            reminderEnabled = false
+        )
+        val edited = original.copy(
+            title = "Grand Family Reunion",
+            eventType = EventType.FAMILY_FUNCTION.name,
+            eventDate = "2026-12-28",
+            description = "Venue updated to Madurai",
+            reminderEnabled = true
+        )
+
+        val updatedMilestones = MilestoneEventsHelper.buildMilestones(
+            persons = listOf(alice),
+            relationships = emptyList(),
+            events = listOf(edited)
+        )
+
+        assertEquals(1, updatedMilestones.size)
+        val item = updatedMilestones.first()
+        assertEquals("Grand Family Reunion", item.title)
+        assertEquals(EventType.FAMILY_FUNCTION, item.eventType)
+        assertEquals("2026-12-28", item.dateText)
+        assertTrue(item.manualEvent?.reminderEnabled == true)
+        assertTrue(item.subtitle.contains("Madurai"))
+    }
+}

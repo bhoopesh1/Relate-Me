@@ -387,10 +387,18 @@ fun PersonProfileScreen(
                                 }
                             }
 
+                            val displayAgeLabel = com.example.domain.engine.AgeCalculationHelper.formatPersonAgeLabel(
+                                birthDate = person.birthDate,
+                                deathDate = person.deathDate,
+                                living = person.living,
+                                manualAge = person.age,
+                                dateFormat = dateFormat
+                            )
                             val bioFacts = listOfNotNull(
+                                displayAgeLabel.takeIf { it.isNotBlank() }?.let { "Age: $it" },
                                 person.birthDate.takeIf { it.isNotBlank() }?.let { "Born: ${DateFormatHelper.formatDate(it, dateFormat)}" },
                                 person.deathDate.takeIf { it.isNotBlank() }?.let { "Passed: ${DateFormatHelper.formatDate(it, dateFormat)}" },
-                                listOf(person.city, person.district, person.state, person.country).filter { it.isNotBlank() }.joinToString(", ").takeIf { it.isNotBlank() }?.let { "Location: $it" },
+                                listOf(person.place, person.city, person.district, person.state, person.country).filter { it.isNotBlank() }.joinToString(", ").takeIf { it.isNotBlank() }?.let { "Location: $it" },
                                 person.occupation.takeIf { it.isNotBlank() }?.let { "Role: $it" }
                             )
                             if (bioFacts.isNotEmpty()) {
@@ -486,6 +494,16 @@ fun PersonProfileScreen(
                         add("Gender" to person.genderEnum.displayLabel)
                         add("Status" to if (person.living) "Alive" else "Deceased")
                         add("Birth Order" to birthOrderSummary)
+                        val computedOrRangedAge = com.example.domain.engine.AgeCalculationHelper.formatPersonAgeLabel(
+                            birthDate = person.birthDate,
+                            deathDate = person.deathDate,
+                            living = person.living,
+                            manualAge = person.age,
+                            dateFormat = dateFormat
+                        )
+                        if (computedOrRangedAge.isNotBlank()) {
+                            add("Age" to computedOrRangedAge)
+                        }
                         if (person.birthDate.isNotBlank()) {
                             add("Birth Date" to DateFormatHelper.formatDate(person.birthDate, dateFormat))
                         }
@@ -503,6 +521,7 @@ fun PersonProfileScreen(
                         } else if (marriedSpouseName.isNotBlank()) {
                             add("Spouse" to marriedSpouseName)
                         }
+                        if (person.place.isNotBlank()) add("Place" to person.place)
                         if (person.city.isNotBlank()) add("City" to person.city)
                         if (person.district.isNotBlank()) add("District" to person.district)
                         if (person.state.isNotBlank()) add("State" to person.state)
@@ -903,6 +922,13 @@ fun PersonProfileScreen(
 
                 // Tree Memberships (Zero-Duplicate Multi-Tree + Create New & View Tree Actions)
                 item {
+                    val personSubTrees = remember(person.id, data.trees) {
+                        com.example.domain.engine.TreeConnectivityHelper.subTreesForPerson(
+                            personId = person.id,
+                            trees = data.trees,
+                            includeArchived = false
+                        )
+                    }
                     val preferredPersonTree = memberTrees.firstOrNull {
                         it.referencePersonId == person.id || it.treeName.contains(person.fullName, ignoreCase = true)
                     } ?: memberTrees.firstOrNull()
@@ -943,9 +969,15 @@ fun PersonProfileScreen(
                                     verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     memberTrees.forEach { t ->
+                                        val parentName = data.trees.firstOrNull { it.id == t.parentTreeId }?.treeName
+                                        val chipLabel = if (parentName != null) {
+                                            "${t.treeName} (Sub-Tree)"
+                                        } else {
+                                            t.treeName
+                                        }
                                         AssistChip(
                                             onClick = { onViewPersonTree(t.id, person.id) },
-                                            label = { Text(t.treeName) },
+                                            label = { Text(chipLabel) },
                                             leadingIcon = {
                                                 Icon(
                                                     Icons.Filled.AccountTree,
@@ -954,6 +986,21 @@ fun PersonProfileScreen(
                                                 )
                                             },
                                             modifier = Modifier.testTag("profile_tree_chip_${t.id}")
+                                        )
+                                    }
+                                }
+                                if (personSubTrees.isNotEmpty()) {
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            text = "Sub-Trees anchored on ${person.fullName.substringBefore(" ")} (${personSubTrees.size}): " +
+                                                personSubTrees.joinToString(", ") { it.treeName },
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            modifier = Modifier.padding(10.dp)
                                         )
                                     }
                                 }
@@ -997,7 +1044,7 @@ fun PersonProfileScreen(
                                 ) {
                                     Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(6.dp))
-                                    Text("New Family Tree", maxLines = 1)
+                                    Text(if (memberTrees.isNotEmpty()) "New Sub-Tree" else "New Family Tree", maxLines = 1)
                                 }
                                 Button(
                                     onClick = { onViewPersonTree(preferredPersonTree?.id, person.id) },

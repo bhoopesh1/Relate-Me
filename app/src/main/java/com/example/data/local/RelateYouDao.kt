@@ -26,6 +26,9 @@ interface RelateYouDao {
     @Query("SELECT * FROM cached_trees WHERE spaceId = :spaceId")
     fun observeTrees(spaceId: String): Flow<List<CachedTreeEntity>>
 
+    @Query("SELECT * FROM cached_trees")
+    suspend fun getAllTrees(): List<CachedTreeEntity>
+
     @Query("SELECT * FROM cached_trees WHERE spaceId = :spaceId")
     suspend fun getTreesForSpace(spaceId: String): List<CachedTreeEntity>
 
@@ -40,6 +43,9 @@ interface RelateYouDao {
 
     @Query("SELECT * FROM cached_persons WHERE spaceId = :spaceId")
     fun observePersons(spaceId: String): Flow<List<CachedPersonEntity>>
+
+    @Query("SELECT * FROM cached_persons")
+    suspend fun getAllPersons(): List<CachedPersonEntity>
 
     @Query("SELECT * FROM cached_persons WHERE spaceId = :spaceId")
     suspend fun getPersonsForSpace(spaceId: String): List<CachedPersonEntity>
@@ -56,14 +62,26 @@ interface RelateYouDao {
     @Query("SELECT * FROM cached_private_contacts WHERE spaceId = :spaceId AND ownerId = :ownerId")
     fun observePrivateContacts(spaceId: String, ownerId: String): Flow<List<CachedPrivateContactEntity>>
 
+    @Query("SELECT * FROM cached_private_contacts")
+    suspend fun getAllPrivateContacts(): List<CachedPrivateContactEntity>
+
+    @Query("SELECT * FROM cached_private_contacts WHERE spaceId = :spaceId")
+    suspend fun getPrivateContactsForSpace(spaceId: String): List<CachedPrivateContactEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertPrivateContacts(items: List<CachedPrivateContactEntity>)
+
+    @Query("DELETE FROM cached_private_contacts WHERE personId = :personId")
+    suspend fun deletePrivateContactById(personId: String)
 
     @Query("DELETE FROM cached_private_contacts WHERE spaceId = :spaceId")
     suspend fun clearPrivateContactsForSpace(spaceId: String)
 
     @Query("SELECT * FROM cached_relationships WHERE spaceId = :spaceId")
     fun observeRelationships(spaceId: String): Flow<List<CachedRelationshipEntity>>
+
+    @Query("SELECT * FROM cached_relationships")
+    suspend fun getAllRelationships(): List<CachedRelationshipEntity>
 
     @Query("SELECT * FROM cached_relationships WHERE spaceId = :spaceId")
     suspend fun getRelationshipsForSpace(spaceId: String): List<CachedRelationshipEntity>
@@ -80,6 +98,9 @@ interface RelateYouDao {
     @Query("SELECT * FROM cached_custom_templates WHERE spaceId = :spaceId")
     fun observeCustomTemplates(spaceId: String): Flow<List<CachedCustomTemplateEntity>>
 
+    @Query("SELECT * FROM cached_custom_templates")
+    suspend fun getAllCustomTemplates(): List<CachedCustomTemplateEntity>
+
     @Query("SELECT * FROM cached_custom_templates WHERE spaceId = :spaceId")
     suspend fun getCustomTemplatesForSpace(spaceId: String): List<CachedCustomTemplateEntity>
 
@@ -94,6 +115,9 @@ interface RelateYouDao {
 
     @Query("SELECT * FROM cached_calling_names WHERE spaceId = :spaceId")
     fun observeCallingNames(spaceId: String): Flow<List<CachedCallingNameEntity>>
+
+    @Query("SELECT * FROM cached_calling_names")
+    suspend fun getAllCallingNames(): List<CachedCallingNameEntity>
 
     @Query("SELECT * FROM cached_calling_names WHERE spaceId = :spaceId")
     suspend fun getCallingNamesForSpace(spaceId: String): List<CachedCallingNameEntity>
@@ -110,6 +134,9 @@ interface RelateYouDao {
     @Query("SELECT * FROM cached_events WHERE spaceId = :spaceId")
     fun observeEvents(spaceId: String): Flow<List<CachedEventEntity>>
 
+    @Query("SELECT * FROM cached_events")
+    suspend fun getAllEvents(): List<CachedEventEntity>
+
     @Query("SELECT * FROM cached_events WHERE spaceId = :spaceId")
     suspend fun getEventsForSpace(spaceId: String): List<CachedEventEntity>
 
@@ -125,6 +152,9 @@ interface RelateYouDao {
     @Query("SELECT * FROM cached_memories WHERE spaceId = :spaceId ORDER BY createdAtMillis DESC, rowid DESC")
     fun observeMemories(spaceId: String): Flow<List<CachedMemoryEntity>>
 
+    @Query("SELECT * FROM cached_memories ORDER BY createdAtMillis DESC, rowid DESC")
+    suspend fun getAllMemories(): List<CachedMemoryEntity>
+
     @Query("SELECT * FROM cached_memories WHERE spaceId = :spaceId ORDER BY createdAtMillis DESC, rowid DESC")
     suspend fun getMemoriesForSpace(spaceId: String): List<CachedMemoryEntity>
 
@@ -139,6 +169,9 @@ interface RelateYouDao {
 
     @Query("SELECT * FROM cached_lending_records WHERE spaceId = :spaceId")
     fun observeLendingRecords(spaceId: String): Flow<List<CachedLendingRecordEntity>>
+
+    @Query("SELECT * FROM cached_lending_records")
+    suspend fun getAllLendingRecords(): List<CachedLendingRecordEntity>
 
     @Query("SELECT * FROM cached_lending_records WHERE spaceId = :spaceId")
     suspend fun getLendingRecordsForSpace(spaceId: String): List<CachedLendingRecordEntity>

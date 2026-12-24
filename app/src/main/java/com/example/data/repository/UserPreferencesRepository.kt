@@ -3,6 +3,7 @@ package com.example.data.repository
 import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.domain.model.AppDateFormat
@@ -33,6 +34,12 @@ data class LocalAppPreferences(
     val dateFormat: AppDateFormat = AppDateFormat.DD_MM_YYYY,
     val screenPrivacyEnabled: Boolean = false,
     val appPinHash: String = "",
+    val lanSyncHostEnabled: Boolean = false,
+    val lanPairingKey: String = "",
+    val lanPeerUrl: String = "",
+    val lanDeviceId: String = "",
+    val lanLastSyncMillis: Long = 0L,
+    val lanLastBackupId: String = "",
 ) {
     val isAppLockEnabled: Boolean
         get() = appPinHash.isNotBlank()
@@ -61,6 +68,12 @@ class UserPreferencesRepository(private val context: Context) {
         val DATE_FORMAT = stringPreferencesKey("date_format")
         val SCREEN_PRIVACY = booleanPreferencesKey("screen_privacy_enabled")
         val APP_PIN_HASH = stringPreferencesKey("app_pin_hash")
+        val LAN_HOST_ENABLED = booleanPreferencesKey("lan_sync_host_enabled")
+        val LAN_PAIRING_KEY = stringPreferencesKey("lan_pairing_key")
+        val LAN_PEER_URL = stringPreferencesKey("lan_peer_url")
+        val LAN_DEVICE_ID = stringPreferencesKey("lan_device_id")
+        val LAN_LAST_SYNC_MILLIS = longPreferencesKey("lan_last_sync_millis")
+        val LAN_LAST_BACKUP_ID = stringPreferencesKey("lan_last_backup_id")
     }
 
     val preferencesFlow: Flow<LocalAppPreferences> = context.relateYouPrefs.data.map { prefs ->
@@ -82,7 +95,13 @@ class UserPreferencesRepository(private val context: Context) {
             guestModeEnabled = prefs[Keys.GUEST_MODE] ?: false,
             dateFormat = AppDateFormat.safeValueOf(prefs[Keys.DATE_FORMAT]),
             screenPrivacyEnabled = prefs[Keys.SCREEN_PRIVACY] ?: false,
-            appPinHash = prefs[Keys.APP_PIN_HASH] ?: ""
+            appPinHash = prefs[Keys.APP_PIN_HASH] ?: "",
+            lanSyncHostEnabled = prefs[Keys.LAN_HOST_ENABLED] ?: false,
+            lanPairingKey = prefs[Keys.LAN_PAIRING_KEY] ?: "",
+            lanPeerUrl = prefs[Keys.LAN_PEER_URL] ?: "",
+            lanDeviceId = prefs[Keys.LAN_DEVICE_ID] ?: "",
+            lanLastSyncMillis = prefs[Keys.LAN_LAST_SYNC_MILLIS] ?: 0L,
+            lanLastBackupId = prefs[Keys.LAN_LAST_BACKUP_ID] ?: ""
         )
     }
 
@@ -153,5 +172,28 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun updateAppPinHash(hash: String) {
         context.relateYouPrefs.edit { it[Keys.APP_PIN_HASH] = hash }
+    }
+
+    suspend fun updateLanHostEnabled(enabled: Boolean) {
+        context.relateYouPrefs.edit { it[Keys.LAN_HOST_ENABLED] = enabled }
+    }
+
+    suspend fun updateLanPairingKey(key: String) {
+        context.relateYouPrefs.edit { it[Keys.LAN_PAIRING_KEY] = key }
+    }
+
+    suspend fun updateLanPeerUrl(url: String) {
+        context.relateYouPrefs.edit { it[Keys.LAN_PEER_URL] = url }
+    }
+
+    suspend fun updateLanDeviceId(deviceId: String) {
+        context.relateYouPrefs.edit { it[Keys.LAN_DEVICE_ID] = deviceId }
+    }
+
+    suspend fun recordLanSyncSuccess(timestampMillis: Long, backupId: String) {
+        context.relateYouPrefs.edit {
+            it[Keys.LAN_LAST_SYNC_MILLIS] = timestampMillis
+            it[Keys.LAN_LAST_BACKUP_ID] = backupId
+        }
     }
 }

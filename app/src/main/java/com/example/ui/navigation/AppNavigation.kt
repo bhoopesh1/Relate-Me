@@ -2,6 +2,7 @@ package com.example.ui.navigation
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -29,9 +30,11 @@ import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarDefaults
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
@@ -39,6 +42,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -82,6 +86,8 @@ import com.example.ui.screens.PersonProfileScreen
 import com.example.ui.screens.ProfileAndSettingsScreen
 import com.example.ui.theme.AdaptiveScreenMetrics
 import com.example.ui.theme.LocalAdaptiveScreenMetrics
+import com.example.ui.components.LanSyncDashboardDialog
+import com.example.ui.components.MasterReviewDialog
 import com.example.ui.viewmodel.RelateYouViewModel
 import com.example.ui.viewmodel.WorkspaceData
 
@@ -119,6 +125,7 @@ fun RelateYouAppShell(
     val exportJsonOutput by viewModel.exportJsonOutput.collectAsStateWithLifecycle()
     val importPreview by viewModel.importPreview.collectAsStateWithLifecycle()
     val lastInviteSecret by viewModel.lastInviteSecret.collectAsStateWithLifecycle()
+    val lanSyncState by viewModel.lanSyncState.collectAsStateWithLifecycle()
 
     var currentTab by rememberSaveable { mutableStateOf(MainTab.HOME) }
     var showCreateTree by remember { mutableStateOf(false) }
@@ -187,7 +194,8 @@ fun RelateYouAppShell(
             AnimatedContent(
                 targetState = selectedPerson?.id,
                 transitionSpec = {
-                    fadeIn(animationSpec = tween(110)) togetherWith fadeOut(animationSpec = tween(90))
+                    fadeIn(animationSpec = tween(durationMillis = 120, easing = FastOutSlowInEasing)) togetherWith
+                        fadeOut(animationSpec = tween(durationMillis = 90, easing = FastOutSlowInEasing))
                 },
                 label = "profile_or_shell_transition"
             ) { targetPersonId ->
@@ -255,28 +263,38 @@ fun RelateYouAppShell(
                         snackbarHost = { SnackbarHost(snackbarHostState) },
                         bottomBar = {
                             if (!useNavRail) {
-                                NavigationBar {
-                                    MainTab.entries.forEach { tab ->
-                                        val isSelected = currentTab == tab
-                                        NavigationBarItem(
-                                            selected = isSelected,
-                                            onClick = { currentTab = tab },
-                                            icon = {
-                                                Icon(
-                                                    imageVector = if (isSelected) tab.selectedIcon else tab.unselectedIcon,
-                                                    contentDescription = tab.label
-                                                )
-                                            },
-                                            label = {
-                                                Text(
-                                                    tab.label,
-                                                    maxLines = 1,
-                                                    softWrap = false,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                            },
-                                            modifier = Modifier.testTag("nav_tab_${tab.route}")
-                                        )
+                                Column {
+                                    HorizontalDivider(
+                                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.55f),
+                                        thickness = 0.75.dp
+                                    )
+                                    NavigationBar(
+                                        containerColor = MaterialTheme.colorScheme.surface,
+                                        tonalElevation = 2.dp,
+                                        windowInsets = NavigationBarDefaults.windowInsets
+                                    ) {
+                                        MainTab.entries.forEach { tab ->
+                                            val isSelected = currentTab == tab
+                                            NavigationBarItem(
+                                                selected = isSelected,
+                                                onClick = { currentTab = tab },
+                                                icon = {
+                                                    Icon(
+                                                        imageVector = if (isSelected) tab.selectedIcon else tab.unselectedIcon,
+                                                        contentDescription = tab.label
+                                                    )
+                                                },
+                                                label = {
+                                                    Text(
+                                                        tab.label,
+                                                        maxLines = 1,
+                                                        softWrap = false,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                },
+                                                modifier = Modifier.testTag("nav_tab_${tab.route}")
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -288,7 +306,7 @@ fun RelateYouAppShell(
                                 .padding(innerPadding)
                         ) {
                             if (useNavRail) {
-                                NavigationRail {
+                                NavigationRail(containerColor = MaterialTheme.colorScheme.surface) {
                                     MainTab.entries.forEach { tab ->
                                         val isSelected = currentTab == tab
                                         NavigationRailItem(
@@ -305,12 +323,16 @@ fun RelateYouAppShell(
                                         )
                                     }
                                 }
+                                VerticalDivider(
+                                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.55f),
+                                    thickness = 0.75.dp
+                                )
                             }
 
                             val tabStateHolder = rememberSaveableStateHolder()
                             Crossfade(
                                 targetState = currentTab,
-                                animationSpec = tween(110),
+                                animationSpec = tween(durationMillis = 120, easing = FastOutSlowInEasing),
                                 label = "main_tab_crossfade",
                                 modifier = Modifier.weight(1f).fillMaxSize()
                             ) { activeTab ->
@@ -360,6 +382,10 @@ fun RelateYouAppShell(
                                         onSwitchTree = viewModel::switchActiveTree,
                                         onOpenCreateTreeDialog = {
                                             createTreeAnchorPerson = null
+                                            showCreateTree = true
+                                        },
+                                        onCreateSubTreeForPerson = { anchorPerson ->
+                                            createTreeAnchorPerson = anchorPerson
                                             showCreateTree = true
                                         },
                                         onEditTreeDetails = { tree -> editingTree = tree },
@@ -438,13 +464,22 @@ fun RelateYouAppShell(
                                     MainTab.EVENTS -> EventsAndMemoriesScreen(
                                         data = data,
                                         onSaveEvent = viewModel::saveEvent,
+                                        onUpdateEvent = viewModel::updateEvent,
                                         onDeleteEvent = viewModel::deleteEvent,
                                         onSaveMemory = viewModel::saveMemory,
+                                        onSaveMemoryWithEmotion = viewModel::savePersonMemory,
+                                        onUpdateMemory = viewModel::updatePersonMemory,
+                                        onDeleteMemory = viewModel::deleteMemory,
                                         onSaveLendingRecord = viewModel::saveLendingRecord,
                                         onToggleLendingReturned = viewModel::toggleLendingReturned,
                                         onDeleteLendingRecord = viewModel::deleteLendingRecord,
                                         onQuickAddPersonForLending = viewModel::quickAddPersonForLending,
                                         onOpenPerson = { pid -> viewModel.selectPerson(pid) },
+                                        onEditPerson = { person ->
+                                            editingPerson = person
+                                            addRelativeTargetPersonId = null
+                                            showAddEditPerson = true
+                                        },
                                         onEditRelationship = { rel -> editingRelationship = rel },
                                         onOpenSpacesManager = { showSpacesManager = true }
                                     )
@@ -489,7 +524,9 @@ fun RelateYouAppShell(
                                         onOpenSpacesManager = { showSpacesManager = true },
                                         onCreateAlternateSpace = { showCreateAlternateSpace = true },
                                         onSwitchSpace = viewModel::switchSpace,
-                                        onDeleteAlternateSpace = viewModel::deleteAlternateSpace
+                                        onDeleteAlternateSpace = viewModel::deleteAlternateSpace,
+                                        lanSyncState = lanSyncState,
+                                        onOpenLanSync = viewModel.lanSyncController::openDashboard
                                     )
                                     }
                                 }
@@ -541,6 +578,7 @@ fun RelateYouAppShell(
             editingTree?.let { targetTree ->
                 EditFamilyTreeDialog(
                     tree = targetTree,
+                    allTrees = data.trees,
                     persons = data.persons,
                     displayNameByPersonId = data.displayNameByPersonId,
                     onDismiss = { editingTree = null },
@@ -659,6 +697,37 @@ fun RelateYouAppShell(
                     defaultSelfName = data.referencePerson?.fullName ?: data.userProfile.displayName,
                     onDismiss = { showCreateAlternateSpace = false },
                     onCreate = viewModel::createAlternateSpace
+                )
+            }
+
+            if (lanSyncState.showDashboard) {
+                LanSyncDashboardDialog(
+                    state = lanSyncState,
+                    onDismiss = viewModel.lanSyncController::closeDashboard,
+                    onToggleHost = viewModel.lanSyncController::setHostEnabled,
+                    onToggleKeyVisibility = viewModel.lanSyncController::togglePairingKeyVisibility,
+                    onRotateKey = viewModel.lanSyncController::rotatePairingKey,
+                    onPeerUrlChange = viewModel.lanSyncController::updatePeerUrlInput,
+                    onApplyHotspotPreset = viewModel.lanSyncController::applyHotspotPreset,
+                    onPeerKeyChange = viewModel.lanSyncController::updatePeerPairingKeyInput,
+                    onToggleDiscovery = viewModel.lanSyncController::toggleDiscovery,
+                    onSelectPeer = viewModel.lanSyncController::selectDiscoveredPeer,
+                    onTestAndConnect = viewModel.lanSyncController::testAndConnect,
+                    onStartSyncReview = viewModel.lanSyncController::startTwoPhaseSyncReview,
+                    onRequestRestoreBackup = viewModel.lanSyncController::requestRestoreBackup,
+                    onCancelRestoreBackup = viewModel.lanSyncController::cancelRestoreBackup,
+                    onConfirmRestoreBackup = viewModel.lanSyncController::confirmRestoreBackup
+                )
+            }
+
+            if (lanSyncState.showMasterReview) {
+                MasterReviewDialog(
+                    state = lanSyncState,
+                    onSelectResolution = viewModel.lanSyncController::setItemResolution,
+                    onKeepAllPhone = viewModel.lanSyncController::bulkKeepAllPhone,
+                    onKeepAllDesktop = viewModel.lanSyncController::bulkKeepAllDesktop,
+                    onCancel = viewModel.lanSyncController::cancelMasterReview,
+                    onCommit = viewModel.lanSyncController::commitMasterReview
                 )
             }
         }

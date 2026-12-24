@@ -165,6 +165,17 @@ class RelateYouViewModel(application: Application) : AndroidViewModel(applicatio
 
     private var activeUid: String = ""
 
+    val lanSyncController: LanSyncController = LanSyncController(
+        application = application,
+        scope = viewModelScope,
+        repo = repo,
+        prefsRepo = prefsRepo,
+        activeUidProvider = { activeUid.ifBlank { FamilyRepository.GUEST_UID } },
+        isGuestModeProvider = { FamilyRepository.isGuestUid(activeUid) || activeUid.isBlank() },
+        onStatusBanner = { msg -> _statusBanner.value = msg }
+    )
+    val lanSyncState = lanSyncController.state
+
     fun bootstrapForUser(user: FirebaseUser) {
         if (activeUid == user.uid && _session.value != null) return
         activeUid = user.uid
@@ -263,6 +274,12 @@ class RelateYouViewModel(application: Application) : AndroidViewModel(applicatio
                             }
                             .distinctUntilChanged()
 
+                        var cachedRelKey: List<Any?>? = null
+                        var cachedRelations: Map<String, List<ResolvedRelation>> = emptyMap()
+                        var cachedCallingNames: Map<String, List<Pair<ResolvedRelation, List<ResolvedCallingName>>>> = emptyMap()
+                        var cachedDisplayKey: Triple<List<Person>, List<FamilyTree>, List<Relationship>>? = null
+                        var cachedDisplayNames: Map<String, String> = emptyMap()
+
                         val graphCoreFlow = combine(
                             repo.observeTrees(space.id, uid),
                             repo.observePersons(space.id, uid),
@@ -305,44 +322,72 @@ class RelateYouViewModel(application: Application) : AndroidViewModel(applicatio
 
                             val legacyScopeOwnerId = space.selfPersonId.ifBlank { refPerson?.id }
 
-                            val rawRelationsByPerson = if (refPerson != null) {
-                                RelationshipGraphEngine.findAllRelationshipsBatch(
-                                    fromPersonId = refPerson.id,
-                                    targetPersonIds = accessiblePersons.map { it.id },
-                                    allPersons = accessiblePersons,
-                                    allRelationships = input.relationships,
-                                    includeHidden = includeHidden
-                                )
-                            } else emptyMap()
-
-                            val relationsByPerson = rawRelationsByPerson.mapValues { (personId, rels) ->
-                                CallingNameResolver.applyCustomRelationshipTitles(
-                                    fromPersonId = refPerson?.id,
-                                    targetPersonId = personId,
-                                    relations = rels,
-                                    customNames = input.callingNames
-                                )
-                            }
-
-                            val callingNamesByPerson = accessiblePersons.associate { person ->
-                                val rels = relationsByPerson[person.id].orEmpty()
-                                val resolved = CallingNameResolver.resolveAllCallingNamesForPerson(
-                                    relations = rels,
-                                    personId = person.id,
-                                    languages = activeLanguages,
-                                    regionCode = input.prefs.regionCode,
-                                    customNames = input.callingNames,
-                                    fromPersonId = refPerson?.id,
-                                    legacyPersonScopeOwnerId = legacyScopeOwnerId
-                                )
-                                person.id to resolved
-                            }
-
-                            val displayNamesByPerson = PersonNameDisambiguator.buildDisplayNameMap(
-                                persons = accessiblePersons,
-                                trees = activeTrees,
-                                relationships = input.relationships
+                            val relCacheKey = listOf(
+                                refPerson?.id,
+                                accessiblePersons,
+                                input.relationships,
+                                input.callingNames,
+                                activeLanguages,
+                                input.prefs.regionCode,
+                                includeHidden,
+                                legacyScopeOwnerId
                             )
+                            val relationsByPerson: Map<String, List<ResolvedRelation>>
+                            val callingNamesByPerson: Map<String, List<Pair<ResolvedRelation, List<ResolvedCallingName>>>>
+                            if (relCacheKey == cachedRelKey) {
+                                relationsByPerson = cachedRelations
+                                callingNamesByPerson = cachedCallingNames
+                            } else {
+                                val rawRelationsByPerson = if (refPerson != null) {
+                                    RelationshipGraphEngine.findAllRelationshipsBatch(
+                                        fromPersonId = refPerson.id,
+                                        targetPersonIds = accessiblePersons.map { it.id },
+                                        allPersons = accessiblePersons,
+                                        allRelationships = input.relationships,
+                                        includeHidden = includeHidden
+                                    )
+                                } else emptyMap()
+
+                                relationsByPerson = rawRelationsByPerson.mapValues { (personId, rels) ->
+                                    CallingNameResolver.applyCustomRelationshipTitles(
+                                        fromPersonId = refPerson?.id,
+                                        targetPersonId = personId,
+                                        relations = rels,
+                                        customNames = input.callingNames
+                                    )
+                                }
+
+                                callingNamesByPerson = accessiblePersons.associate { person ->
+                                    val rels = relationsByPerson[person.id].orEmpty()
+                                    val resolved = CallingNameResolver.resolveAllCallingNamesForPerson(
+                                        relations = rels,
+                                        personId = person.id,
+                                        languages = activeLanguages,
+                                        regionCode = input.prefs.regionCode,
+                                        customNames = input.callingNames,
+                                        fromPersonId = refPerson?.id,
+                                        legacyPersonScopeOwnerId = legacyScopeOwnerId
+                                    )
+                                    person.id to resolved
+                                }
+                                cachedRelKey = relCacheKey
+                                cachedRelations = relationsByPerson
+                                cachedCallingNames = callingNamesByPerson
+                            }
+
+                            val displayKey = Triple(accessiblePersons, activeTrees, input.relationships)
+                            val displayNamesByPerson = if (displayKey == cachedDisplayKey) {
+                                cachedDisplayNames
+                            } else {
+                                PersonNameDisambiguator.buildDisplayNameMap(
+                                    persons = accessiblePersons,
+                                    trees = activeTrees,
+                                    relationships = input.relationships
+                                ).also {
+                                    cachedDisplayKey = displayKey
+                                    cachedDisplayNames = it
+                                }
+                            }
 
                             PrecomputedGraphSlice(
                                 activeTrees = activeTrees,
@@ -836,8 +881,21 @@ class RelateYouViewModel(application: Application) : AndroidViewModel(applicatio
         referencePersonId: String,
         initialPersonIds: List<String>,
         approvalRequired: Boolean,
+        parentTreeId: String = "",
+        anchorPersonId: String = "",
     ) {
         val session = activeSessionPair() ?: return
+        val currentState = (workspaceState.value as? UiState.Success)?.data
+        val (resolvedParentId, resolvedAnchorId) = if (parentTreeId.isNotBlank()) {
+            parentTreeId to anchorPersonId.ifBlank { referencePersonId }
+        } else {
+            com.example.domain.engine.TreeConnectivityHelper.resolveAutoSubTreeLink(
+                selectedPersonIds = initialPersonIds,
+                preferredAnchorPersonId = anchorPersonId.ifBlank { referencePersonId },
+                existingTrees = currentState?.trees.orEmpty(),
+                activeTreeId = currentState?.activeTree?.id
+            )
+        }
         viewModelScope.launch {
             repo.createFamilyTree(
                 space = session.second,
@@ -845,12 +903,18 @@ class RelateYouViewModel(application: Application) : AndroidViewModel(applicatio
                 treeName = name,
                 description = description,
                 branchCategory = branchCategory,
-                referencePersonId = referencePersonId,
+                referencePersonId = referencePersonId.ifBlank { resolvedAnchorId },
                 initialPersonIds = initialPersonIds,
-                approvalRequired = approvalRequired
+                approvalRequired = approvalRequired,
+                parentTreeId = resolvedParentId,
+                anchorPersonId = resolvedAnchorId
             ).onSuccess { created ->
                 prefsRepo.setActiveTreeId(created.id)
-                _statusBanner.value = "Created \"${created.treeName}\"."
+                _statusBanner.value = if (created.parentTreeId.isNotBlank()) {
+                    "Created sub-tree \"${created.treeName}\"."
+                } else {
+                    "Created \"${created.treeName}\"."
+                }
             }.onFailure {
                 _statusBanner.value = it.localizedMessage ?: "Failed to create tree."
             }
@@ -1454,12 +1518,46 @@ class RelateYouViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             repo.saveEvent(session.second, session.first.userId, personId, title, eventType, eventDate, timezoneId, description, reminderEnabled)
                 .onSuccess { _statusBanner.value = "Saved event \"$title\"." }
+                .onFailure { err -> _statusBanner.value = err.localizedMessage ?: "Failed to save event." }
+        }
+    }
+
+    fun updateEvent(
+        existing: com.example.domain.model.FamilyEvent,
+        personId: String,
+        title: String,
+        eventType: EventType,
+        eventDate: String,
+        timezoneId: String,
+        description: String,
+        reminderEnabled: Boolean,
+    ) {
+        val session = activeSessionPair() ?: return
+        viewModelScope.launch {
+            repo.updateEvent(
+                space = session.second,
+                uid = session.first.userId,
+                existing = existing,
+                personId = personId,
+                title = title,
+                eventType = eventType,
+                eventDate = eventDate,
+                timezoneId = timezoneId,
+                description = description,
+                reminderEnabled = reminderEnabled
+            )
+                .onSuccess { updated -> _statusBanner.value = "Updated event \"${updated.title}\"." }
+                .onFailure { err -> _statusBanner.value = err.localizedMessage ?: "Failed to update event." }
         }
     }
 
     fun deleteEvent(eventId: String) {
         val session = activeSessionPair() ?: return
-        viewModelScope.launch { repo.deleteEvent(session.second.id, session.first.userId, eventId) }
+        viewModelScope.launch {
+            repo.deleteEvent(session.second.id, session.first.userId, eventId)
+                .onSuccess { _statusBanner.value = "Deleted event." }
+                .onFailure { err -> _statusBanner.value = err.localizedMessage ?: "Could not delete event." }
+        }
     }
 
     fun saveMemory(
@@ -1524,6 +1622,7 @@ class RelateYouViewModel(application: Application) : AndroidViewModel(applicatio
         eventDate: String,
         mediaUri: String,
         emotionColor: MemoryEmotionColor,
+        linkedPersonIds: List<String> = existing.linkedPersonIds,
     ) {
         val session = activeSessionPair() ?: return
         viewModelScope.launch {
@@ -1536,7 +1635,8 @@ class RelateYouViewModel(application: Application) : AndroidViewModel(applicatio
                 memoryType = memoryType,
                 eventDate = eventDate,
                 mediaUri = mediaUri,
-                emotionColor = emotionColor
+                emotionColor = emotionColor,
+                linkedPersonIds = linkedPersonIds
             )
                 .onSuccess { updated -> _statusBanner.value = "Updated memory \"${updated.title}\"." }
                 .onFailure { err -> _statusBanner.value = err.localizedMessage ?: "Failed to update memory." }
@@ -1755,5 +1855,10 @@ class RelateYouViewModel(application: Application) : AndroidViewModel(applicatio
                     _statusBanner.value = it.localizedMessage ?: "Failed to seed sample family."
                 }
         }
+    }
+
+    override fun onCleared() {
+        lanSyncController.shutdown()
+        super.onCleared()
     }
 }
